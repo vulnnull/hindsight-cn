@@ -719,6 +719,52 @@ async def test_stats_split_by_model_and_operation(trace_api_client, memory, bank
 
 
 @pytest.mark.asyncio
+async def test_stats_report_time_in_calls_and_failures(trace_api_client, memory, bank_id):
+    """Each bucket sums its calls' durations; each split series also counts its failed calls."""
+    await trace_api_client.put(f"/v1/default/banks/{bank_id}", json={"name": "Trace Bank"})
+    calls = (
+        ("retain", "model-a", 0.2, None),
+        ("retain", "model-b", 0.5, RuntimeError("rate limited")),
+        ("reflect", "model-a", 1.0, RuntimeError("timeout")),
+    )
+    for operation, model, duration, error in calls:
+        token = set_trace_context(LLMTraceContext(bank_id=bank_id, operation=operation))
+        try:
+            memory._llm_recorder.record_llm_call(
+                provider="openai",
+                model=model,
+                scope=f"{operation}_call",
+                messages=[{"role": "user", "content": "x"}],
+                response_content=None if error else "y",
+                input_tokens=1,
+                output_tokens=0,
+                duration=duration,
+                error=error,
+            )
+        finally:
+            llm_trace.reset_trace_context(token)
+    await memory._llm_recorder.flush()
+
+    url = f"/v1/default/banks/{bank_id}/llm-requests/stats"
+    plain = (await trace_api_client.get(url, params={"period": "1d"})).json()["buckets"]
+    assert sum(b["duration_ms"] for b in plain) == 1700
+    assert sum(b["statuses"].get("error", 0) for b in plain) == 2
+
+    by_split = {}
+    for split_by in ("model", "operation"):
+        response = await trace_api_client.get(url, params={"period": "1d", "split_by": split_by})
+        assert response.status_code == 200
+        out: dict[str, tuple[int, int]] = {}
+        for bucket in response.json()["buckets"]:
+            for name, sums in bucket["series"].items():
+                errors, ms = out.get(name, (0, 0))
+                out[name] = (errors + sums["errors"], ms + sums["duration_ms"])
+        by_split[split_by] = out
+    assert by_split["model"] == {"model-a": (1, 1200), "model-b": (1, 500)}
+    assert by_split["operation"] == {"retain": (1, 700), "reflect": (1, 1000)}
+
+
+@pytest.mark.asyncio
 async def test_list_empty(trace_api_client, bank_id):
     await trace_api_client.put(f"/v1/default/banks/{bank_id}", json={"name": "Trace Bank"})
     response = await trace_api_client.get(f"/v1/default/banks/{bank_id}/llm-requests")
@@ -1589,3 +1635,150 @@ async def test_deleting_document_deletes_its_rows_still_buffered(trace_api_clien
 
     resp = await trace_api_client.get(f"{base}/llm-requests", params={"trace_id": "t-buffered"})
     assert resp.json()["total"] == 0
+
+
+def test_background_operation_stamps_calls_through_nested_call_metadata():
+    """A traced call made while a background task runs carries the task's operation_id,
+    even under a per-call binding (document_id) that replaces the call metadata."""
+    rec = _CapturingRecorder()
+    with llm_trace.background_operation("op-1"):
+        meta_token = llm_trace.set_call_metadata({"document_id": "doc-1"})
+        try:
+            rec.record_llm_call(provider="mock", model="m", scope="retain_extract_facts", messages=[], duration=0.1)
+        finally:
+            llm_trace.reset_call_metadata(meta_token)
+    rec.record_llm_call(provider="mock", model="m", scope="retain_extract_facts", messages=[], duration=0.1)
+    assert rec.records[0].metadata == {"document_id": "doc-1", "operation_id": "op-1"}
+    assert "operation_id" not in rec.records[1].metadata
+
+
+@pytest.mark.asyncio
+async def test_operation_id_filter_includes_sub_batch_calls(trace_api_client, memory, bank_id):
+    """Filtering by an operation returns its calls; by a parent batch, also its sub-batches' calls."""
+    import uuid
+
+    await trace_api_client.put(f"/v1/default/banks/{bank_id}", json={"name": "Trace Bank"})
+    parent, child, other = (str(uuid.uuid4()) for _ in range(3))
+    # Forge a parent batch and its sub-batch directly: no public call creates the pair without
+    # running a worker, and the filter only reads the link (result_metadata.parent_operation_id).
+    backend = await memory._get_backend()
+    async with backend.acquire() as conn:
+        for op_id, meta in ((parent, {}), (child, {"parent_operation_id": parent}), (other, {})):
+            await conn.execute(
+                "INSERT INTO async_operations (operation_id, bank_id, operation_type, result_metadata, status) "
+                "VALUES ($1, $2, 'retain', $3::jsonb, 'completed')",
+                uuid.UUID(op_id),
+                bank_id,
+                json.dumps(meta),
+            )
+    for op_id in (parent, child, other, None):
+        with llm_trace.background_operation(op_id):
+            token = set_trace_context(LLMTraceContext(bank_id=bank_id, operation="retain"))
+            try:
+                memory._llm_recorder.record_llm_call(
+                    provider="mock", model="m", scope="retain_extract_facts", messages=[], duration=0.1
+                )
+            finally:
+                llm_trace.reset_trace_context(token)
+    await memory._llm_recorder.flush()
+
+    async def ids_for(op_id: str) -> list[str | None]:
+        resp = await trace_api_client.get(f"/v1/default/banks/{bank_id}/llm-requests", params={"operation_id": op_id})
+        assert resp.status_code == 200
+        return sorted(it["metadata"].get("operation_id") for it in resp.json()["items"])
+
+    assert await ids_for(parent) == sorted([parent, child])
+    assert await ids_for(child) == [child]
+    assert await ids_for("not-a-uuid") == []
+
+
+def _remote_span(trace_id: int, sampled: bool):
+    """A span as an incoming W3C traceparent leaves it: remote, sampled or not."""
+    from opentelemetry import trace as otel_trace
+    from opentelemetry.trace import SpanContext, TraceFlags
+
+    return otel_trace.NonRecordingSpan(
+        SpanContext(
+            trace_id=trace_id,
+            span_id=0x00F067AA0BA902B7,
+            is_remote=True,
+            trace_flags=TraceFlags(TraceFlags.SAMPLED if sampled else TraceFlags.DEFAULT),
+        )
+    )
+
+
+@pytest.mark.parametrize("sampled", [True, False])
+def test_call_records_the_active_otel_trace_id_sampled_or_not(sampled):
+    """#6543: a call carries the distributed trace it ran in, sampled or not, and keeps its run's trace_id."""
+    from opentelemetry import trace as otel_trace
+    from opentelemetry.sdk.trace import TracerProvider
+
+    tracer = TracerProvider().get_tracer(__name__)
+    parent = otel_trace.set_span_in_context(_remote_span(0x4BF92F3577B34DA6A3CE929D0E0E4736, sampled))
+    rec = _CapturingRecorder()
+    with tracer.start_as_current_span("POST /reflect", context=parent):
+        token = set_trace_context(LLMTraceContext(bank_id="b", operation="reflect", trace_id="run-1"))
+        try:
+            rec.record_llm_call(provider="mock", model="m", scope="reflect", messages=[], duration=0.1)
+        finally:
+            llm_trace.reset_trace_context(token)
+    assert rec.records[0].metadata["otel_trace_id"] == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert rec.records[0].trace_id == "run-1"
+
+
+def test_call_outside_any_otel_trace_records_no_otel_trace_id():
+    rec = _CapturingRecorder()
+    rec.record_llm_call(provider="mock", model="m", scope="reflect", messages=[], duration=0.1)
+    assert "otel_trace_id" not in rec.records[0].metadata
+
+
+@pytest.mark.asyncio
+async def test_worker_call_records_the_trace_its_task_resumed(monkeypatch):
+    """A queued task resumes the enqueueing request's trace; the calls the worker makes carry it."""
+    import types
+
+    from opentelemetry.sdk.trace import TracerProvider
+
+    import hindsight_api.tracing as tracing
+    from hindsight_api.engine.memory_engine import MemoryEngine
+
+    tracer = TracerProvider().get_tracer(__name__)
+    monkeypatch.setattr(tracing, "_tracing_enabled", True)
+    monkeypatch.setattr(tracing, "_tracer", tracer)
+    payload: dict = {"type": "batch_retain", "bank_id": "b"}
+    with tracer.start_as_current_span("POST /memories") as span:
+        enqueue_trace_id = format(span.get_span_context().trace_id, "032x")
+        tracing.inject_task_trace_context(payload)
+
+    rec = _CapturingRecorder()
+
+    async def _fake_execute(task_dict):
+        rec.record_llm_call(provider="mock", model="m", scope="retain_extract_facts", messages=[], duration=0.1)
+
+    await MemoryEngine.execute_task(types.SimpleNamespace(_execute_task=_fake_execute), payload)
+    assert rec.records[0].metadata["otel_trace_id"] == enqueue_trace_id
+
+
+@pytest.mark.asyncio
+async def test_otel_trace_id_filter(trace_api_client, memory, bank_id):
+    """The llm-requests list filters by the distributed trace a call ran in, ignoring hex case."""
+    from opentelemetry import trace as otel_trace
+
+    await trace_api_client.put(f"/v1/default/banks/{bank_id}", json={"name": "Trace Bank"})
+    for trace_int in (0xAAAA, 0xBBBB):
+        with otel_trace.use_span(_remote_span(trace_int, sampled=False)):
+            token = set_trace_context(LLMTraceContext(bank_id=bank_id, operation="reflect"))
+            try:
+                memory._llm_recorder.record_llm_call(
+                    provider="mock", model="m", scope="reflect", messages=[], duration=0.1
+                )
+            finally:
+                llm_trace.reset_trace_context(token)
+    await memory._llm_recorder.flush()
+
+    wanted = format(0xAAAA, "032x")
+    resp = await trace_api_client.get(
+        f"/v1/default/banks/{bank_id}/llm-requests", params={"otel_trace_id": wanted.upper()}
+    )
+    assert resp.status_code == 200
+    assert [it["metadata"]["otel_trace_id"] for it in resp.json()["items"]] == [wanted]

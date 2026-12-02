@@ -102,7 +102,7 @@ hindsight-api
 docker run -it --name hindsight --restart unless-stopped -p 8888:8888 \
   -e HINDSIGHT_API_LLM_API_KEY=$OPENAI_API_KEY \
   -v $HOME/.hindsight-docker:/home/hindsight/.pg0 \
-  ghcr.io/vectorize-io/hindsight:latest
+  images.hindsight.ai/hindsight:latest
 ```
 
 ## MCP Server
@@ -125,12 +125,12 @@ This runs a stdio-based MCP server that can be used directly with MCP-compatible
 
 ## Documentation
 
-Full documentation: [https://hindsight.vectorize.io](https://hindsight.vectorize.io)
+Full documentation: [https://hindsight.ai/oss](https://hindsight.ai/oss)
 
-- [Installation Guide](https://hindsight.vectorize.io/developer/installation)
-- [Configuration Reference](https://hindsight.vectorize.io/developer/configuration)
-- [API Reference](https://hindsight.vectorize.io/api-reference)
-- [Python SDK](https://hindsight.vectorize.io/sdks/python)
+- [Installation Guide](https://hindsight.ai/oss/developer/installation)
+- [Configuration Reference](https://hindsight.ai/oss/developer/configuration)
+- [API Reference](https://hindsight.ai/oss/api-reference)
+- [Python SDK](https://hindsight.ai/oss/sdks/python)
 
 ## License
 

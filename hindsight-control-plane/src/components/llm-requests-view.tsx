@@ -1,7 +1,9 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { useRouter } from "next/navigation";
+import { bankRoute } from "@/lib/bank-url";
 import { resolveDateRangePreset } from "@/lib/date-range-preset";
 import { useBank } from "@/lib/bank-context";
 import {
@@ -11,6 +13,7 @@ import {
   LLMRequestStatsBucket,
   LLMStatsSplit,
 } from "@/lib/api";
+import { bucketValue, seriesValue, type ChartMetric } from "@/lib/llm-stats";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
@@ -155,7 +158,8 @@ function formatDurationMs(ms: number | null): string {
   if (ms === null || ms === undefined) return "—";
   if (ms < 1000) return `${ms}ms`;
   if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  return `${(ms / 60000).toFixed(1)}m`;
+  if (ms < 3_600_000) return `${(ms / 60000).toFixed(1)}m`;
+  return `${(ms / 3_600_000).toFixed(1)}h`;
 }
 
 // Compact token count: 950 → "950", 1300 → "1.3k", 2_400_000 → "2.4M".
@@ -182,6 +186,12 @@ function metadataIdList(
 ): string[] {
   const raw = metadata?.[key];
   return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+}
+
+// The background operation a traced call was made by (metadata.operation_id).
+function metadataOperationId(metadata: Record<string, unknown> | null | undefined): string | null {
+  const id = metadata?.operation_id;
+  return typeof id === "string" && id ? id : null;
 }
 
 // Trace-level mapping of the memory_units an operation produced/consumed,
@@ -490,7 +500,7 @@ function SpanDetails({ entry, t }: { entry: LLMRequestEntry; t: TranslateFn }) {
 
 // Full trace view: fetches every call sharing the entry's trace_id and shows the
 // operation run as parent (header) → child LLM calls (waterfall) → details.
-export function TraceDialog({
+function TraceDialog({
   bankId,
   entry,
   open,
@@ -502,6 +512,7 @@ export function TraceDialog({
   onOpenChange: (o: boolean) => void;
 }) {
   const t = useTranslations("llmRequestsView");
+  const router = useRouter();
   const [spans, setSpans] = useState<LLMRequestEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -568,6 +579,11 @@ export function TraceDialog({
     )?.metadata ?? entry?.metadata;
   const createdMemoryIds = metadataIdList(traceMeta, "memory_ids");
   const sourceMemoryIds = metadataIdList(traceMeta, "source_memory_ids");
+  // The background operation whose task made these calls. Calls traced before
+  // operations were stamped have none.
+  const operationId = metadataOperationId(
+    spans.find((s) => metadataOperationId(s.metadata))?.metadata ?? entry?.metadata
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -602,6 +618,26 @@ export function TraceDialog({
               <span className="font-mono text-foreground">{formatDurationMs(traceSpan)}</span>
             </span>
             {entry?.trace_id && <code className="font-mono">{entry.trace_id.slice(0, 8)}</code>}
+            {operationId && (
+              <span>
+                {t("backgroundOperation")}{" "}
+                <button
+                  type="button"
+                  className="font-mono text-primary hover:underline"
+                  onClick={() => {
+                    onOpenChange(false);
+                    router.push(
+                      bankRoute(
+                        bankId,
+                        `?view=profile&bankConfigTab=general&operation=${encodeURIComponent(operationId)}`
+                      )
+                    );
+                  }}
+                >
+                  {operationId.slice(0, 8)}
+                </button>
+              </span>
+            )}
           </div>
         </DialogHeader>
         {(createdMemoryIds.length > 0 || sourceMemoryIds.length > 0) && (
@@ -650,6 +686,121 @@ export function TraceDialog({
   );
 }
 
+interface TraceRun {
+  traceId: string;
+  entry: LLMRequestEntry;
+  calls: number;
+  tokens: number;
+  durationMs: number;
+  status: string;
+  start: string | null;
+}
+
+/**
+ * The operation runs (traces) matching a filter, each opening the trace dialog.
+ * Renders nothing when there are none, so `wrap` (a card around the list) only
+ * shows when there is data. `keep` drops rows client-side: a server that does not
+ * know a filter ignores it and returns every request.
+ */
+export function TraceRuns({
+  bankId,
+  filter,
+  keep,
+  wrap,
+}: {
+  bankId: string;
+  filter: { document_id?: string; operation_id?: string };
+  keep?: (entry: LLMRequestEntry) => boolean;
+  wrap: (list: ReactNode) => ReactNode;
+}) {
+  const t = useTranslations("llmRequestsView");
+  const [runs, setRuns] = useState<TraceRun[]>([]);
+  const [dialogEntry, setDialogEntry] = useState<LLMRequestEntry | null>(null);
+  const { document_id, operation_id } = filter;
+
+  useEffect(() => {
+    let cancelled = false;
+    client
+      .listLLMRequests(bankId, { document_id, operation_id, group: true, limit: 50 })
+      .then((data) => {
+        if (cancelled) return;
+        const byTrace = new Map<string, LLMRequestEntry[]>();
+        for (const it of (data.items || []).filter(keep ?? (() => true))) {
+          const key = it.trace_id || it.id;
+          if (!byTrace.has(key)) byTrace.set(key, []);
+          byTrace.get(key)!.push(it);
+        }
+        const list = [...byTrace.entries()].map(([traceId, rows]): TraceRun => {
+          const starts = rows.map((r) => r.started_at).filter((v): v is string => !!v);
+          const ends = rows.map((r) => r.ended_at).filter((v): v is string => !!v);
+          const start = starts.sort()[0] ?? null;
+          const end = ends.sort().at(-1) ?? null;
+          return {
+            traceId,
+            entry: rows[0],
+            calls: rows.length,
+            tokens: rows.reduce((s, r) => s + (r.total_tokens ?? 0), 0),
+            durationMs: start && end ? new Date(end).getTime() - new Date(start).getTime() : 0,
+            status: rows.some((r) => r.status === "error") ? "error" : "success",
+            start,
+          };
+        });
+        list.sort((a, b) => (b.start || "").localeCompare(a.start || ""));
+        setRuns(list);
+      })
+      .catch(() => {
+        // Tracing may be disabled or the endpoint unavailable: stay hidden.
+      });
+    return () => {
+      cancelled = true;
+    };
+    // `keep` is a filter over the same rows; re-fetching when its identity changes is not needed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bankId, document_id, operation_id]);
+
+  if (runs.length === 0) return null;
+
+  return (
+    <>
+      {wrap(
+        <div className="space-y-1">
+          {runs.map((run) => (
+            <button
+              key={run.traceId}
+              type="button"
+              onClick={() => setDialogEntry(run.entry)}
+              className="w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-sm text-left hover:bg-muted/50"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${run.status === "error" ? "bg-red-500" : "bg-green-500"}`}
+                />
+                <span className="font-mono text-xs">{run.entry.operation || "—"}</span>
+                <span className="text-muted-foreground text-xs truncate">
+                  {run.start ? new Date(run.start).toLocaleString() : ""}
+                </span>
+              </span>
+              <span className="text-muted-foreground text-xs font-mono shrink-0">
+                {t("runSummary", {
+                  calls: run.calls,
+                  tokens: run.tokens.toLocaleString(),
+                  duration: formatDurationMs(run.durationMs),
+                })}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      <TraceDialog
+        bankId={bankId}
+        entry={dialogEntry}
+        open={!!dialogEntry}
+        onOpenChange={(o) => !o && setDialogEntry(null)}
+      />
+    </>
+  );
+}
+
 // ---- Chart Section ----
 
 function LLMRequestChart({ bankId }: { bankId: string }) {
@@ -665,7 +816,7 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
   const [buckets, setBuckets] = useState<LLMRequestStatsBucket[]>([]);
   const [trunc, setTrunc] = useState("day");
   const [loading, setLoading] = useState(false);
-  const [metric, setMetric] = useState<"calls" | "tokens">("calls");
+  const [metric, setMetric] = useState<ChartMetric>("calls");
   const [cumulative, setCumulative] = useState(false);
   const [retentionDays, setRetentionDays] = useState<number | null>(null);
   // One line overall, one per model / operation (split server-side), or — for
@@ -704,10 +855,21 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
   }, [bankId]);
 
   // Build per-bucket points, applying a running sum when cumulative is on.
-  const running = { calls: 0, input: 0, output: 0, thoughts: 0, cached: 0, total: 0 };
+  const running = {
+    calls: 0,
+    input: 0,
+    output: 0,
+    thoughts: 0,
+    cached: 0,
+    total: 0,
+    duration: 0,
+    failures: 0,
+  };
   const chartData = buckets.map((b) => {
     const point = {
       calls: b.total,
+      duration: bucketValue(b, "time"),
+      failures: bucketValue(b, "failures"),
       input: b.tokens?.input ?? 0,
       output: b.tokens?.output ?? 0,
       thoughts: b.tokens?.thoughts ?? 0,
@@ -721,6 +883,8 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
       running.thoughts += point.thoughts;
       running.cached += point.cached;
       running.total += point.total;
+      running.duration += point.duration;
+      running.failures += point.failures;
     }
     const v = cumulative ? running : point;
     return { time: formatChartLabel(b.time, trunc), ...v };
@@ -735,7 +899,7 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
     const point: Record<string, string | number> = { time: formatChartLabel(b.time, trunc) };
     for (const name of seriesNames) {
       const sums = b.series?.[name];
-      const v = sums ? (metric === "calls" ? sums.calls : sums.tokens) : 0;
+      const v = sums ? seriesValue(sums, metric) : 0;
       seriesRunning[name] = (cumulative ? (seriesRunning[name] ?? 0) : 0) + v;
       point[`s:${name}`] = seriesRunning[name];
     }
@@ -751,6 +915,16 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
     padding: "4px 8px",
   };
 
+  const formatValue = (v: number) => (metric === "time" ? formatDurationMs(v) : formatTokens(v));
+  const tooltipFormatter =
+    metric === "time" ? (v: unknown) => formatDurationMs(Number(v)) : undefined;
+  const singleLine = {
+    calls: { key: "calls", name: t("metricCalls") },
+    tokens: { key: "total", name: t("tokensTotal") },
+    time: { key: "duration", name: t("metricTime") },
+    failures: { key: "failures", name: t("metricFailures") },
+  }[metric];
+
   const renderChart = () => {
     if (split === "model" || split === "operation") {
       return (
@@ -762,9 +936,9 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
             tickLine={false}
             width={40}
             allowDecimals={false}
-            tickFormatter={(v) => formatTokens(Number(v))}
+            tickFormatter={(v) => formatValue(Number(v))}
           />
-          <Tooltip contentStyle={tooltipStyle} />
+          <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
           <Legend wrapperStyle={{ fontSize: "10px" }} />
           {seriesNames.map((name, i) => (
             <Line
@@ -833,7 +1007,6 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
         </LineChart>
       );
     }
-    const dataKey = metric === "calls" ? "calls" : "total";
     return (
       <LineChart data={chartData} margin={{ top: 5, right: 5, bottom: 0, left: 5 }}>
         <XAxis dataKey="time" tick={{ fontSize: 10 }} axisLine={false} tickLine={false} />
@@ -843,13 +1016,13 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
           tickLine={false}
           width={40}
           allowDecimals={false}
-          tickFormatter={(v) => formatTokens(Number(v))}
+          tickFormatter={(v) => formatValue(Number(v))}
         />
-        <Tooltip contentStyle={tooltipStyle} />
+        <Tooltip contentStyle={tooltipStyle} formatter={tooltipFormatter} />
         <Line
           type="monotone"
-          dataKey={dataKey}
-          name={metric === "calls" ? t("metricCalls") : t("tokensTotal")}
+          dataKey={singleLine.key}
+          name={singleLine.name}
           stroke="var(--primary)"
           strokeWidth={2}
           dot={false}
@@ -859,11 +1032,13 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
     );
   };
 
-  const periodTotal = buckets.reduce(
-    (sum, b) =>
-      sum + (metric === "calls" ? b.total : (b.tokens?.total ?? 0) + (b.tokens?.thoughts ?? 0)),
-    0
-  );
+  const periodTotal = buckets.reduce((sum, b) => sum + bucketValue(b, metric), 0);
+  const summaryLabel = {
+    calls: t("summaryCalls"),
+    tokens: t("summaryTokens"),
+    time: t("summaryTime"),
+    failures: t("summaryFailures"),
+  }[metric];
   const periodLabel = periodOptions.find((o) => o.value === period)?.label ?? period;
   const periodDays = parseInt(period);
   const lineOptions = [
@@ -885,10 +1060,15 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="text-2xl font-semibold tabular-nums">
-              {loading ? "—" : periodTotal.toLocaleString()}
+              {loading
+                ? "—"
+                : metric === "time"
+                  ? formatDurationMs(periodTotal)
+                  : periodTotal.toLocaleString()}
             </div>
             <div className="text-xs text-muted-foreground">
-              {metric === "calls" ? t("summaryCalls") : t("summaryTokens")} · {periodLabel}
+              <span title={metric === "time" ? t("timeNote") : undefined}>{summaryLabel}</span> ·{" "}
+              {periodLabel}
               {/* The server deletes older requests, so a longer period only covers the kept days. */}
               {retentionDays !== null && (
                 <span
@@ -922,11 +1102,13 @@ function LLMRequestChart({ bankId }: { bankId: string }) {
               value={metric}
               onChange={(m) => {
                 setMetric(m);
-                if (m === "calls" && split === "tokenType") changeSplit("none");
+                if (m !== "tokens" && split === "tokenType") changeSplit("none");
               }}
               options={[
                 { value: "calls", label: t("metricCalls") },
                 { value: "tokens", label: t("metricTokens") },
+                { value: "time", label: t("metricTime") },
+                { value: "failures", label: t("metricFailures") },
               ]}
             />
           </div>

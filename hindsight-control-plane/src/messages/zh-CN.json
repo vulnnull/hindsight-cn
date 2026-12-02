@@ -778,7 +778,10 @@
       "updated": "更新时间",
       "completed": "完成时间",
       "progress": "进度",
-      "lastHeartbeat": "最后心跳"
+      "lastHeartbeat": "最后心跳",
+      "started": "开始",
+      "ended": "结束",
+      "duration": "耗时"
     },
     "outcomeDetails": "结果详情",
     "metadata": "元数据",
@@ -793,7 +796,8 @@
     },
     "progressEstimateNote": "总数是整合开始时的估算值，运行期间若有新记忆加入可能会增加，属于正常现象。",
     "viewDocument": "查看文档",
-    "retryAllDone": "已重试 {done}/{total}"
+    "retryAllDone": "已重试 {done}/{total}",
+    "modelCalls": "模型调用"
   },
   "dataView": {
     "loadingMemories": "正在加载记忆...",
@@ -1680,7 +1684,14 @@
     "splitModel": "按模型",
     "splitOperation": "按操作",
     "splitTokenType": "按令牌类型",
-    "runningTotal": "累计"
+    "runningTotal": "累计",
+    "metricTime": "时间",
+    "metricFailures": "失败",
+    "summaryTime": "调用耗时",
+    "summaryFailures": "失败的调用",
+    "timeNote": "每次调用耗时之和。调用并行执行，因此可能超过实际经过的时间。",
+    "runSummary": "{calls, plural, other {# 次调用}} · {tokens} 个 token · {duration}",
+    "backgroundOperation": "后台操作"
   },
   "observationHistory": {
     "unchanged": "未更改",
@@ -2991,7 +3002,8 @@
     "observations": "观察",
     "filesMode": "文件",
     "constellationMode": "星图",
-    "sourcesLegend": "来源"
+    "sourcesLegend": "来源",
+    "refresh": "刷新"
   },
   "wrapped": {
     "brand": "Hindsight Wrapped",

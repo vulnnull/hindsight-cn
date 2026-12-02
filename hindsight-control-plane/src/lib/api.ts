@@ -266,13 +266,25 @@ export interface LLMRequestTokenSums {
 /** Column the stats can be split by, one chart line per value. */
 export type LLMStatsSplit = "model" | "operation";
 
+/** One model's or operation's sums within a stats bucket. */
+export interface LLMRequestSeriesSums {
+  calls: number;
+  tokens: number;
+  /** Failed calls. Absent from servers that predate it. */
+  errors?: number | null;
+  /** Summed call durations. Absent from servers that predate it. */
+  duration_ms?: number | null;
+}
+
 export interface LLMRequestStatsBucket {
   time: string;
   statuses: Record<string, number>;
   total: number;
   tokens: LLMRequestTokenSums;
-  /** Only with split_by: calls and tokens per model or operation. */
-  series?: Record<string, { calls: number; tokens: number }> | null;
+  /** Summed call durations; calls overlap, so it can exceed the bucket's length. */
+  duration_ms?: number | null;
+  /** Only with split_by: sums per model or operation. */
+  series?: Record<string, LLMRequestSeriesSums> | null;
 }
 
 export interface LLMRequestStatsResponse {
@@ -933,6 +945,10 @@ export class ControlPlaneClient {
         mental_model_id?: string | null;
         created_at: string;
         updated_at?: string | null;
+        /** When a worker picked it up (last attempt); null while queued and on parent batches. */
+        started_at?: string | null;
+        /** When it completed, failed or was cancelled; null while it runs. */
+        completed_at?: string | null;
         status: string;
         error_message: string | null;
         /** How many times the worker retried this operation after a failure. */
@@ -1013,10 +1029,10 @@ export class ControlPlaneClient {
   }
 
   /** The bank's observations as a tree of topic folders (experimental, no LLM). */
-  async getObservationTree(bankId: string, filter?: TagFilter) {
+  async getObservationTree(bankId: string, filter?: TagFilter, signal?: AbortSignal) {
     const params = new URLSearchParams({ bank_id: bankId });
     if (filter) appendTagFilter(params, filter);
-    return this.fetchApi<ObservationTreeFolder>(`/api/observations/tree?${params}`);
+    return this.fetchApi<ObservationTreeFolder>(`/api/observations/tree?${params}`, { signal });
   }
 
   /**
@@ -1775,6 +1791,8 @@ export class ControlPlaneClient {
       operation_type: string | null;
       created_at: string | null;
       updated_at: string | null;
+      /** When a worker picked it up (last attempt); a parent batch takes its first sub-batch's. */
+      started_at?: string | null;
       completed_at: string | null;
       error_message: string | null;
       next_retry_at?: string | null;
@@ -2865,6 +2883,8 @@ export class ControlPlaneClient {
       trace_id?: string;
       document_id?: string;
       memory_id?: string;
+      operation_id?: string;
+      otel_trace_id?: string;
       group?: boolean;
       start_date?: string;
       end_date?: string;
@@ -2881,6 +2901,8 @@ export class ControlPlaneClient {
     if (options?.trace_id) params.append("trace_id", options.trace_id);
     if (options?.document_id) params.append("document_id", options.document_id);
     if (options?.memory_id) params.append("memory_id", options.memory_id);
+    if (options?.operation_id) params.append("operation_id", options.operation_id);
+    if (options?.otel_trace_id) params.append("otel_trace_id", options.otel_trace_id);
     if (options?.group) params.append("group", "true");
     if (options?.start_date) params.append("start_date", options.start_date);
     if (options?.end_date) params.append("end_date", options.end_date);

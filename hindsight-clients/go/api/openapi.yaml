@@ -546,6 +546,94 @@ paths:
       summary: List documents
       tags:
       - Knowledge Banks
+  /v1/default/knowledge-banks/{bank_id}/documents/{document_id}/file:
+    get:
+      operationId: get_knowledge_document_file
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: document_id
+        required: true
+        schema:
+          title: Document Id
+          type: string
+        style: simple
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      responses:
+        "200":
+          description: Successful Response
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Download a document's original file
+      tags:
+      - Knowledge Banks
+  /v1/default/knowledge-banks/{bank_id}/documents/{document_id}/passages/{index}/media:
+    get:
+      operationId: get_knowledge_passage_media
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: document_id
+        required: true
+        schema:
+          title: Document Id
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: index
+        required: true
+        schema:
+          title: Index
+          type: integer
+        style: simple
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      responses:
+        "200":
+          description: Successful Response
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: "Stream a passage's media (page image, image, audio or video window)"
+      tags:
+      - Knowledge Banks
   /v1/default/knowledge-banks/{bank_id}/documents/{document_id}:
     delete:
       operationId: delete_knowledge_document
@@ -978,94 +1066,6 @@ paths:
           description: Validation Error
       summary: "List a knowledge bank's document tags, with how many documents carry\
         \ each"
-      tags:
-      - Knowledge Banks
-  /v1/default/knowledge-banks/{bank_id}/documents/{document_id}/file:
-    get:
-      operationId: get_knowledge_document_file
-      parameters:
-      - explode: false
-        in: path
-        name: bank_id
-        required: true
-        schema:
-          title: Bank Id
-          type: string
-        style: simple
-      - explode: false
-        in: path
-        name: document_id
-        required: true
-        schema:
-          title: Document Id
-          type: string
-        style: simple
-      - explode: false
-        in: header
-        name: authorization
-        required: false
-        schema:
-          nullable: true
-          type: string
-        style: simple
-      responses:
-        "200":
-          description: Successful Response
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-          description: Validation Error
-      summary: Download a document's original file
-      tags:
-      - Knowledge Banks
-  /v1/default/knowledge-banks/{bank_id}/documents/{document_id}/passages/{index}/media:
-    get:
-      operationId: get_knowledge_passage_media
-      parameters:
-      - explode: false
-        in: path
-        name: bank_id
-        required: true
-        schema:
-          title: Bank Id
-          type: string
-        style: simple
-      - explode: false
-        in: path
-        name: document_id
-        required: true
-        schema:
-          title: Document Id
-          type: string
-        style: simple
-      - explode: false
-        in: path
-        name: index
-        required: true
-        schema:
-          title: Index
-          type: integer
-        style: simple
-      - explode: false
-        in: header
-        name: authorization
-        required: false
-        schema:
-          nullable: true
-          type: string
-        style: simple
-      responses:
-        "200":
-          description: Successful Response
-        "422":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-          description: Validation Error
-      summary: "Stream a passage's media (page image, image, audio or video window)"
       tags:
       - Knowledge Banks
   /v1/default/knowledge-banks/{bank_id}/search:
@@ -7571,6 +7571,29 @@ paths:
           nullable: true
           type: string
         style: form
+      - description: "Filter to calls made by a background operation (and, for a batch,\
+          \ its sub-batches). Calls traced before operation stamping existed carry\
+          \ no operation id."
+        explode: true
+        in: query
+        name: operation_id
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: form
+      - description: "Filter to calls made inside a distributed (OpenTelemetry) trace,\
+          \ by its 32-character hex trace id, e.g. the trace id of a W3C traceparent\
+          \ the request carried. Recorded on calls made while a valid trace context\
+          \ was active, sampled or not."
+        explode: true
+        in: query
+        name: otel_trace_id
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: form
       - description: Paginate by operation run (trace) instead of by call; returns
           whole runs
         explode: true
@@ -12786,17 +12809,25 @@ components:
       - total
       title: LLMRequestListResponse
     LLMRequestSeriesSums:
-      description: Calls and tokens (total + reasoning) of one model or operation
-        within a time bucket.
+      description: "Calls, tokens (total + reasoning), failed calls and time in calls\
+        \ of one model or operation within a time bucket."
       example:
-        calls: 9
-        tokens: 3
+        duration_ms: 7
+        calls: 3
+        tokens: 2
+        errors: 4
       properties:
         calls:
           title: Calls
           type: integer
         tokens:
           title: Tokens
+          type: integer
+        errors:
+          nullable: true
+          type: integer
+        duration_ms:
+          nullable: true
           type: integer
       required:
       - calls
@@ -12805,11 +12836,14 @@ components:
     LLMRequestStatsBucket:
       description: A single time bucket in LLM request stats.
       example:
+        duration_ms: 9
         total: 6
         series:
           key:
-            calls: 9
-            tokens: 3
+            duration_ms: 7
+            calls: 3
+            tokens: 2
+            errors: 4
         statuses:
           key: 0
         tokens:
@@ -12832,6 +12866,9 @@ components:
           type: integer
         tokens:
           $ref: '#/components/schemas/LLMRequestTokenSums'
+        duration_ms:
+          nullable: true
+          type: integer
         series:
           additionalProperties:
             $ref: '#/components/schemas/LLMRequestSeriesSums'
@@ -12847,14 +12884,17 @@ components:
       example:
         period: period
         trunc: trunc
-        retention_days: 2
+        retention_days: 1
         bank_id: bank_id
         buckets:
-        - total: 6
+        - duration_ms: 9
+          total: 6
           series:
             key:
-              calls: 9
-              tokens: 3
+              duration_ms: 7
+              calls: 3
+              tokens: 2
+              errors: 4
           statuses:
             key: 0
           tokens:
@@ -12864,11 +12904,14 @@ components:
             total: 7
             cached: 5
           time: time
-        - total: 6
+        - duration_ms: 9
+          total: 6
           series:
             key:
-              calls: 9
-              tokens: 3
+              duration_ms: 7
+              calls: 3
+              tokens: 2
+              errors: 4
           statuses:
             key: 0
           tokens:
@@ -15125,6 +15168,12 @@ components:
         updated_at:
           nullable: true
           type: string
+        started_at:
+          nullable: true
+          type: string
+        completed_at:
+          nullable: true
+          type: string
         status:
           title: Status
           type: string
@@ -15154,6 +15203,7 @@ components:
         created_at: 2024-01-15T10:30:00Z
         operation_id: 550e8400-e29b-41d4-a716-446655440000
         operation_type: refresh_mental_model
+        started_at: 2024-01-15T10:30:05Z
         status: completed
         updated_at: 2024-01-15T10:31:30Z
       properties:
@@ -15186,6 +15236,9 @@ components:
           nullable: true
           type: string
         updated_at:
+          nullable: true
+          type: string
+        started_at:
           nullable: true
           type: string
         completed_at:

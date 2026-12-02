@@ -31,7 +31,7 @@ docker run --rm -it --pull always -p 8888:8888 -p 9999:9999 \
   -e HINDSIGHT_API_LLM_API_KEY=$OPENAI_API_KEY \
   -e HINDSIGHT_API_LLM_MODEL=o3-mini \
   -v $HOME/.hindsight-docker:/home/hindsight/.pg0 \
-  ghcr.io/vectorize-io/hindsight:latest
+  images.hindsight.ai/hindsight:latest
 ```
 
 ### 2. Run the service
@@ -98,5 +98,5 @@ go func() {
 
 ## Learn More
 
-- [Go SDK Documentation](https://hindsight.vectorize.io/sdks/go)
-- [Hindsight Documentation](https://hindsight.vectorize.io)
+- [Go SDK Documentation](https://hindsight.ai/oss/sdks/go)
+- [Hindsight Documentation](https://hindsight.ai/oss)
