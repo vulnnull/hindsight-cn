@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hindsight-api-slim"
-version = "1.3.0"
+version = "1.3.1"
 description = "Hindsight: Agent Memory That Learns"
 license = "MIT"
 readme = "README.md"
@@ -38,7 +38,7 @@ dependencies = [
     # Contained to engine/token_encoding.py — see that module for the rationale.
     "toktok-rs>=0.5.0",
     "httpx>=0.27.0",
-    "fastmcp>=3.2.0", # SSRF/path traversal, OAuth confused deputy, command injection fixes
+    "fastmcp>=3.2.0,<4", # >=3.2.0: SSRF/path traversal, OAuth confused deputy, command injection fixes. <4: 4.x (MCP SDK 2) is untested (#7181)
     "python-dateutil>=2.8.0",
     # Two coupled reasons for these floors — keep all six pins moving together:
     # (1) opentelemetry-exporter-prometheus calls
@@ -91,7 +91,10 @@ dependencies = [
     # broke Python 3.14 on macOS (1.91.x declares requires-python <3.14, so pip
     # refuses it and `uv pip check` fails). Every release from 1.95.1 on ships
     # macOS arm64/x86_64 wheels, so one floor now serves every platform.
-    "litellm>=1.95.1",
+    # Floor raised to 1.109.0: earlier releases cap filelock<4.0, which pins a
+    # flagged filelock; 1.109.0 relaxes it to filelock<5,>=3.16.1 so a patched
+    # 4.x filelock can resolve without a metadata conflict (`uv pip check`).
+    "litellm>=1.109.0",
     "markitdown[pdf,docx,pptx,xlsx,xls]>=0.1.4", # File to markdown conversion
     "obstore>=0.4.0", # S3/GCS/Azure object storage client (Rust-backed)
     "winloop>=0.1.0; sys_platform == 'win32'",
