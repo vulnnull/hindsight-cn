@@ -126,6 +126,11 @@
     "minimatch": ">=11.0.1 <12.0.0",
     "@opencode-ai/plugin": {
       "effect": "4.0.0-rc.112"
+    },
+    "gcp-metadata": {
+      "gaxios": {
+        "rimraf": "^6.1.4"
+      }
     }
   }
 }
