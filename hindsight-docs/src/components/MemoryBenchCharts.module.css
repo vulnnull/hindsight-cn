@@ -1,0 +1,129 @@
+/* Charts for "The bitter lesson of the bitter lesson for agent memory".
+   Hindsight in the site's colour, the raw log in grey; the rest is the artifact's palette. */
+.chart {
+  --bg: #ffffff;
+  --ink: #141a2e;
+  --mute: #5d6580;
+  --rule: #e1e5ee;
+  --hs: var(--ifm-color-primary);
+  --raw: #8a94a6;
+  --st: #c9cfdc;
+  --wiki: #8e97ad;
+  --soft: #f4f6fa;
+  --f1: #0f8b7d;
+  --f2: #7a4fd0;
+  --f3: #c2850c;
+  margin: 1.5rem 0 2rem;
+}
+
+[data-theme='dark'] .chart {
+  --bg: var(--ifm-background-color);
+  --ink: #e7eaf4;
+  --mute: #9aa3bf;
+  --rule: #283052;
+  --hs: var(--ifm-color-primary);
+  --raw: #9aa3b5;
+  --st: #4a5272;
+  --wiki: #7c86a6;
+  --soft: #161d36;
+  --f1: #3cc9b8;
+  --f2: #a98bf0;
+  --f3: #f0b543;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.fig {
+  position: relative;
+}
+
+.fig > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.fig svg text {
+  font-size: 13px;
+  font-family: var(--ifm-font-family-base);
+}
+
+.chart .note,
+.chart .note p {
+  font-size: 14px;
+  color: var(--mute);
+  margin: 10px 0 0;
+}
+
+/* Requirements: radar next to its table */
+.reqs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  align-items: center;
+}
+
+.reqs > :first-child {
+  flex: 1 1 300px;
+  max-width: 420px;
+}
+
+.reqs > :last-child {
+  flex: 1 1 440px;
+}
+
+.reqs table {
+  margin: 0;
+}
+
+/* Three kinds of agents */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15em, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.cards div {
+  background: var(--ifm-color-emphasis-100);
+  border-radius: 6px;
+  padding: 14px 16px;
+  font-size: 15px;
+}
+
+.cards b {
+  display: block;
+  font-size: 18px;
+  font-weight: 800;
+  margin-bottom: 4px;
+}
+
+/* Tables with coloured cells */
+.table table {
+  display: table;
+  width: 100%;
+  font-size: 15px;
+}
+
+.table td {
+  vertical-align: top;
+}
+
+.hsw {
+  background: color-mix(in srgb, var(--ifm-color-primary) 16%, transparent);
+}
+
+.raww {
+  background: color-mix(in srgb, #8a94a6 22%, transparent);
+}
+
+.callout {
+  background: var(--ifm-color-emphasis-100);
+  border-radius: 6px;
+  padding: 14px 18px;
+  font-size: 15px;
+  margin: 1.5rem 0;
+}

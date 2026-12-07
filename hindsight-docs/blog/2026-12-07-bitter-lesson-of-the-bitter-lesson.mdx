@@ -1,0 +1,208 @@
+---
+title: "The bitter lesson of the bitter lesson for agent memory"
+description: "For answering questions, a searchable log of past messages and a good model are enough. For agents that need to learn, answer fast or run at volume, they aren't. Here's what we measured against Hatchery's raw logs, on three kinds of agents."
+authors: [nicoloboschi]
+date: 2026-12-07
+slug: "2026/12/07/bitter-lesson-of-the-bitter-lesson"
+tags: [benchmarks, agent-memory, hindsight, deep-dive]
+hide_table_of_contents: false
+---
+
+import {AgentKinds, Callout, ClExample, Figure, Requirements} from "@site/src/components/MemoryBenchCharts";
+
+Hatchery's [The bitter lesson for agent memory](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory) says you don't need a memory system. Keep every event in an immutable log, give the agent SQL and full-text search, and let a better model do the work at query time. We call this setup the **raw log**: every message stored as it arrived, nothing summarized or extracted, and the agent searching it whenever it decides to. On their numbers this beats every memory system they tried, and the gap grows with the model.
+
+<!-- truncate -->
+
+We build one of those memory systems, so read what follows with that in mind. We replied [in a thread](https://x.com/nicoloboschi/status/2128511684197183957) and promised numbers, measured inside a real agent rather than a search harness. This is that post.
+
+The post gets a lot right. Keeping the raw log is correct, and search tools better than grep are a good idea. Our disagreement is with the benchmarks, which mostly test **answering**: one question, one search, nothing carried forward. Coding agents and assistants also need memory to **advise**, steering them away from last week's mistake. On CL Bench, the one benchmark in the post where memory has to compound, there is no memory system in the comparison, and the post never says how long an answer took.
+
+The title is also kinder to memory systems than the post is. Sutton's bitter lesson names two general methods that scale with compute, search and learning, and Hatchery's design uses only the first. Search spends its compute in the main model, on every read. A memory system that learns at write time spends it once, on a small model, and reuses the result; that is no more hand-engineered than a search index. The real question is where the compute goes and how often you pay for it.
+
+## The short version
+
+Inside the same agent, on the same small model, **answering questions about a user's past**, the raw log was as accurate as Hindsight but slower, and almost all of its extra time went into the model calls that read search results, not into the searches. On CL Bench, where **the agent learns from graded attempts** to answer questions about a product database that ships with the benchmark, the benchmark migrates that database after question 20: tables are renamed, old columns stay behind with stale values and some rows are soft-deleted. Over the 20 questions after that, the raw log's score fell by half, from .451 to .215, while Hindsight's went from .581 to .449. On **a help desk**, the raw log's cost per ticket grew with history until it was 40% above Hindsight's, which stayed flat.
+
+**How much memory to recall per message** turned out to be a real setting: on the same assistant, 1,024 tokens cost half what the raw log does per question, and 4,096 matched its accuracy for 20% less. And the learned memory behaves like **a cache over the raw log**, which stays the source of truth. Hatchery's own proposed next design has the same shape: a hot cache, then an index of pointers, then the lossless log.
+
+<Figure name="trade" height={330}>
+Cost against quality for each kind of agent, Claude Haiku 5.5 in the same agent; up and to the left is better. Under each point, the median time per question or ticket. Interactive: DolphinBench, 600 tests, Hindsight at three recall sizes, raw log over two runs. Deep work: CL Bench, 5 runs each (8 for the 1,024-token cap, whose time was not measured separately). Background: TriageBench, 500 tickets with time to learn between them; the hollow point is Hindsight on 1,000 tickets back to back, where the raw log stayed at 92.0% for $0.016 a ticket.
+</Figure>
+
+<Figure name="cache" height={400}>
+Memory as a cache over the raw log. Figures per ticket from the 500-ticket help desk, where the two tie on accuracy (Claude Haiku 5.5): tokens over the last 100 tickets, memory calls over the last 125, Hindsight's write cost averaged over the run.
+</Figure>
+
+## An example from CL Bench
+
+When we read through the CL Bench traces, one pair of runs showed the difference better than the averages. Both agents made the same mistake early on, were told the right answer, and later got a similar question after the migration at question 20. Same model, first run of each.
+
+<ClExample />
+
+The raw log had the correction in it, and the agent even reread it, but a small model still repeated the method. Hindsight had stored the correction as a rule about the price column, and that rule is what came back.
+
+## Three kinds of agents
+
+There are mostly three families of agents, and memory plays a different role in each.
+
+<AgentKinds />
+
+<Requirements>
+Outer edge: more time, more runs, a stronger model, more repetition, costlier mistakes. Scores are our judgment, 1 to 5.
+</Requirements>
+
+<Callout>Every memory, a plain log included, has to decide when to store, when to search, what to search for, and how to stay (roughly) true when facts change. Approaches differ in who makes each call: the agent, the memory system, or nobody.</Callout>
+
+## Paying at write time or at read time
+
+With raw logs you pay nothing at write time and pay on every query instead, because everything the search returns, related or not, goes into the main model, usually the most expensive one in the system. Memory systems move most of that work to write time, onto smaller models, so reads get cheaper. Which side wins depends on how many reads each write serves and how long the agent can wait.
+
+<Figure name="payrw" height={262}>
+Where each ticket's cost goes on the 500-ticket help desk (Claude Haiku 5.5). Paid at write: Hindsight's server storing and consolidating each ticket. Paid at read: the agent's model calls, plus Hindsight's recall ($0.0008 a ticket). The raw log writes for free and pays only when the agent reads, so its cost follows the history it reads.
+</Figure>
+
+## What we measured
+
+One-shot search over a log is not how memory gets used, so we ran both memories inside Hermes, an open-source agent people use every day, with its own loop, tools and apps to act in, and wired each memory the way it ships. That puts the measurement much closer to real use than a minimal search harness. One model throughout: Claude Haiku 5.5, high reasoning (medium on CL Bench).
+
+| Agent type | Benchmark | What it checks |
+|---|---|---|
+| Interactive, answering | DolphinBench, 600 tests | An assistant recalls a user's facts and preferences from months of chat, then acts in their apps |
+| Deep work, advising | CL Bench, 5 runs of 40 questions | An agent learns a database across linked, graded questions, with a schema migration halfway |
+| Background, advising | TriageBench, 500 tickets | A help-desk agent triages a stream of long support tickets. Customer arrangements, recurring causes and rule changes live only in earlier tickets, announcements and resolutions |
+
+The raw log is Hatchery's own design served to Hermes as tools, with their limits and descriptions: `log_describe`, `log_search` and `log_query` on DolphinBench, the four `sessions_*` tools on CL Bench. On TriageBench, which streams a whole help desk through one Hermes home, it is Hermes' own `session_search` over every past ticket. Both setups get Hatchery's prompt, including its instruction to search before acting, with only the sentences naming the memory changed for Hindsight. In every case the log is a local SQLite file with full-text search, read by a small tool server running next to the agent.
+
+Hindsight runs through its Hermes plugin, with automatic recall before each turn. On DolphinBench, recall searches every memory type and returns the source conversation behind each memory; on CL Bench we report the plugin with and without those two settings; TriageBench runs it as it ships.
+
+A note on DolphinBench: its leaderboard has Hindsight at 69.5%, and **that number is wrong**. Mem0 published it with a setup where no recall ever reached the agent: our plugin injects what it fetched on the previous turn, and every test is one message in a fresh session. The same run gave Mem0 custom save instructions and a rewritten prompt. Here, neither memory gets benchmark-specific instructions.
+
+We price the agent at Claude list price. Hindsight runs Gemma 4 26B for its own model calls, priced per token as on OpenRouter ($0.04 per million input tokens, $0.15 per million output)<sup>1</sup>, and embedding and reranking are priced as GPU time. The server logs every model call against its memory bank, so token counts are exact. Every model call is priced per token at the model's base rate. Claude Haiku 5.5 also charges five times that rate for any request whose prompt passes 100K tokens, a tier most other models put at 200K or more or don't have; billed that way, the raw log's help-desk bill would be 1.8 times higher and Hindsight's CL Bench bill 2.7 times higher.
+
+Times come from each run's logs, with **every Hindsight recall counted at the server's median, 0.73 s**, because our test client reached the server across the internet and added 0.3 to 0.7 s a recall. Measured end to end, Hindsight's median reply is 16.2 s instead of 15.2 s on DolphinBench and 18.9 s instead of 18.5 s on TriageBench. CL Bench times are as measured.
+
+## Results
+
+### Interactive agents (DolphinBench)
+
+On all 600 DolphinBench tests, **Hindsight passes 428 (71.3%) and the raw log 422 (70.3%)**, and each passes tests the other misses (67 and 61). For finding facts, Hatchery is right; it's a tie.
+
+<Figure name="card-int" height={120}>
+DolphinBench, all 600 tasks, Claude Haiku 5.5 high effort. Hindsight at its default recall (4,096 tokens). Raw log: mean of two runs. Cost per question excludes Hindsight's one-off $11 to build the memory.
+</Figure>
+
+We expected the raw log to lose time in its searches. It doesn't: a log search takes 30 to 50 ms. The time goes into the model calls that read the results, because the agent searches, reads, refines and searches again, 7.2 log calls and 6.6 model calls per question. Hindsight runs one lookup when the message arrives (0.7 s on the server), and the agent then makes 2.6 model calls. The median reply goes from 22.9 s to 15.2 s, and replies over a minute go from 23 to 7.
+
+Those search times come from a local SQLite file sitting next to the agent. In production the log would usually live in a shared, distributed database, where a search may take longer. We kept the local numbers because hosted search with comparable latency does exist.
+
+<Figure name="split" height={190}>
+DolphinBench, all 600 tasks, mean time per question split by where it goes, from each run's agent log. Model: the model calls' own latency; each block is one call at the run's mean call length. Memory system: Hindsight's automatic recall plus any memory tool calls; for the raw log, its log searches. Other: tool plumbing and the app's own tools. Means, so higher than the medians below.
+</Figure>
+
+<Figure name="hist" height={340}>
+DolphinBench (600 tasks, Claude Haiku 5.5 high effort), time from question to reply, 2-second bins; raw log: the first of its two runs (median 22.8 s; 23.0 s in the second); last bin 60 s and over. Agent start-up excluded: a running assistant pays it once.
+</Figure>
+
+Over 600 tests the raw log agent read 73.7M prompt tokens, against 37.7M for Hindsight. Caching keeps the two bills close, but the work lands on the most expensive model in the system.
+
+Hatchery's own charts agree. On LongMemEval-S, raw logs and Hindsight tie at 94.6%; on their BEAM chart Hindsight is ahead on two of three models at every size. Different answer models and graders, so it is a reference, not a head-to-head.
+
+How much memory comes back per message is a setting. Answering needs breadth, since the right fact is often the fifth or tenth one recalled, so we tried three sizes.
+
+| Recall per message | Tests passed | Median reply | Per question |
+|---|--:|--:|--:|
+| Hindsight, 1,024 tokens | 389 (64.8%) | 15.6 s | <b>$0.0037</b> |
+| Hindsight, 4,096 tokens (default) | 428 (71.3%) | <b>15.2 s</b> | $0.0055 |
+| Hindsight, 8,192 tokens (2 runs) | 71.8% | 16.3 s | $0.0071 |
+| Raw log (2 runs) | 70.3% | 22.9 s | $0.0067 |
+
+Our first run at 8,192 tokens passed 73.5%, three points above the raw log, and we were ready to lead with it. The repeat run came in lower, and over two runs each it is 71.8% against 70.3%, inside run-to-run noise and for a higher bill. Too little recall does cost answers: at 1,024 tokens Hindsight is the cheapest setup, at half the raw log's price, but passes six points fewer tests.
+
+Building the memory from three users' months of chat cost $11. After that, at the default recall, Hindsight costs $0.0055 a question against $0.0067 for the raw log, so at those prices the write would pay back after about 9,000 questions. We ran 600. That is a bad trade for an agent that sees each user once, and a good one for an assistant serving the same user for months.
+
+<Figure name="payback" height={300}>
+DolphinBench, total cost against questions answered. Solid, shaded: the 600 questions we ran. Dashed: a projection that assumes each further question costs what it cost in the run (raw log $0.0067; Hindsight $0.0055 after $11 to build the memory). A raw log that grows with each conversation would likely cost more per question over time; we did not measure that here.
+</Figure>
+
+### Deep work agents (CL Bench)
+
+On CL Bench, Hatchery's raw logs climb with the model, from .293 on Haiku 5.5 to .768 on Opus 5.5. Our raw log on Haiku reproduces the bottom rung: .333.
+
+Hindsight on the same Haiku scores .515 as shipped and .539 with source text, which puts it above raw logs on GPT-6 Luna (.442) and Sonnet 5.5 (.407), and above Hatchery's best Haiku setup, raw logs plus a wiki written by a dreaming agent (.427).
+
+<Figure name="card-cl" height={150}>
+CL Bench, Claude Haiku 5.5 medium effort, 5 runs each. Hindsight's cost per question is its agent ($0.014) plus its server ($0.009), almost all of it storing and consolidating lessons. Hindsight capped at 1,024 tokens: 8 runs; its time per question was not measured separately. Times are as measured: CL Bench's logs give only the total per question, which includes about seven recalls.
+</Figure>
+
+<Figure name="clstage" height={300}>
+CL Bench, Claude Haiku 5.5 medium effort, 5 runs each: 20 questions, a schema change, 20 more. Left: mean reward before and after the change; thin lines are single runs. Right: how many exploratory SQL queries the agent ran against the benchmark's database for each correct answer; both agents explore the same database, and neither memory runs SQL.
+</Figure>
+
+After question 20, CL Bench swaps in a migrated copy of the database and tells the agent it changed. Tables are renamed with their old copies left behind, deprecated columns keep stale values, some migrations are only partial, rows are soft-deleted and timestamps are split across fields. Part of what the agent learned about the old schema is now wrong, and it has to work out which part. That is where the gap opens. Before it, Hindsight leads .581 to .451. **After it, the raw log falls to .215 and gets 30% of questions right, while Hindsight holds .449 and 51%.** The raw log keeps every earlier attempt, right and wrong, and a small model reading them tends to repeat the wrong ones, as in the example above. In the traces we read, Hindsight had already sorted them when it wrote them down.
+
+Every CL Bench question is answered by querying a database. The agent with Hindsight runs 2.3 exploratory queries a question against 4.4 with the raw log, and after the change it needs 1.8 queries for each correct answer, against 4.2. Our reading is that part of what the agent would otherwise rediscover by querying arrives with the recall.
+
+Hindsight's own server work, almost all of it storing and consolidating lessons, adds $0.009 a question. The rest is in the agent: the recalled lessons stay in the conversation, so its prompts grow over the 40 questions. In total Hindsight costs $0.024 a question ($0.014 agent, $0.009 server) against $0.004 for the raw log, and replies in 32 s against 26 s. Capping recall at 1,024 tokens cuts the total to $0.017, though over eight runs the score drops to .46, still well above the raw log.
+
+### Background agents (TriageBench)
+
+We couldn't find a public benchmark that tested a background agent, so we built one: a stream of long support tickets for a software help desk. For each ticket the agent sets category, priority, team and duplicate, graded by exact match, and then sees the lead's resolution. The rules live only in the past (customer arrangements, recurring causes that point at the wrong team, rules that change over time), and two of them were built so that no single search finds them.
+
+Over 500 tickets the raw log and Hindsight tie, 92.0% and 91.8%, with 30 and 28 repeat mistakes on the 331 tickets an earlier resolution had taught. The rules designed to defeat a single search did not separate them either: told to search, Haiku chained about ten searches a ticket and found them. Hindsight looks once, when the ticket arrives, and finishes the median ticket in 18.5 s against 21.2 s.
+
+<Figure name="card-tri" height={120}>
+TriageBench, 500 tickets, Claude Haiku 5.5 high effort, memory given time to learn between tickets. Hindsight's cost includes its server work: storing, consolidating and recalling.
+</Figure>
+
+<Figure name="tricost" height={300}>
+TriageBench, 500 tickets, Claude Haiku 5.5 high effort, per 100-ticket window. Cost per ticket: agent calls priced per token; Hindsight's server work (storing, consolidating, recalling) is $0.0054 a ticket averaged over the run and shown as the lighter part of its bar. Right: share of tickets fully right.
+</Figure>
+
+The raw log agent reads more as history grows: 174k prompt tokens per ticket in the first hundred, 497k in the last, with 12 searches a ticket by the end. Hindsight stays near 135k.
+
+**Over 500 tickets the two cost about the same ($0.014 a ticket against $0.015), but Hindsight's cost per ticket is flat while the raw log's grows 2.3 times.** Over the last 100 tickets Hindsight costs 27% less. Accuracy improved for both over the run, from 89% to 95% for Hindsight and from 90% to 93% for the raw log, comparing the first and last hundred tickets.
+
+In this run each ticket waited for Hindsight to finish writing and consolidating before the next one, which doubled the wall time. Real tickets arrive minutes or hours apart, so a live desk would rarely wait. When we removed the pause and ran 1,000 tickets back to back, Hindsight lost about three points, 88.6% against 92.0%. In the misses we inspected, the right memory was usually recalled but buried among many others, in one case 154. Recalling half as much per ticket (2,048 tokens instead of 4,096) brought Hindsight to 90.0% over the 1,000 tickets, two points below the raw log, with the agent spending $0.006 a ticket against $0.016. We also tried a variant that tells the agent to look up the customer before acting; it scored 91%, with more lookups and a higher bill.
+
+## So, which one should I get?
+
+You have to pick one, and you will live with it. Teams usually choose a memory architecture for one, three or five years, so what matters is how each one does after that long: what it costs to run, and whether it can still get better.
+
+**A raw log gets slower and costlier as its history grows, while a memory system holds steady.** On the help desk, from ticket 500 to 1,000, the raw log's agent read about 465k prompt tokens a ticket against about 135k with Hindsight. It resolved the median ticket in 25.6 s against 21.1 s, up from 22.8 s over the whole run while Hindsight stayed near 21 s, and it cost $0.018 a ticket against $0.014, server work included. Most of the raw log's extra reading is served from the prompt cache, which is why three and a half times the tokens costs only 30% more. A cheaper model lowers both bills by the same factor, so the gap shrinks in dollars but stays. A busy support desk handles thousands of tickets a day: at 10,000, the raw log would spend about 17 more hours of agent time every day, and $48k more over three years at today's prices, or $28k more if model prices halve every year.
+
+<Figure name="proj" height={310}>
+Projection, not a measurement. Starting point measured on the help desk (Claude Haiku 5.5), tickets 501 to 1,000 of the 1,000-ticket run: mean time per ticket 27.9 s for the raw log and 21.8 s for Hindsight (end to end, recall included), cost $0.018 and $0.014 a ticket, Hindsight's server work included. Assumed: 10,000 tickets a day, and time and cost per ticket staying at that level, which is what the raw log did from ticket 500 to 1,000. Right: every model price halves once a year, for both. In that run Hindsight got no time to learn between tickets and scored 88.6% against 92.0%; given time, the two tied at 500 tickets.
+</Figure>
+
+**Better models help both designs; what else improves is on different curves.** A raw log can get better without losing anything: better indexes, smarter retrieval, caching, better search tools. Those follow the curve of search, which has had decades to mature; the search in these runs is SQLite's full-text index ranked with BM25, a method from the mid-1990s. Whatever the search finds still goes to the main model, which reads it on every task, so a raw log's accuracy, speed and cost stay tied to frontier models whose abilities and prices someone else sets. On CL Bench, Hatchery's raw logs went from .293 on Haiku to .768 on Opus as the reading model got stronger. **A memory system gets the same better reader, and the parts it adds, which write, rank and decide what reaches the agent, are small learned models that improve on the curve of machine learning.** Some of that is configuration: in these runs, changing only how much Hindsight recalls moved DolphinBench from half the raw log's cost to matching its accuracy for 20% less. **Hindsight itself has changed since it shipped.** In November we added [hs-decide-1-flash](https://docs.hindsight.ai/blog/2026/11/03/hindsight-models), a 0.8B decision model that answers the small yes-or-no judgments Hindsight used to send to its LLM. With Gemma 4 26B, the model behind Hindsight's own calls in these runs, our evals went from 76.6 to 81.1 and the cost from $16 to $12 per thousand cases; on gemini-3.8-flash the cost fell 2.4 times. Later that month a [new checkpoint](https://docs.hindsight.ai/blog/2026/11/27/hs-decide-1-flash-1127) of the same model raised Hindsight's pass rate on those evals from 80.9% to 90.9%, with the LLM unchanged. That is ten points in under a month, from retraining one 0.8B model.
+
+<Figure name="improve" height={300}>
+Where each design can get better after it ships, and on which curve. Filled boxes can improve without touching the stored history; the outlined box stays as it was written.
+</Figure>
+
+**Memory lets a smaller model do the work.** On CL Bench, Haiku with Hindsight (.515) scored above raw logs read by GPT-6 Luna (.442) and Sonnet 5.5 (.407). For some workloads, a small model with memory is enough.
+
+**Adding learning to a raw log turns it into a memory system.** Hatchery's best Haiku setup on CL Bench already adds a wiki written by a dreaming agent next to the log (.427), and the three-tier design they propose next puts a hot cache and an index of pointers in front of it. Both keep the log as the source of truth and learn something on top of it, which is the design this post argues for. We have run the writing side with one small model so far (Gemma 4 26B), and a stronger one is the next experiment; for deep work we also want to try Hindsight's reflect and pages, which keep reasoning rather than facts.
+
+**It works the other way too: a memory system can offer the raw log's search.** Hindsight already keeps every conversation it is given, as the source behind each memory, so a cheap full-text search over them would run on data it already has. A memory bank that does both could answer a one-off lookup the way a raw log does, and use what it learned for the work that repeats. The raw log is right that nothing should be thrown away and that plain search is often enough, and we plan to bring that into Hindsight: a team could start with search over everything its agents have seen, and let learning take over as the same history gets read again and again, without moving its data or choosing up front.
+
+## Conclusion
+
+A raw log is a reasonable choice for an agent that answers a question once, or sees a user only a few times: on DolphinBench the two tied, and the log costs nothing to build. For agents that read the same history again and again, or have to act on what earlier attempts taught them, these runs point to a memory system that learns at write time. On the help desk it cost about the same over 500 tickets, 27% less over the last 100, and answered faster. On CL Bench it held most of its score through the database migration, where the raw log lost half. The runs also show roughly when learning starts to pay: between 400 and 500 tickets on the help desk, and after about 9,000 questions for an assistant whose memory cost $11 to build.
+
+None of this is specific to Hindsight. Any memory that learns at write time gets the same better models a raw log gets, improves with the small learned models it is built from, and in these runs let a small model beat larger ones reading a raw log.
+
+Which side of the line your agent sits on depends on what it needs from memory: who waits for the answer and for how long, how many runs share the same facts, how strong the model is, whether memory answers questions or advises the agent on how to work, and what a wrong memory costs. They are worth writing down before you choose any memory, ours included.
+
+If you use Hindsight, these are the settings we would start from:
+
+| Agent | Setup we would start from | What the runs showed |
+|---|---|---|
+| Interactive | Automatic recall before each reply, no extra tool round trips; the default 4,096 tokens of recall. Build the memory ahead of time from the history you already have. | Same accuracy as the raw log, a third sooner. 1,024 tokens costs half as much but passes six points fewer tests; 8,192 was no better within run-to-run noise. |
+| Deep work | Automatic recall plus the memory tools, and send each outcome back to the conversation so the lesson gets stored. Cap recall at 1,024 tokens if cost matters more than the last points. | .515 against .333, holding up after the schema change; recalled lessons are what make it expensive, and the cap cuts the cost by 30% at .46. |
+| Background | Give the memory time to consolidate between tasks; if tasks arrive back to back, recall less per task (2,048 tokens). | Same accuracy, with a cost per ticket that stays flat as history grows, 27% below the raw log's by ticket 500. Back to back at 4,096 tokens it trailed by three points; at 2,048 by two, at well under half the raw log's agent cost. |
+
+<Callout><sup>1</sup> OpenRouter price for Gemma 4 26B A4B, December 2026. Hosting the model on your own GPUs brings it lower still.</Callout>
+
+<Callout>Every run, test by test, is on Agent Memory Benchmark: [DolphinBench](https://agentmemorybenchmark.ai/dataset/dolphinbench), [CL Bench](https://agentmemorybenchmark.ai/dataset/clbench), [TriageBench](https://agentmemorybenchmark.ai/dataset/triagebench). The commands to rerun each setup are in [agent-memory-benchmark](https://github.com/hindsightai/agent-memory-benchmark/tree/main/studies/hindsight-vs-rawlog), and the help-desk tickets in [hindsight-datasets](https://github.com/hindsightai/hindsight-datasets/tree/main/triagebench).</Callout>

@@ -1714,11 +1714,20 @@ html.docs-wrapper article blockquote p {
   line-height: 1.85;
 }
 
+/* Blog only: prose stops at 720px for a readable line; figures and tables keep the full column. */
+html.blog-post-page article p,
+html.blog-post-page article ul,
+html.blog-post-page article ol,
+html.blog-post-page article blockquote {
+  max-width: 720px;
+}
+
 /* Blog only: sans-serif body font */
 html.blog-post-page article p,
 html.blog-post-page article li,
 html.blog-post-page article blockquote p {
   font-family: 'Space Grotesk', 'Inter', sans-serif;
+  font-size: 1.125rem;
   font-weight: 400;
   letter-spacing: -0.01em;
 }

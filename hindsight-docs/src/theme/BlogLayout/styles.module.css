@@ -1,3 +1,19 @@
+/* Fixed-width rails so the text column takes what is left. */
+.left {
+  flex: 0 0 15rem;
+  max-width: 15rem;
+}
+
+.right {
+  flex: 0 0 15rem;
+  max-width: 15rem;
+}
+
+.main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .sticky {
   position: sticky;
   top: calc(var(--ifm-navbar-height) + 1.5rem);
@@ -24,7 +40,6 @@
 }
 
 .cta {
-  margin-top: 1.5rem;
   padding: 1rem;
   border: 1px solid var(--ifm-toc-border-color);
   border-radius: 8px;
@@ -56,6 +71,7 @@
   font-size: 0.8rem;
   color: var(--ifm-color-emphasis-700);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .backToTop:hover {
@@ -67,4 +83,11 @@
   .rail {
     display: none;
   }
+}
+
+/* Posts fill the window up to 1440px, then stay centred, so lines never get too long.
+   Doubled class to outrank Infima's .container max-width without !important. */
+.wide.wide {
+  max-width: 1440px;
+  padding: 0 2.5rem;
 }

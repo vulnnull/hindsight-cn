@@ -2566,6 +2566,7 @@ class _StoreOwnedMemories:
     iter_entity_maintenance_queue = MemoriesExtension.iter_entity_maintenance_queue
     iter_archived_memories = MemoriesExtension.iter_archived_memories
     transfer_document_exists = MemoriesExtension.transfer_document_exists
+    transfer_documents_existing = MemoriesExtension.transfer_documents_existing
 
     def store_owned_for(self, bank_id: str) -> bool:
         return True
@@ -2599,7 +2600,7 @@ async def test_export_bank_asks_for_the_store_when_the_caller_did_not_pass_one(m
 
 
 @pytest.mark.asyncio
-async def test_resolve_target_id_asks_the_store_that_holds_the_document(monkeypatch):
+async def test_the_conflict_check_asks_the_store_that_holds_the_document(monkeypatch):
     """Every `on_conflict` mode depends on the existence check, and it was SQL-only.
 
     For a bank whose document store is external the SQL row is absent, so the check always said "no
@@ -2615,14 +2616,17 @@ async def test_resolve_target_id_asks_the_store_that_holds_the_document(monkeypa
 
     monkeypatch.setattr(memories_mod, "get_memories", lambda: store)
 
+    existing = await importer_mod._existing_document_ids(None, "bank-x", ["doc-1", "doc-absent"])
+    assert existing == {"doc-1"}
+
     # Present in the store: skip declines, new-id remaps, replace keeps the id.
-    assert await importer_mod._resolve_target_id(None, "bank-x", "doc-1", "skip") is None
-    remapped = await importer_mod._resolve_target_id(None, "bank-x", "doc-1", "new-id")
+    assert importer_mod._target_id_given("doc-1", "doc-1" in existing, "skip") is None
+    remapped = importer_mod._target_id_given("doc-1", "doc-1" in existing, "new-id")
     assert remapped not in (None, "doc-1")
-    assert await importer_mod._resolve_target_id(None, "bank-x", "doc-1", "replace") == "doc-1"
+    assert importer_mod._target_id_given("doc-1", "doc-1" in existing, "replace") == "doc-1"
 
     # Absent from the store: no conflict, the original id is used.
-    assert await importer_mod._resolve_target_id(None, "bank-x", "doc-absent", "skip") == "doc-absent"
+    assert importer_mod._target_id_given("doc-absent", "doc-absent" in existing, "skip") == "doc-absent"
 
 
 class _RecordingStoreOwned(_StoreOwnedMemories):
