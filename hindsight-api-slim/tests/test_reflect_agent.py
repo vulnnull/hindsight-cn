@@ -2224,6 +2224,20 @@ class TestContextOverflowHelpers:
         assert _is_context_overflow_error(Exception("input is too long to process"))
         assert _is_context_overflow_error(Exception("too many tokens in the request"))
 
+    def test_is_context_overflow_error_ollama(self):
+        # Ollama's /api/chat wording (#7260).
+        assert _is_context_overflow_error(
+            Exception(
+                'HTTP 400 from http://127.0.0.1:11434/api/chat: {"error":"the prompt is longer than the context '
+                'length currently available to the model; shorten the prompt"}'
+            )
+        )
+
+    def test_is_context_overflow_error_llama_cpp(self):
+        assert _is_context_overflow_error(
+            Exception("the request exceeds the available context size, try increasing it")
+        )
+
     def test_is_context_overflow_error_unrelated(self):
         assert not _is_context_overflow_error(Exception("connection timeout"))
         assert not _is_context_overflow_error(Exception("rate limit exceeded"))

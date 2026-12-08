@@ -2979,6 +2979,23 @@ def _env_int(env_var: str) -> int | None:
     return int(raw) if raw else None
 
 
+def _reflect_context_budget_for(num_ctx: int, completion_cap: int | None) -> int:
+    """Reflect's context budget when it runs on Ollama with a known window (``num_ctx``).
+
+    The budget is where the loop stops gathering and synthesizes, so it must fit the window
+    Hindsight asks Ollama for (#7260). Leave room for the reply (the completion cap, or a
+    quarter of the window when uncapped), then 10% for what the estimate leaves out: tool
+    schemas, and tokenizer drift from the o200k_base count. Never above the fixed default.
+    """
+    reply = completion_cap or num_ctx // 4
+    if reply >= num_ctx:
+        logger.warning(
+            f"{ENV_REFLECT_MAX_COMPLETION_TOKENS}={reply} leaves no room in {ENV_LLM_OLLAMA_NUM_CTX}={num_ctx}: "
+            "reflect will synthesize without gathering evidence. Raise the context or lower the cap."
+        )
+    return max(1, min(DEFAULT_REFLECT_MAX_CONTEXT_TOKENS, int((num_ctx - reply) * 0.9)))
+
+
 def _env_int_or(env_var: str, default: int | None) -> int | None:
     """`_env_int` with a caller-supplied fallback. Reads the variable once, same reason.
 
@@ -5099,6 +5116,30 @@ class HindsightConfig:
     def from_env(cls) -> "HindsightConfig":
         """Create configuration from environment variables."""
         config = cls._read_env(os.getenv)
+        # Unset, the reflect budget follows Ollama's window when reflect or a page refresh can
+        # run on Ollama: the fixed default overran a smaller window (#7260). num_ctx only
+        # reaches the ollama provider, so other providers keep the default. Every chain
+        # member counts, since a failover member gets the same prompt; a member of a chain
+        # reflect does not use only makes the budget safer, never too big. Here rather than
+        # in _read_env, which runs again per embeddings side.
+        if _env_int_or(ENV_REFLECT_MAX_CONTEXT_TOKENS, None) is None and config.llm_ollama_num_ctx is not None:
+            reflect_provider = config.reflect_llm_provider or config.llm_provider
+            providers = [
+                reflect_provider,
+                config.mental_model_refresh_llm_provider or reflect_provider,
+                *(
+                    m.provider
+                    for m in (
+                        *config.llm_members,
+                        *config.reflect_llm_members,
+                        *config.mental_model_refresh_llm_members,
+                    )
+                ),
+            ]
+            if any(p.lower() == "ollama" for p in providers):
+                config.reflect_max_context_tokens = _reflect_context_budget_for(
+                    config.llm_ollama_num_ctx, config.reflect_max_completion_tokens
+                )
         # Sides first: when both replace the main embeddings config, its provider never
         # embeds anything, and validate() skips its dependency checks.
         config.query_embeddings = cls._embeddings_side_from_env(EMBEDDINGS_SIDE_QUERY)
@@ -6352,7 +6393,7 @@ class HindsightConfig:
                 DEFAULT_MENTAL_MODEL_DELTA_GATE_MAX_MEMORIES,
             ),
             reflect_max_context_tokens=int(
-                os.getenv(ENV_REFLECT_MAX_CONTEXT_TOKENS, str(DEFAULT_REFLECT_MAX_CONTEXT_TOKENS))
+                os.getenv(ENV_REFLECT_MAX_CONTEXT_TOKENS) or DEFAULT_REFLECT_MAX_CONTEXT_TOKENS
             ),
             reflect_wall_timeout=int(os.getenv(ENV_REFLECT_WALL_TIMEOUT, str(DEFAULT_REFLECT_WALL_TIMEOUT))),
             reflect_mission=os.getenv(ENV_REFLECT_MISSION) or None,

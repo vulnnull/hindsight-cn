@@ -484,6 +484,10 @@ def _is_context_overflow_error(exc: Exception) -> bool:
             "resource_exhausted",
             "input is too long",
             "too many tokens",
+            # Ollama: "the prompt is longer than the context length currently available..." (#7260)
+            "longer than the context length",
+            # llama.cpp server: "the request exceeds the available context size..."
+            "exceeds the available context size",
         )
     )
 

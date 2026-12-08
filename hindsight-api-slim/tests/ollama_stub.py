@@ -53,7 +53,7 @@ def chat_body(content: str, *, done_reason: str | None = None, **extra: Any) -> 
 
 
 @asynccontextmanager
-async def ollama_stub(*bodies: dict[str, Any]) -> AsyncIterator[OllamaStub]:
+async def ollama_stub(*bodies: dict[str, Any], status: int = 200) -> AsyncIterator[OllamaStub]:
     remaining = list(bodies)
     stub: OllamaStub | None = None
 
@@ -61,7 +61,7 @@ async def ollama_stub(*bodies: dict[str, Any]) -> AsyncIterator[OllamaStub]:
         assert stub is not None
         stub.requests.append(CapturedRequest(request.path, await request.json(), dict(request.headers)))
         body = remaining.pop(0) if len(remaining) > 1 else remaining[0]
-        return web.json_response(body)
+        return web.json_response(body, status=status)
 
     async with stub_server(handler) as base_url:
         stub = OllamaStub(base_url=base_url)

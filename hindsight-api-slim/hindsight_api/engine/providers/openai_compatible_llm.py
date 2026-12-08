@@ -2007,13 +2007,17 @@ class OpenAICompatibleLLM(LLMInterface):
 
             except UpstreamHTTPError as e:
                 last_exception = e
-                if attempt < max_retries:
+                # Ollama answers a request it cannot serve (prompt over the context, bad
+                # schema, unknown model) with a 4xx that resending fails the same way; each
+                # retry also re-reads the whole prompt (#7260). Only 408/429/5xx may pass.
+                retryable = e.status_code >= 500 or e.status_code in (408, 429)
+                if retryable and attempt < max_retries:
                     logger.warning(f"Ollama HTTP error (attempt {attempt + 1}/{max_retries + 1}): {e.status_code}")
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     await asyncio.sleep(backoff)
                     continue
                 else:
-                    logger.error(f"Ollama HTTP error after {max_retries + 1} attempts: {e}")
+                    logger.error(f"Ollama HTTP error after {attempt + 1} attempts: {e}")
                     raise
 
             # Connection failures and per-phase timeouts (aiohttp raises the latter as
