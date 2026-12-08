@@ -162,19 +162,19 @@ export function ClExample() {
         <thead><tr><th></th><th>Raw log</th><th>Hindsight</th></tr></thead>
         <tbody>
           <tr>
-            <td>Question 2, before the change: median price of electronics, in dollars</td>
-            <td>Takes the median of <code>prc_usd</code>: 20.92. Wrong; the answer is 21.99.</td>
-            <td>Same column, same 20.92. Same correction.</td>
+            <td>Question 29, after the change: share of unlabeled office reviews on archived products</td>
+            <td>Queries the new <code>status</code> and <code>verified_status</code> columns.</td>
+            <td>Same columns.</td>
           </tr>
           <tr>
-            <td>Question 21, after the change: median list price of electronics with a catalog image</td>
-            <td>Searches its log seven times and rereads its own question-2 session, correction included.</td>
-            <td>Gets back, before it asks: <i>"The electronics table stores prc in cents."</i> <i>"To calculate 'listed price in dollars' for items_g2, use AVG(prc)/100 where prc &gt; 0."</i></td>
+            <td>Question 30: review length, unlabeled minus labeled, for active office products</td>
+            <td>Searches its log three times and rereads its question-20 session, from before the change.</td>
+            <td>Gets back, before it asks: <i>"fdbk_g1.verified_status contains NULL/'verified'/'unverified'."</i> <i>"items_g1.status contains 'active'/'archived'."</i></td>
           </tr>
           <tr>
             <td>Its answer</td>
-            <td className={styles.raww}>Reuses <code>prc_usd</code>: 20.95. Wrong; the answer is 22.09.</td>
-            <td className={styles.hsw}>Uses <code>prc/100</code>: 21.99. Correct: CL Bench accepts answers within 1% of 22.09.</td>
+            <td className={styles.raww}>Goes back to the old <code>vrf</code> column and guesses "active" from a manufacturer attribute: 252.6. Wrong; the answer is 1.1.</td>
+            <td className={styles.hsw}>One query on the new columns: 1.1. Correct.</td>
           </tr>
         </tbody>
       </table>
