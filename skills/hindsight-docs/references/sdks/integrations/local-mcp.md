@@ -63,7 +63,7 @@ claude mcp add --transport http hindsight http://localhost:8888/mcp/my-bank/
 
 ## Available Tools
 
-The local server exposes the full tool set (29 tools in multi-bank mode, 26 in single-bank mode):
+The local server exposes the full tool set (single-bank mode leaves out the bank-management tools):
 
 **Core Memory**
 
@@ -78,6 +78,7 @@ The local server exposes the full tool set (29 tools in multi-bank mode, 26 in s
 | Tool | Description |
 |------|-------------|
 | `list_mental_models` | List pinned reflections for a bank |
+| `search_mental_models` | Hybrid search over mental models |
 | `get_mental_model` | Get a specific mental model |
 | `create_mental_model` | Create a new mental model with optional auto-refresh trigger |
 | `update_mental_model` | Update a mental model's metadata |

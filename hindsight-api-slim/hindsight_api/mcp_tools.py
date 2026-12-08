@@ -84,6 +84,7 @@ _ALL_TOOLS: frozenset[str] = frozenset(
         "list_banks",
         "create_bank",
         "list_mental_models",
+        "search_mental_models",
         "get_mental_model",
         "create_mental_model",
         "update_mental_model",
@@ -653,6 +654,7 @@ _READ_ONLY_TOOLS = {
     "get_bank",
     "get_bank_stats",
     "list_mental_models",
+    "search_mental_models",
     "get_mental_model",
     "list_directives",
     "list_memories",
@@ -747,6 +749,9 @@ def register_mcp_tools(
     # Mental model tools
     if "list_mental_models" in tools_to_register:
         _register_list_mental_models(mcp, memory, config)
+
+    if "search_mental_models" in tools_to_register:
+        _register_search_mental_models(mcp, memory, config)
 
     if "get_mental_model" in tools_to_register:
         _register_get_mental_model(mcp, memory, config)
@@ -1032,6 +1037,7 @@ _UNAUDITED_MCP_TOOLS: frozenset[str] = frozenset(
         "list_documents",
         "list_memories",
         "list_mental_models",
+        "search_mental_models",
         "list_operations",
         "list_tags",
         "search_pages",
@@ -2703,6 +2709,17 @@ async def _do_search_pages(
     return {"results": results, "total": len(results)}
 
 
+async def _do_search_mental_models(
+    memory: MemoryEngine, target_bank: str, request_context: RequestContext, *, query: str, limit: int
+) -> dict[str, Any]:
+    """Shared implementation for the search_mental_models MCP tool variants. ``limit`` is clamped
+    like search_pages'."""
+    results = await memory.search_mental_models(
+        bank_id=target_bank, query=query, limit=max(1, min(limit, 50)), request_context=request_context
+    )
+    return {"results": results, "total": len(results)}
+
+
 async def _do_get_page(
     memory: MemoryEngine, target_bank: str, request_context: RequestContext, *, page_id: str
 ) -> dict[str, Any]:
@@ -2960,6 +2977,69 @@ def _register_search_pages(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsC
                 bank_id=None,
                 as_json=False,
                 action="searching pages",
+                run=lambda target_bank: _run(target_bank, query, limit),
+            )
+
+
+def _register_search_mental_models(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig) -> None:
+    """Register the search_mental_models tool."""
+
+    async def _run(target_bank: str, query: str, limit: int) -> Any:
+        return await _do_search_mental_models(
+            memory, target_bank, _get_request_context(config), query=query, limit=limit
+        )
+
+    if config.include_bank_id_param:
+
+        @mcp.tool(annotations=_tool_annotations("search_mental_models"), output_schema=None)
+        async def search_mental_models(
+            query: str,
+            limit: int = 10,
+            bank_id: str | None = None,
+        ) -> str:
+            """
+            Find mental models by relevance (hybrid keyword + semantic search).
+
+            Searches the names and content of every mental model in the bank, including
+            the ones behind pages, returning ranked models with a short snippet each.
+            Read a hit in full with get_mental_model. Use recall to search raw memories.
+
+            Args:
+                query: What to search for
+                limit: Maximum mental models to return (1-50, default: 10)
+                bank_id: Optional bank (defaults to session bank). Use for cross-bank operations.
+            """
+            return await _run_tool(
+                config,
+                bank_id=bank_id,
+                as_json=True,
+                action="searching mental models",
+                run=lambda target_bank: _run(target_bank, query, limit),
+            )
+
+    else:
+
+        @mcp.tool(annotations=_tool_annotations("search_mental_models"))
+        async def search_mental_models(
+            query: str,
+            limit: int = 10,
+        ) -> dict:
+            """
+            Find mental models by relevance (hybrid keyword + semantic search).
+
+            Searches the names and content of every mental model in the bank, including
+            the ones behind pages, returning ranked models with a short snippet each.
+            Read a hit in full with get_mental_model. Use recall to search raw memories.
+
+            Args:
+                query: What to search for
+                limit: Maximum mental models to return (1-50, default: 10)
+            """
+            return await _run_tool(
+                config,
+                bank_id=None,
+                as_json=False,
+                action="searching mental models",
                 run=lambda target_bank: _run(target_bank, query, limit),
             )
 

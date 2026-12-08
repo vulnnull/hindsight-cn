@@ -100,8 +100,8 @@ The MCP server operates in two modes depending on the URL:
 
 | Mode | URL | Tools | bank_id |
 |------|-----|-------|---------|
-| **Single-bank** | `/mcp/{bank_id}/` | 27 tools (memory, mental models, directives, documents, operations, tags, bank management) | Implicit from URL |
-| **Multi-bank** | `/mcp/` | All 30 tools including `list_banks`, `create_bank`, `get_bank_stats` | Explicit `bank_id` parameter on each tool |
+| **Single-bank** | `/mcp/{bank_id}/` | Every bank-scoped tool (memory, mental models, directives, documents, operations, tags, pages, bank management) | Implicit from URL |
+| **Multi-bank** | `/mcp/` | Every tool, adding `list_banks`, `create_bank`, `get_bank_stats` and the knowledge-bank tools | Explicit `bank_id` parameter on each tool |
 
 **Single-bank mode** (recommended) scopes all operations to the bank in the URL. Tools don't expose a `bank_id` parameter.
 
@@ -350,6 +350,17 @@ model's synthesized content, call `get_mental_model` with an id from this list.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `tags` | list[string] | No | Filter models by tags |
+
+---
+
+### search_mental_models
+
+Find mental models by relevance: the same hybrid BM25 + vector search as `search_pages`, over the names and content of every mental model in the bank, including the ones behind pages. Returns ranked mental models with a snippet each.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | Yes | What to search for |
+| `limit` | integer | No | Maximum mental models to return, 1–50 (default: 10) |
 
 ---
 
