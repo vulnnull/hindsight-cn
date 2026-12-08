@@ -153,6 +153,30 @@ hindsight-admin repair-bank --all --attachments
 
 ---
 
+### repair-knowledge-bank
+
+Repair the knowledge banks' derived state. Memory banks are not touched: see [`repair-bank`](#repair-bank).
+
+**Backends.** Knowledge banks use the configured `HINDSIGHT_API_VECTOR_EXTENSION` and `HINDSIGHT_API_TEXT_SEARCH_EXTENSION`. When stored passages sit on another backend, the server refuses to start. That happens after you switch backend, and after upgrading to 1.3.1 or later from an older release on a non-default backend: before 1.3.1, knowledge banks always used pgvector HNSW and native text search, whatever was configured. This command moves the passages onto the configured backends. Vector indexes of another type are dropped and every bank's index is built again on the configured backend (ScaNN waits until a table holds enough rows, as it does at startup). The text-search column and index are rebuilt from the passage text. Nothing is re-embedded.
+
+Run it with the server stopped and the same `HINDSIGHT_API_*` settings the server uses, then start the server:
+
+```bash
+hindsight-admin repair-knowledge-bank --all [OPTIONS]
+```
+
+**Options:**
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `--all` | Repair every knowledge bank in the base schema and all discovered tenant schemas. Required: every knowledge bank shares the same tables. | — |
+| `--schema`, `-s` | Limit to a single schema. | All schemas |
+| `--dry-run` | Report what would be repaired without changing anything. | Off |
+
+PostgreSQL only. It is idempotent: a second run finds nothing to do.
+
+---
+
 ### reembed
 
 Switch to a different embedding model: re-embed every stored memory and mental model with it, in place, while your servers keep running. PostgreSQL only.

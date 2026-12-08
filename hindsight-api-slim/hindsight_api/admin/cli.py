@@ -1907,6 +1907,96 @@ def reembed(
         typer.echo("Next: restart every server with the new model, then run `hindsight-admin reembed --finish`.")
 
 
+async def _build_knowledge_vector_indexes(db_url: str, schema: str) -> None:
+    from ..knowledge.store import PostgresKnowledgeStore
+
+    conn = await _admin_connect(db_url)
+    token = _current_schema.set(schema)
+    try:
+        await PostgresKnowledgeStore(None).build_vector_indexes(conn, schema)
+    finally:
+        _current_schema.reset(token)
+        await conn.close()
+
+
+@app.command(name="repair-knowledge-bank")
+def repair_knowledge_bank(
+    # Required although it is the only scope today: every knowledge bank shares the repaired tables.
+    # It leaves room for a per-bank --bank, as repair-bank has, once a repair step works per bank.
+    all_banks: bool = typer.Option(
+        False, "--all", help="Repair every knowledge bank in the base schema and all discovered tenant schemas."
+    ),
+    schema: str | None = typer.Option(
+        None,
+        "--schema",
+        "-s",
+        help="Limit to a single schema. Defaults to the base schema plus discovered tenant schemas.",
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report what would be repaired without changing anything."),
+):
+    """Repair the knowledge banks' derived state. Run it with the server stopped and the server's settings.
+
+    Backends: the server refuses to start when stored knowledge-bank passages sit on another backend than
+    HINDSIGHT_API_VECTOR_EXTENSION / HINDSIGHT_API_TEXT_SEARCH_EXTENSION — after a backend switch, or
+    after upgrading to 1.3.1+ from an older release on a non-default backend, where knowledge banks
+    always used pgvector HNSW and native text search (#7264). This moves them onto the configured
+    backends: vector indexes of another type are dropped and every bank's is built again, and the
+    text-search column and index are rebuilt. Nothing is re-embedded. Every knowledge bank shares
+    these tables, so the repair is per schema, not per bank.
+
+    PostgreSQL only. Memory banks are not touched: see repair-bank.
+    """
+    from ..migrations import convert_knowledge_backends
+
+    if not all_banks:
+        typer.echo("Error: pass --all (the repair covers every knowledge bank in a schema).", err=True)
+        raise typer.Exit(2)
+    config = HindsightConfig.from_env()
+    if not config.database_url:
+        typer.echo("Error: Database URL not configured.", err=True)
+        raise typer.Exit(1)
+    if is_oracle_url(config.database_url):
+        typer.echo("Error: repair-knowledge-bank is PostgreSQL-only.", err=True)
+        raise typer.Exit(1)
+
+    resolved_url = asyncio.run(resolve_database_url(config.database_url))
+    schemas = [schema] if schema else asyncio.run(_resolve_schemas(config.database_schema))
+    dropped_verb = "would be dropped" if dry_run else "dropped"
+    converted = "would be converted" if dry_run else "converted"
+    typer.echo(f"Backends: vector={config.vector_extension}, text search={config.text_search_extension}")
+    failed_schemas: list[str] = []
+    for target_schema in schemas:
+        # Per schema, as repair-bank does: one broken tenant (a missing extension, a failed index
+        # build) must not leave every schema after it unrepaired, and so unable to start.
+        try:
+            result = convert_knowledge_backends(resolved_url, config, schema=target_schema, dry_run=dry_run)
+            if not dry_run:
+                asyncio.run(_build_knowledge_vector_indexes(resolved_url, target_schema))
+        except Exception as e:
+            typer.echo(f"  {target_schema}: FAILED: {e}", err=True)
+            failed_schemas.append(target_schema)
+            continue
+        if result.no_knowledge_tables:
+            typer.echo(f"  {result.schema}: no knowledge-bank tables (migrations not run), skipped")
+            continue
+        text_search = converted if result.text_search_converted else "already matching"
+        typer.echo(
+            f"  {result.schema}: {len(result.dropped_vector_indexes)} vector index(es) {dropped_verb}, "
+            f"text search {text_search}"
+        )
+    if failed_schemas:
+        typer.echo(
+            f"Failed on {len(failed_schemas)} schema(s): {', '.join(failed_schemas)}. "
+            "Re-run once the cause is cleared.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    if dry_run:
+        typer.echo("Without --dry-run, every knowledge bank's missing vector index would then be built.")
+    else:
+        typer.echo("Done. Knowledge banks are on the configured backends; start the server.")
+
+
 @app.command(
     name="chatgpt",
     context_settings={"allow_extra_args": True, "ignore_unknown_options": True, "help_option_names": []},

@@ -26,7 +26,7 @@ from .._vector_index import (
     should_defer_index_creation,
     uses_per_bank_vector_indexes,
 )
-from ..config import get_config
+from ..config import HindsightConfig, StaticConfigProxy, get_config
 from ..engine.db.ops_postgresql import create_index_without_queueing, pg_search_vector_expr
 from ..engine.db_utils import acquire_with_retry
 from ..engine.retain import timing as _timing
@@ -43,11 +43,17 @@ _HALFVEC_INDEX_MAX = 4000
 
 
 def _search_vector_sql(text_sql: str) -> str | None:
-    """What a passage's ``search_vector`` is written as on the configured text-search backend, or None
+    """What a passage's ``search_vector`` is written as on the configured text-search backend: see
+    ``kb_search_vector_sql``."""
+    return kb_search_vector_sql(get_config(), text_sql)
+
+
+def kb_search_vector_sql(config: HindsightConfig | StaticConfigProxy, text_sql: str) -> str | None:
+    """What a passage's ``search_vector`` is written as on ``config``'s text-search backend, or None
     where nothing is written: pg_textsearch and pgroonga index ``text`` itself, and pg_search's column
-    is generated (``migrations._add_kb_passages_search_column``, which fills existing rows the same way).
-    Native stays the plain ``simple`` words it always was; vchord tokenizes as the memory tables do."""
-    config = get_config()
+    is generated (``migrations._add_kb_passages_search_column``). Native stays the plain ``simple``
+    words it always was; vchord tokenizes as the memory tables do. ``hindsight-admin
+    repair-knowledge-bank`` fills a rebuilt column with it too."""
     if config.text_search_extension == "native":
         return f"to_tsvector('simple', coalesce({text_sql}, ''))"
     return pg_search_vector_expr(config, text_col=text_sql, context_col=None, signals_col=None, native_inline=False)
@@ -491,7 +497,8 @@ class PostgresKnowledgeStore(KnowledgeStore):
                         f"dimensions (HINDSIGHT_API_KB_EMBEDDINGS_DIMENSIONS) or delete the knowledge "
                         f"banks and write them again."
                     )
-                # The halfvec indexes cast to the old size; they are rebuilt below at the new one.
+                # The halfvec indexes cast to the old size; _reconcile_vector_indexes below builds the
+                # banks' (all empty) back at the new one.
                 for name in await conn.fetch(
                     "SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND tablename = $2 AND indexname LIKE $3",
                     schema,
@@ -501,23 +508,19 @@ class PostgresKnowledgeStore(KnowledgeStore):
                     await conn.execute(f"DROP INDEX IF EXISTS {fq_table(name['indexname'])}")
                 await conn.execute(f"ALTER TABLE {passages} ALTER COLUMN embedding TYPE vector({dimension})")
                 self._dimension = dimension
-                # The banks, all empty, get their index back at the new size.
-                await self._create_bank_indexes(conn, table_name)
             await self._reconcile_vector_indexes(conn, schema, table_name)
-
-    async def _create_bank_indexes(self, conn: Any, table_name: str) -> None:
-        for row in await conn.fetch(f"SELECT bank_id FROM {fq_table('banks')} WHERE kind = 'knowledge'"):
-            await self._create_bank_index(conn, table_name, row["bank_id"])
 
     async def _reconcile_vector_indexes(self, conn: Any, schema: str, table_name: str) -> None:
         """Bring the table's vector indexes to the configured ``HINDSIGHT_API_VECTOR_EXTENSION``: the
         knowledge-bank half of ``migrations.ensure_vector_extension``, run once per process and schema
-        under ``_pin_dimension``'s table lock. Every backend but ScaNN gets one index per bank (HNSW,
+        under ``_pin_dimension``'s table lock, or by ``build_vector_indexes`` (``hindsight-admin
+        repair-knowledge-bank``) with the server stopped. Every backend but ScaNN gets one index per bank (HNSW,
         DiskANN, vchordrq); ScaNN gets one for the table, as memory_units does, and only past the rows
         AlloyDB needs to build it (until then search scans exactly). An index of another type — the
         backend changed — is dropped and the banks' are built again; only on empty tables, as startup
-        (``migrations.ensure_vector_extension``) refuses the switch over stored passages. On an unchanged backend this is one
-        catalog read."""
+        (``migrations.ensure_vector_extension``) refuses the switch over stored passages unless
+        ``hindsight-admin repair-knowledge-bank`` dropped them first. A bank missing its index gets it
+        back. On an unchanged backend this is one catalog read and one read of the banks."""
         ext = get_config().vector_extension
         per_bank = uses_per_bank_vector_indexes(ext)
         table_index = _TABLE_INDEX[table_name]
@@ -537,8 +540,14 @@ class PostgresKnowledgeStore(KnowledgeStore):
             logger.info(f"Dropping knowledge vector index {name}: not a {ext} index")
             await conn.execute(f"DROP INDEX IF EXISTS {fq_table(name)}")
         if per_bank:
-            if stale:
-                await self._create_bank_indexes(conn, table_name)
+            if self._index_using() is None:
+                return  # this size cannot be indexed; search scans (_index_using says so)
+            # Every bank without its index gets it: the ones just dropped, and the ones
+            # `hindsight-admin repair-knowledge-bank` dropped (#7264).
+            kept = {r["indexname"] for r in rows} - set(stale)
+            for row in await conn.fetch(f"SELECT bank_id FROM {fq_table('banks')} WHERE kind = 'knowledge'"):
+                if _bank_index(table_name, row["bank_id"]) not in kept:
+                    await self._create_bank_index(conn, table_name, row["bank_id"])
             return
         if any(r["indexname"] == table_index for r in rows) and table_index not in stale:
             return
@@ -550,6 +559,27 @@ class PostgresKnowledgeStore(KnowledgeStore):
             conn,
             f"CREATE INDEX IF NOT EXISTS {table_index} ON {fq_table(table_name)} {index_using_clause(ext)}{where}",
         )
+
+    async def build_vector_indexes(self, conn: Any, schema: str) -> None:
+        """Build every knowledge bank's missing vector index on the configured backend, now: what the
+        first use of knowledge banks would otherwise do under the table lock. ``hindsight-admin
+        repair-knowledge-bank`` runs it with the server stopped. A table not created yet, or not
+        pinned to a dimension (nothing ever embedded), has nothing to build."""
+        for table_name in _BANK_INDEX_PREFIX:
+            dimension = await conn.fetchval(
+                """
+                SELECT a.atttypmod FROM pg_attribute a
+                JOIN pg_class c ON a.attrelid = c.oid JOIN pg_namespace n ON c.relnamespace = n.oid
+                WHERE n.nspname = $1 AND c.relname = $2 AND a.attname = 'embedding'
+                """,
+                schema,
+                table_name,
+            )
+            if dimension is None or dimension < 1:
+                continue
+            self._dimension = dimension
+            async with conn.transaction():
+                await self._reconcile_vector_indexes(conn, schema, table_name)
 
     def _index_using(self) -> str | None:
         ext = get_config().vector_extension
