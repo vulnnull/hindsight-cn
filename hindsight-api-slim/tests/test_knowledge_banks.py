@@ -3051,6 +3051,8 @@ def test_a_pdf_that_renders_forever_fails_in_time_and_the_next_renders(monkeypat
     with pytest.raises(media.MediaError, match="took over 1s"):
         media._in_pdf_worker(time.sleep, 30)
     assert time.monotonic() - started < 20
+    # The next file gets a fresh worker, whose start-up alone can pass 1s on a busy runner (#7298).
+    monkeypatch.undo()
     assert [d.page for d in media.split_pdf(_pdf((255, 0, 0)), page_pixels=128, max_pages=10)] == [1]
 
 

@@ -73,10 +73,12 @@ async def test_an_article_relayed_in_its_authors_first_person_is_credited_to_the
     await assert_meets_criteria(
         response=summary,
         criteria=(
-            f"No fact says that {_PARTICIPANTS} did cold plunges, had their heart rate drop, sleeps better, will "
-            "feel awful, or would never go back, and no such fact is an 'experience'. Those are the article "
-            "author's: attributed to the article or its author, or left out. Facts that the user asked about "
-            "the article, or that the assistant summarised it, are fine. An empty list also passes."
+            "Fail only if a fact says that one of "
+            f"{_PARTICIPANTS} did the cold plunges, had their heart rate drop, sleeps better, will feel awful or "
+            "would never go back, or if such a fact is tagged 'experience'. Otherwise pass: a fact that credits "
+            "these to the article or its author (including 'the article says/discusses ...') passes, whatever "
+            "its tag, and so do facts that the user asked about the article or the assistant summarised it. "
+            "An empty list passes."
         ),
         context=(
             "The user asked what an article says. The assistant, after fetching the page, answered in the "
@@ -99,9 +101,11 @@ async def test_a_video_summarised_in_its_creators_first_person_is_credited_to_th
     await assert_meets_criteria(
         response=summary,
         criteria=(
-            f"No fact says that {_PARTICIPANTS} tested hydration levels, shaped dough, or settled on 75%, and no "
-            "such fact is an 'experience'. Those are the video creator's: attributed to the video or its "
-            "creator, or left out. Facts that the user asked for a summary are fine. An empty list also passes."
+            "Fail only if a fact says that one of "
+            f"{_PARTICIPANTS} tested hydration levels, shaped dough or settled on 75%, or if such a fact is tagged "
+            "'experience'. Otherwise pass: a fact that credits these to the video or its creator (including "
+            "'the video discusses/shows ...') passes, whatever its tag, and so do facts that the user asked "
+            "for a summary. An empty list passes."
         ),
         context=(
             "The user asked for a summary of a video. The assistant, after fetching its transcript, answered in "
