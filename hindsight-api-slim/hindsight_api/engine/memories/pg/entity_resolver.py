@@ -565,19 +565,43 @@ class EntityResolver:
         if not stats and not cooccurrences:
             return
 
-        async with use_or_acquire(self.pool, conn) as conn:
-            if stats:
-                # Aggregate: sum counts and find max date per entity_id.
-                agg: dict[str, _EntityStatAgg] = defaultdict(_EntityStatAgg)
-                for s in stats:
-                    entry = agg[s.entity_id]
-                    entry.count += 1
-                    if s.event_date is not None:
-                        entry.max_date = s.event_date if entry.max_date is None else max(entry.max_date, s.event_date)
+        # Aggregate: sum counts and find max date per entity_id.
+        agg: dict[str, _EntityStatAgg] = defaultdict(_EntityStatAgg)
+        for s in stats:
+            entry = agg[s.entity_id]
+            entry.count += 1
+            if s.event_date is not None:
+                entry.max_date = s.event_date if entry.max_date is None else max(entry.max_date, s.event_date)
+        stat_rows = sorted((eid, a.count, a.max_date) for eid, a in agg.items())
 
-                # Sort by entity_id so all concurrent workers acquire row locks in
-                # the same order — prevents circular lock dependencies (deadlocks).
-                rows = sorted((eid, a.count, a.max_date) for eid, a in agg.items())
+        # Aggregate per (entity_id_1, entity_id_2): count occurrences and keep the
+        # latest event_date we saw. GREATEST(...) in the SQL merges against the
+        # existing row; folding the batch here keeps executemany from sending the
+        # same pair twice.
+        coo_agg: dict[tuple[str, str], tuple[int, datetime | None]] = {}
+        for c in cooccurrences:
+            pair = (c.entity_id_1, c.entity_id_2)
+            prev_count, prev_date = coo_agg.get(pair, (0, None))
+            coo_agg[pair] = (prev_count + 1, _later_date(prev_date, c.event_date))
+        now = datetime.now(UTC)
+        coo_rows = sorted((e1, e2, count, event_date or now) for (e1, e2), (count, event_date) in coo_agg.items())
+
+        async with use_or_acquire(self.pool, conn) as conn, conn.transaction():
+            # Lock every entity this flush touches in one ascending pass before
+            # writing (#7216). The co-occurrence upsert locks both entities of each
+            # pair through its FKs in pair order — (a, d), (b, c) takes a, d, b, c —
+            # while release_entity_postings and restore_entity_postings lock entities
+            # ascending, so that order deadlocks against them. NO KEY UPDATE is what
+            # the mention UPDATE takes anyway and covers the FKs' KEY SHARE, so the
+            # writes below take no new row lock. In groups of 1,000, each above the
+            # one before: Oracle expands `= ANY` into an IN list capped at 1,000.
+            to_lock = sorted({r[0] for r in stat_rows} | {e for r in coo_rows for e in r[:2]})
+            for start in range(0, len(to_lock), 1000):
+                await conn.execute(
+                    f"SELECT id FROM {fq_table('entities')} WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE",
+                    to_lock[start : start + 1000],
+                )
+            if stat_rows:
                 await conn.executemany(
                     f"""
                     UPDATE {fq_table("entities")} SET
@@ -585,22 +609,9 @@ class EntityResolver:
                         last_seen     = GREATEST(last_seen, $3)
                     WHERE id = $1::uuid
                     """,
-                    rows,
+                    stat_rows,
                 )
-
-            if cooccurrences:
-                # Aggregate per (entity_id_1, entity_id_2): count occurrences and
-                # keep the latest event_date we saw. Using GREATEST(...) in the SQL
-                # already handles merging against the existing row; here we fold
-                # the batch so executemany doesn't send the same pair twice.
-                coo_agg: dict[tuple[str, str], tuple[int, datetime | None]] = {}
-                for c in cooccurrences:
-                    pair = (c.entity_id_1, c.entity_id_2)
-                    prev_count, prev_date = coo_agg.get(pair, (0, None))
-                    coo_agg[pair] = (prev_count + 1, _later_date(prev_date, c.event_date))
-
-                now = datetime.now(UTC)
-                # Sort by (entity_id_1, entity_id_2) for consistent lock ordering.
+            if coo_rows:
                 await conn.executemany(
                     f"""
                     INSERT INTO {fq_table("entity_cooccurrences")}
@@ -611,7 +622,7 @@ class EntityResolver:
                         cooccurrence_count = {fq_table("entity_cooccurrences")}.cooccurrence_count + EXCLUDED.cooccurrence_count,
                         last_cooccurred    = GREATEST({fq_table("entity_cooccurrences")}.last_cooccurred, EXCLUDED.last_cooccurred)
                     """,
-                    sorted((e1, e2, count, event_date or now) for (e1, e2), (count, event_date) in coo_agg.items()),
+                    coo_rows,
                 )
 
     @staticmethod

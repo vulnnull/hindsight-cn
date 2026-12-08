@@ -2,7 +2,7 @@
 
 Mirror of #1795 (which covered ``from_unit_id``). Temporal / ANN link inserts
 reference a **pre-existing neighbor** unit as ``to_unit_id`` (see
-``create_temporal_links_batch_per_fact`` / ``compute_semantic_links_ann``). The FK
+``temporal_links_for_new_units`` / ``compute_semantic_links_ann``). The FK
 ``fk_memory_links_to_unit_id_memory_units`` is ``DEFERRABLE INITIALLY DEFERRED``
 (migration ``9f8e7d6c5b4a``), so the INSERT takes **no lock** on the parent
 ``memory_units`` row — the check is pushed to COMMIT. A concurrent committed

@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from hindsight_api.engine.memories.base import RetainLinkCounts
 from hindsight_api.engine.memories.pg import links as link_utils
 from hindsight_api.engine.retain import embedding_utils, entity_processing, link_creation, orchestrator
 from hindsight_api.engine.retain.orchestrator import (
@@ -277,18 +278,18 @@ class TestSemanticLinkThresholdPropagation:
         """The Phase 2 wrapper forwards the resolved threshold to link_utils."""
         captured_thresholds: list[float] = []
 
-        async def fake_create_semantic_links_batch(*_args, **kwargs):
-            captured_thresholds.append(kwargs["threshold"])
-            return 0
+        async def fake_create_retain_links(*_args, **kwargs):
+            captured_thresholds.append(kwargs["semantic_threshold"])
+            return RetainLinkCounts()
 
-        monkeypatch.setattr(link_utils, "create_semantic_links_batch", fake_create_semantic_links_batch)
+        monkeypatch.setattr(link_utils, "create_retain_links", fake_create_retain_links)
 
-        await link_creation.create_semantic_links_batch(
+        await link_creation.create_links_batch(
             conn=object(),
             bank_id="bank",
             unit_ids=["unit"],
-            embeddings=[[1.0]],
-            threshold=0.83,
+            facts=[SimpleNamespace(embedding=[1.0], causal_relations=None)],
+            semantic_threshold=0.83,
         )
 
         assert captured_thresholds == [0.83]
