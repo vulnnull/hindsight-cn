@@ -771,7 +771,6 @@ from .reflect import (
     ReflectToolTokenLimits,
     run_reflect_agent,
 )
-from .reflect.models import StructuredOutputResult
 from .reflect.retractions import (
     RetractedGrounding,
     based_on_fact_ids,
@@ -20118,19 +20117,6 @@ class MemoryEngine(MemoryEngineInterface):
             prev_structured_output = (mental_model.get("reflect_response") or {}).get("structured_output")
             prev_based_on = (mental_model.get("reflect_response") or {}).get("based_on")
 
-            async def _structured_output_for(content_text: str) -> StructuredOutputResult:
-                if not response_schema or not content_text.strip():
-                    return StructuredOutputResult(error="no response_schema, or the content was empty")
-                from .reflect.agent import _generate_structured_output
-
-                return await _generate_structured_output(
-                    content_text,
-                    response_schema,
-                    self._reflect_llm_config,
-                    f"mm-{mental_model_id[:8]}",
-                    mental_model.get("max_tokens"),
-                )
-
             if run.outcome == "content_preserved_no_new_facts":
                 logger.info(
                     f"[MENTAL_MODELS] Refresh for {mental_model_id} ({run.effective_mode}): "
@@ -20249,8 +20235,20 @@ class MemoryEngine(MemoryEngineInterface):
             # persisting content with no structured view (which would also clobber the
             # previously-stored value); failing here leaves content/structured untouched,
             # so the prior content and structured_output are preserved for retry.
-            if response_schema:
-                structured = await _structured_output_for(run.final_content)
+            # An empty document reaching this point was emptied on purpose (its whole
+            # source is gone — every accidental empty failed above), so it has no
+            # structured view: store none rather than fail a refresh whose retry is
+            # bound to come back the same (#7277).
+            if response_schema and run.final_content.strip():
+                from .reflect.agent import _generate_structured_output
+
+                structured = await _generate_structured_output(
+                    run.final_content,
+                    response_schema,
+                    self._reflect_llm_config,
+                    f"mm-{mental_model_id[:8]}",
+                    mental_model.get("max_tokens"),
+                )
                 if structured.structured_output is None:
                     await _preserve_and_fail(
                         reason="structured_output_failed",
