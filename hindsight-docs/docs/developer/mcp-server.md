@@ -238,6 +238,20 @@ Search memories to provide personalized responses.
 }
 ```
 
+Facts from the same document usually share one `context`. To keep the response small, each distinct `context` is sent once in a top-level `contexts` map, and every result points to its own with `context_ref`:
+
+```json
+{
+  "contexts": {"c1": "Meeting notes, Q3 vendor sync. Speaker labels are not names."},
+  "results": [
+    {"id": "...", "text": "Speaker 1 proposed net-60 terms", "context_ref": "c1"},
+    {"id": "...", "text": "Legal review is pending", "context_ref": "c1"}
+  ]
+}
+```
+
+The text is never changed, only identical strings are merged, and a result without a `context` has no `context_ref`. The HTTP recall API still returns `context` on each result.
+
 **When to use:**
 - Start of conversation to recall relevant context
 - Before making recommendations
