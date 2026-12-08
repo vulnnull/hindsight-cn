@@ -642,6 +642,55 @@ def _prepend_text(content: Any, text: str) -> Any:
     return [{"type": "input_text" if responses_shape else "text", "text": text}, *parts]
 
 
+#: ``data:<media type>;base64,<payload>`` — the OpenAI-style image part's URL form.
+_DATA_URI_RE = re.compile(r"^data:[\w.+-]+/[\w.+-]+;base64,(?P<data>.*)$", re.DOTALL)
+
+
+def _to_ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Translate OpenAI-style content-part lists into Ollama's native /api/chat shape.
+
+    Native ``/api/chat`` takes ``content`` as a plain string and images as a
+    sibling ``images`` list of bare base64 (no ``data:`` prefix); a part list in
+    ``content`` is rejected with "cannot unmarshal array" (#6353). Text parts
+    are joined in order; string-content messages pass through untouched. Parts
+    Ollama has no field for (URL images, PDFs) raise ``ValueError``.
+    """
+    converted: list[dict[str, Any]] = []
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            converted.append(message)
+            continue
+        texts: list[str] = []
+        images: list[str] = []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            kind = part.get("type")
+            if kind in _TEXT_PART_TYPES:
+                texts.append(part.get("text", ""))
+            elif kind == "image_url":
+                match = _DATA_URI_RE.match((part.get("image_url") or {}).get("url", ""))
+                if match is None:
+                    # Ollama only takes inline base64; it cannot fetch a URL.
+                    raise ValueError("Ollama native API needs images as base64 data URIs, got a URL")
+                images.append(match.group("data"))
+            else:
+                # Ollama has no document input. Failing beats silently retaining a
+                # memory with the PDF missing from it.
+                name = (part.get("file") or {}).get("filename") if kind == "file" else None
+                raise ValueError(
+                    f"Ollama cannot read {kind!r} attachments{f' ({name})' if name else ''}; "
+                    "only images are supported. Use a provider with document input (e.g. Gemini, Anthropic) "
+                    "as the vision provider, or send the document's text instead."
+                )
+        native = {**message, "content": "\n\n".join(t for t in texts if t)}
+        if images:
+            native["images"] = images
+        converted.append(native)
+    return converted
+
+
 def _ensure_json_word_in_user_message(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Some OpenAI-compatible gateways require 'json' in a user message for json_object mode."""
 
@@ -1792,7 +1841,7 @@ class OpenAICompatibleLLM(LLMInterface):
         # Build request payload
         payload: dict[str, Any] = {
             "model": self.model,
-            "messages": messages,
+            "messages": _to_ollama_messages(messages),
             "stream": False,
             # Disable thinking by default (qwen3.5, etc.). Override via
             # extra_body, e.g. {"think": "low"} for gpt-oss models (see #3246).
