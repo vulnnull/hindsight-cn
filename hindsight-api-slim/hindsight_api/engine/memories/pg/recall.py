@@ -327,6 +327,24 @@ def _best_date(row: Any) -> datetime | None:
     return start or end or finite_utc(row["mentioned_at"])
 
 
+def _window_proximity(when: datetime, start_date: datetime, end_date: datetime) -> float:
+    """How close `when` is to the asked window, in [0, 1]: 1.0 anywhere inside it, decaying
+    linearly with distance to the nearest edge and reaching 0 at half the window's length.
+
+    Distance is to the window, not its midpoint: a date-only fact (stored at midnight) on the
+    asked day is as on-time as one stored at noon (#7280)."""
+    if start_date <= when <= end_date:
+        return 1.0
+    half_window_days = (end_date - start_date).total_seconds() / 86400 / 2
+    # A zero-length window has no scale to decay over: only its own instant is on time.
+    # (The midpoint form returned 1.0 for every fact here.)
+    if half_window_days <= 0:
+        return 0.0
+    edge = start_date if when < start_date else end_date
+    days_outside = abs((when - edge).total_seconds()) / 86400
+    return 1.0 - min(days_outside / half_window_days, 1.0)
+
+
 def _select_with_temporal_coverage(
     pool: list,
     start_date: datetime,
@@ -522,10 +540,6 @@ async def retrieve_temporal_combined_sql(
         for ft, rows in pool_by_ft.items()
     }
 
-    # Calculate shared temporal parameters
-    total_days = (end_date - start_date).total_seconds() / 86400
-    mid_date = start_date + (end_date - start_date) / 2
-
     # Process each fact type (spreading needs to stay per fact type due to link filtering)
     results_by_ft: dict[str, list[RetrievalResult]] = {}
 
@@ -558,8 +572,7 @@ async def retrieve_temporal_combined_sql(
             # Calculate temporal proximity
             best_date = _best_date(ep)
             if best_date:
-                days_from_mid = abs((best_date - mid_date).total_seconds() / 86400)
-                temporal_proximity = 1.0 - min(days_from_mid / (total_days / 2), 1.0) if total_days > 0 else 1.0
+                temporal_proximity = _window_proximity(best_date, start_date, end_date)
             else:
                 temporal_proximity = 0.5
 
@@ -670,10 +683,7 @@ async def retrieve_temporal_combined_sql(
 
                 neighbor_best_date = _best_date(n)
                 if neighbor_best_date:
-                    days_from_mid = abs((neighbor_best_date - mid_date).total_seconds() / 86400)
-                    neighbor_temporal_proximity = (
-                        1.0 - min(days_from_mid / (total_days / 2), 1.0) if total_days > 0 else 1.0
-                    )
+                    neighbor_temporal_proximity = _window_proximity(neighbor_best_date, start_date, end_date)
                 else:
                     neighbor_temporal_proximity = 0.3
 
