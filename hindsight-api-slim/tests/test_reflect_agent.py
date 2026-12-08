@@ -32,6 +32,7 @@ from hindsight_api.engine.reflect.agent import (
     _is_done_tool,
     _normalize_tool_name,
     _process_done_tool,
+    _with_cited_handles,
     run_reflect_agent,
 )
 from hindsight_api.engine.reflect.models import TokenUsageSummary
@@ -3131,6 +3132,49 @@ class TestReflectShortIdAliases:
         assert result.used_observation_ids == ["obs-uuid-1"]
         # The raw record stays in the trace; only the prompt carried the alias.
         assert result.tool_trace[1].output["memories"][0]["id"] == "mem-uuid-1"
+
+
+def test_cited_ids_max_items_stays_within_grammar_limits():
+    """A large retrieval must not push done's maxItems past what grammar engines accept (#7254).
+
+    oMLX and llama.cpp compile the schema into a grammar and refuse maxItems above 256;
+    the enum still lists every handle, so nothing citable is lost.
+    """
+    presenter = ToolResultPresenter()
+    for i in range(983):
+        presenter.alias(f"mem-{i}", "f")
+    presenter.alias("obs-1", "o")
+    done = {
+        "function": {
+            "name": "done",
+            "parameters": {
+                "type": "object",
+                "properties": {"memory_ids": {"type": "array"}, "observation_ids": {"type": "array"}},
+            },
+        }
+    }
+
+    properties = _with_cited_handles([done], presenter)[0]["function"]["parameters"]["properties"]
+
+    assert len(properties["memory_ids"]["items"]["enum"]) == 983
+    assert properties["memory_ids"]["maxItems"] == 256
+    assert properties["observation_ids"]["maxItems"] == 1
+
+
+def test_cited_ids_max_items_at_the_bound_is_unchanged():
+    presenter = ToolResultPresenter()
+    for i in range(256):
+        presenter.alias(f"mem-{i}", "f")
+    done = {
+        "function": {
+            "name": "done",
+            "parameters": {"type": "object", "properties": {"memory_ids": {"type": "array"}}},
+        }
+    }
+
+    field = _with_cited_handles([done], presenter)[0]["function"]["parameters"]["properties"]["memory_ids"]
+
+    assert field["maxItems"] == 256
 
 
 def _done(arguments: dict) -> LLMToolCallResult:

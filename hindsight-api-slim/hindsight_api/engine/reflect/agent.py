@@ -2505,6 +2505,11 @@ def _missing_done_answer(done_call: "LLMToolCall", finish_reason: str | None, as
     return f"the call has no `{field}`: write the full answer in `{field}`, not only `answer_found`"
 
 
+#: Upper bound on how many ids one of done's id fields may cite. Grammar-compiling
+#: OpenAI-compatible servers (oMLX, llama.cpp) expand maxItems into the grammar and refuse
+#: large values ("maxItems 983 ... is above 256", #7254); no real answer cites more.
+_MAX_CITED_IDS = 256
+
 #: Which alias prefix each of done's id fields cites (presentation._LISTS).
 _CITED_ID_PREFIXES = {"memory_ids": "f", "observation_ids": "o", "mental_model_ids": "p"}
 
@@ -2540,7 +2545,7 @@ def _with_cited_handles(tools: list[dict[str, Any]], presenter: ToolResultPresen
                     # Emitted like every other maxItems: providers that reject the keyword
                     # (Anthropic) strip it themselves. It used to be gated on
                     # llm_supports_max_items, which #6164 removed.
-                    "maxItems": len(handles),
+                    "maxItems": min(len(handles), _MAX_CITED_IDS),
                 }
                 if field not in required:
                     required.append(field)
