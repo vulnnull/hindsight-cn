@@ -1675,7 +1675,7 @@ class TestReflectAgentMocked:
         # directive instead.
         assert mock_llm.call.await_args.kwargs["max_completion_tokens"] is None
         final_prompt = mock_llm.call.await_args.kwargs["messages"][1]["content"]
-        assert f"approximately {cap} tokens" in final_prompt
+        assert f"under {cap} tokens" in final_prompt
 
     @pytest.mark.asyncio
     async def test_max_iterations_reached(self, mock_llm, mock_functions):

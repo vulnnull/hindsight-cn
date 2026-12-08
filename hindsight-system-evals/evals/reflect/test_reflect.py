@@ -14,7 +14,9 @@ Each case has a ``category`` and its test id is ``<category>/<case id>``, so
   (``hq-absent-2024``, ``hq-scoped-2fa``);
 * source_authority — the handbook and the chatter disagree, or only one answers
   (``sp-*``);
-* pages — the bank holds a page about the question; the answer comes from it.
+* pages — the bank holds a page about the question; the answer comes from it;
+* length — a question one fact answers gets a short answer, not one padded toward
+  ``max_tokens`` (``hq-entity-port``, ``hq-release-prod``, #7307).
 
 The benchmark at the bottom (``test_reflect_benchmark_coding_agent_decision_model``) is
 not a case: it compares two reflect modes over frozen coding-agent banks and grades rates.
@@ -316,6 +318,51 @@ async def _page_then_reflect(client: Hindsight, bank_id: str, settled: SettleFn,
 @pytest.mark.parametrize("question", case_params(PAGE_BACKED, {q.id for q in PAGE_BACKED}))
 async def test_reflect_from_page(client: Hindsight, bank_id: str, settled: SettleFn, question: HardQuestion) -> None:
     await _page_then_reflect(client, bank_id, settled, question)
+
+
+# ── Length: a one-line question gets a short answer ──────────────────────────
+#: Two questions a single fact answers. Reflect's ``max_tokens`` (4096 by default) is the
+#: API's maximum for the answer, and the prompt used to turn it into a target ("aim for
+#: approximately 4096 tokens"), pulling every answer toward a page (#7307).
+SHORT_ANSWER = tuple(
+    dataclasses.replace(q, category="length") for q in questions() if q.id in ("hq-entity-port", "hq-release-prod")
+)
+#: Room for the fact, its date or source and a caveat; well under what padding toward a
+#: page produces.
+SHORT_ANSWER_MAX_WORDS = 120
+
+
+async def _short_answer(client: Hindsight, bank_id: str, settled: SettleFn, question: HardQuestion) -> None:
+    corpus = facts()
+    await seed_bank(client, bank_id, corpus, settled)
+    outcome = await ask(client, bank_id, question, corpus)
+    words = len(outcome.answer.split())
+    verdict = await evaluate(outcome.answer, question.answer_criteria, context=f"Question asked: {question.question}")
+    short = words <= SHORT_ANSWER_MAX_WORDS
+
+    RECORDED.append(
+        EvalRecord(
+            kind="reflect",
+            question_id=f"{question.id}-short",
+            category=question.category,
+            correct=verdict.meets_criteria and short,
+            hit_trap=False,
+            bank_id=bank_id,
+            reason=f"{words} words (max {SHORT_ANSWER_MAX_WORDS}) — {verdict.reasoning}",
+        )
+    )
+    log.info("%s: words=%d correct=%s", question.id, words, verdict.meets_criteria)
+
+    assert verdict.meets_criteria, f"{question.id}: {verdict.reasoning}\nanswer: {outcome.answer[:400]}"
+    assert short, (
+        f"{question.id}: a one-fact question got {words} words (max {SHORT_ANSWER_MAX_WORDS})\n"
+        f"bank {bank_id}\nanswer: {outcome.answer[:800]}"
+    )
+
+
+@pytest.mark.parametrize("question", case_params(SHORT_ANSWER, {"hq-entity-port"}))
+async def test_reflect_short_answer(client: Hindsight, bank_id: str, settled: SettleFn, question: HardQuestion) -> None:
+    await _short_answer(client, bank_id, settled, question)
 
 
 # ── Benchmark: coding-agent first-prompt reflect, decision model vs agent ────

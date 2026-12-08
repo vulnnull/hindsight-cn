@@ -507,12 +507,12 @@ def _render_reflect(
     directives: list[dict[str, Any]] | None,
 ) -> PromptPreview:
     from .reflect.prompts import (
-        _TOOLS_LANGUAGE_RULE,
         bank_disposition_line,
         bank_name_line,
         build_agent_user_prompt,
         build_directives_section,
         build_system_prompt_for_tools,
+        tools_language_rule,
     )
     from .stored_dates import bank_timezone
 
@@ -564,7 +564,7 @@ def _render_reflect(
             active=bool(directives),
         ),
         _setting("reflect_mission", mission, value=config.reflect_mission),
-        *_language_blocks(config, _TOOLS_LANGUAGE_RULE),
+        *_language_blocks(config, tools_language_rule(bool(directives))),
     ]
     # The mission is restated after the question too (see build_agent_user_prompt).
     user_pieces = [

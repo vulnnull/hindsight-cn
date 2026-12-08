@@ -22,7 +22,7 @@ import pytest
 from hindsight_api.config import HindsightConfig, clear_config_cache
 from hindsight_api.engine.llm_interface import LLMToolChoice
 from hindsight_api.engine.reflect.agent import run_reflect_agent
-from hindsight_api.engine.reflect.prompts import build_final_prompt
+from hindsight_api.engine.reflect.prompts import build_done_request_prompt, build_final_prompt, build_reduce_prompt
 
 BANK = {"name": "TestBank", "mission": "Testing"}
 
@@ -33,7 +33,9 @@ BANK = {"name": "TestBank", "mission": "Testing"}
 def test_build_final_prompt_includes_length_directive():
     prompt = build_final_prompt("q", [], BANK, max_tokens=3072)
     assert "## Length" in prompt
-    assert "approximately 3072 tokens" in prompt
+    # A reflect answer's max_tokens is the API's maximum, not a length to aim for (#7307).
+    assert "under 3072 tokens" in prompt
+    assert "approximately" not in prompt
     # The whole point: steer toward a clean stop, never a hard mid-word cut.
     assert "NEVER stop" in prompt
 
@@ -41,6 +43,17 @@ def test_build_final_prompt_includes_length_directive():
 def test_build_final_prompt_omits_length_directive_when_unset():
     prompt = build_final_prompt("q", [], BANK)
     assert "## Length" not in prompt
+
+
+def test_a_page_aims_for_its_budget_and_an_answer_stays_under_it():
+    """A page's max_tokens is its length budget; a reflect answer's is a ceiling (#7307)."""
+    answer = build_done_request_prompt("What Rust version is pinned?", 4096)
+    page = build_done_request_prompt("Rust toolchain", 4096, as_document=True)
+    assert "under 4096 tokens" in answer and "approximately" not in answer
+    assert "approximately 4096 tokens" in page
+    # The fallback answer prompts follow the same rule.
+    assert "approximately 4096 tokens" in build_final_prompt("q", [], BANK, max_tokens=4096, as_document=True)
+    assert "approximately 4096 tokens" in build_reduce_prompt("q", ["- a"], BANK, max_tokens=4096, as_document=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -122,7 +135,7 @@ async def test_forced_synthesis_uncapped_by_default(monkeypatch):
         assert result.text == "Synthesized final answer."
         # Uncapped transport; page length reached the model via the prompt.
         assert llm.call.await_args.kwargs["max_completion_tokens"] is None
-        assert "approximately 64 tokens" in llm.call.await_args.kwargs["messages"][1]["content"]
+        assert "under 64 tokens" in llm.call.await_args.kwargs["messages"][1]["content"]
     finally:
         clear_config_cache()
 

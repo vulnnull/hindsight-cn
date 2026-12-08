@@ -613,7 +613,9 @@ async def _run_reflect_agent_inner(
         expand_fn: Tool callback for expand (memory_ids, depth) -> result
         context: Optional additional context
         max_iterations: Maximum number of iterations before forcing response
-        max_tokens: Desired *visible* length of the final answer. Communicated to
+        max_tokens: Visible-length bound of the final answer: the length a page
+            aims for (``answer_as_document``), a ceiling for a reflect answer
+            (#7307). Communicated to
             the model as a soft directive and enforced by the post-hoc rewrite --
             NOT passed as the provider's ``max_completion_tokens``, which on
             thinking models is consumed by reasoning tokens and would truncate the
@@ -638,7 +640,7 @@ async def _run_reflect_agent_inner(
     decision_orchestrated = evidence_is_sufficient_fn is not None
 
     # Transport-level output cap for the synthesis calls. Decoupled from
-    # ``max_tokens`` (a page-length target enforced via prompt + rewrite): None by
+    # ``max_tokens`` (a visible-length bound enforced via prompt + rewrite): None by
     # default so reasoning models run to a natural stop instead of truncating the
     # visible page mid-word (#3365). An operator can set a hard cost ceiling via
     # HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS.
@@ -1073,6 +1075,7 @@ async def _run_reflect_agent_inner(
                 max_context_tokens=max_context_tokens,
                 max_tokens=max_tokens,
                 llm_output_language=llm_output_language,
+                as_document=answer_as_document,
             )
             answer = await _tracked_llm_call(
                 prompt, "final", final_system, synthesis_max_completion_tokens, pictures=knowledge_pictures
@@ -1104,6 +1107,7 @@ async def _run_reflect_agent_inner(
                 context,
                 max_tokens=max_tokens,
                 llm_output_language=llm_output_language,
+                as_document=answer_as_document,
             )
             answer = await _tracked_llm_call(
                 prompt, "final", final_system, synthesis_max_completion_tokens, pictures=knowledge_pictures
