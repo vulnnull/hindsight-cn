@@ -190,7 +190,7 @@ from hindsight import HindsightServer, HindsightClient
 
 with HindsightServer(
     llm_provider="openai",
-    llm_model="gpt-5-mini",
+    llm_model="gpt-6-luna",
     llm_api_key=os.environ["OPENAI_API_KEY"]
 ) as server:
     client = HindsightClient(base_url=server.url)
@@ -227,7 +227,7 @@ client = wrap_openai(
 # Hindsight recalls relevant memories before the call
 # and retains the conversation after it.
 response = client.chat.completions.create(
-    model="gpt-5-mini",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "What do you know about me?"}],
 )
 ```

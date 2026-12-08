@@ -1344,7 +1344,7 @@ DEFAULT_LLM_PROVIDER = "openai"
 
 # Provider-specific default models
 PROVIDER_DEFAULT_MODELS = {
-    "openai": "gpt-5-nano",
+    "openai": "gpt-6-luna",
     "openai-responses": "gpt-5.6",
     "anthropic": "claude-haiku-5-5",
     "gemini": "gemini-3.8-flash",
@@ -1368,16 +1368,16 @@ PROVIDER_DEFAULT_MODELS = {
     "github-copilot": "gpt-5.6-terra",
     "mock": "mock-model",
     "none": "none",
-    "litellm": "gpt-5-nano",
+    "litellm": "gpt-6-luna",
     "bedrock": "us.amazon.nova-2-lite-v1:0",
     "volcano": "doubao-pro-32k",
     "openrouter": "qwen/qwen3.5-9b",
-    "requesty": "openai/gpt-5-nano",
+    "requesty": "openai/gpt-6-luna",
     "fireworks": "accounts/fireworks/models/deepseek-v4-flash",
     "nous": "deepseek/deepseek-v4-flash",
     "xai-oauth": "grok-4.5",
 }
-DEFAULT_LLM_MODEL = "gpt-5-nano"  # Fallback if provider not in table
+DEFAULT_LLM_MODEL = "gpt-6-luna"  # Fallback if provider not in table
 # Built-in llama.cpp defaults
 DEFAULT_LLAMACPP_GPU_LAYERS = -1  # -1 = offload all layers to GPU (Metal/CUDA)
 DEFAULT_LLAMACPP_CONTEXT_SIZE = 8192
