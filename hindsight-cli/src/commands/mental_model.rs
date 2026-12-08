@@ -989,3 +989,43 @@ mod tests {
         assert!(value.get("trigger").is_none() || value["trigger"].is_null());
     }
 }
+
+/// Search mental models (hybrid full-text + vector), the ones behind pages included
+pub fn search(
+    client: &ApiClient,
+    bank_id: &str,
+    query: &str,
+    limit: Option<u64>,
+    filter: &crate::api::PageTagFilter,
+    verbose: bool,
+    output_format: OutputFormat,
+) -> Result<()> {
+    let (query, limit) = crate::commands::pages::search_args(query, limit)?;
+
+    let spinner = if output_format == OutputFormat::Pretty {
+        Some(ui::create_spinner("Searching mental models..."))
+    } else {
+        None
+    };
+
+    let response = client.search_mental_models(bank_id, &query, limit, filter, verbose);
+
+    if let Some(mut sp) = spinner {
+        sp.finish();
+    }
+
+    let result = response?;
+    if output_format == OutputFormat::Pretty {
+        crate::commands::pages::print_hits(
+            bank_id,
+            "No mental models matched.",
+            result
+                .results
+                .iter()
+                .map(|h| (h.id.as_str(), h.name.as_str(), h.score, h.snippet.as_str())),
+        );
+    } else {
+        output::print_output(&result, output_format)?;
+    }
+    Ok(())
+}

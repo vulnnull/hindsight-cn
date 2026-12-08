@@ -1785,6 +1785,61 @@ class Hindsight:
             _request_timeout=self._timeout,
         )
 
+    def search_mental_models(
+        self,
+        bank_id: str,
+        q: str,
+        limit: int | None = None,
+        tags: list[str] | None = None,
+        tags_match: str | None = None,
+        tag_groups: list[dict[str, Any]] | None = None,
+    ):
+        """
+        Hybrid search over mental models (sync wrapper — prefer :meth:`asearch_mental_models` in async code).
+
+        See :meth:`asearch_mental_models` for the full argument and return documentation.
+        """
+        return _run_async(
+            self.asearch_mental_models(
+                bank_id=bank_id, q=q, limit=limit, tags=tags, tags_match=tags_match, tag_groups=tag_groups
+            )
+        )
+
+    async def asearch_mental_models(
+        self,
+        bank_id: str,
+        q: str,
+        limit: int | None = None,
+        tags: list[str] | None = None,
+        tags_match: str | None = None,
+        tag_groups: list[dict[str, Any]] | None = None,
+    ):
+        """
+        Hybrid search over all of a bank's mental models, the ones behind pages included
+        (async — preferred over :meth:`search_mental_models`).
+
+        Args:
+            bank_id: The memory bank ID
+            q: Search query
+            limit: Maximum results to return (1-50, defaults to 10 server-side)
+            tags: Only return mental models carrying these tags, matched per ``tags_match`` (recall semantics)
+            tags_match: 'any', 'all', 'any_strict', 'all_strict' or 'exact' (server default 'any',
+                which also returns untagged mental models)
+            tag_groups: Compound boolean tag filter, same shape as recall's ``tag_groups``
+
+        Returns:
+            MentalModelSearchResponse with ranked results
+        """
+        return await self._mental_models_api.search_mental_models(
+            bank_id,
+            q,
+            limit=limit,
+            tags=tags,
+            tags_match=tags_match,
+            tag_groups=json.dumps(tag_groups) if tag_groups else None,
+            _request_timeout=self._timeout,
+        )
+
     def get_mental_model(
         self,
         bank_id: str,

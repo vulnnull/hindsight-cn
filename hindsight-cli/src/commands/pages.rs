@@ -288,16 +288,11 @@ pub fn get_page(
     }
 }
 
-/// Search pages (hybrid full-text + vector)
-pub fn search(
-    client: &ApiClient,
-    bank_id: &str,
+/// Validate a search's query and --limit into the generated request types.
+pub(crate) fn search_args(
     query: &str,
     limit: Option<u64>,
-    filter: &PageTagFilter,
-    verbose: bool,
-    output_format: OutputFormat,
-) -> Result<()> {
+) -> Result<(types::Q, Option<std::num::NonZeroU64>)> {
     // The generated query type rejects an empty string, which is also what the
     // server enforces (min_length 1); surface it as a normal CLI error.
     let query: types::Q = query
@@ -310,6 +305,45 @@ pub fn search(
             })
         })
         .transpose()?;
+    Ok((query, limit))
+}
+
+/// Print ranked search hits as (id, name, score, snippet).
+pub(crate) fn print_hits<'a>(
+    bank_id: &str,
+    empty: &str,
+    hits: impl ExactSizeIterator<Item = (&'a str, &'a str, f64, &'a str)>,
+) {
+    ui::print_section_header(&format!("Search Results: {}", bank_id));
+    if hits.len() == 0 {
+        println!("  {}", ui::dim(empty));
+        return;
+    }
+    for (id, name, score, snippet) in hits {
+        println!(
+            "  {} {} {}",
+            ui::gradient_start(id),
+            name,
+            ui::dim(&format!("({:.3})", score))
+        );
+        let preview: String = snippet.chars().take(100).collect();
+        let ellipsis = if snippet.len() > 100 { "..." } else { "" };
+        println!("    {}{}", ui::dim(&preview), ellipsis);
+        println!();
+    }
+}
+
+/// Search pages (hybrid full-text + vector)
+pub fn search(
+    client: &ApiClient,
+    bank_id: &str,
+    query: &str,
+    limit: Option<u64>,
+    filter: &PageTagFilter,
+    verbose: bool,
+    output_format: OutputFormat,
+) -> Result<()> {
+    let (query, limit) = search_args(query, limit)?;
 
     let spinner = if output_format == OutputFormat::Pretty {
         Some(ui::create_spinner("Searching pages..."))
@@ -323,34 +357,20 @@ pub fn search(
         sp.finish();
     }
 
-    match response {
-        Ok(result) => {
-            if output_format == OutputFormat::Pretty {
-                ui::print_section_header(&format!("Search Results: {}", bank_id));
-
-                if result.results.is_empty() {
-                    println!("  {}", ui::dim("No pages matched."));
-                } else {
-                    for hit in &result.results {
-                        println!(
-                            "  {} {} {}",
-                            ui::gradient_start(&hit.id),
-                            hit.name,
-                            ui::dim(&format!("({:.3})", hit.score))
-                        );
-                        let preview: String = hit.snippet.chars().take(100).collect();
-                        let ellipsis = if hit.snippet.len() > 100 { "..." } else { "" };
-                        println!("    {}{}", ui::dim(&preview), ellipsis);
-                        println!();
-                    }
-                }
-            } else {
-                output::print_output(&result, output_format)?;
-            }
-            Ok(())
-        }
-        Err(e) => Err(e),
+    let result = response?;
+    if output_format == OutputFormat::Pretty {
+        print_hits(
+            bank_id,
+            "No pages matched.",
+            result
+                .results
+                .iter()
+                .map(|h| (h.id.as_str(), h.name.as_str(), h.score, h.snippet.as_str())),
+        );
+    } else {
+        output::print_output(&result, output_format)?;
     }
+    Ok(())
 }
 
 /// Rename/move a node and/or update a page's options

@@ -1277,6 +1277,32 @@ impl ApiClient {
         })
     }
 
+    pub fn search_mental_models(
+        &self,
+        bank_id: &str,
+        query: &types::Q,
+        limit: Option<std::num::NonZeroU64>,
+        filter: &PageTagFilter,
+        _verbose: bool,
+    ) -> Result<types::MentalModelSearchResponse> {
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .search_mental_models(
+                    bank_id,
+                    limit,
+                    query,
+                    filter.tag_groups.as_deref(),
+                    filter.tags(),
+                    filter.tags_match.clone(),
+                    None,
+                )
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
     pub fn update_page_node(
         &self,
         bank_id: &str,

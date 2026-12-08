@@ -356,6 +356,37 @@ A [page](./pages) keeps its content in a mental model, so the list includes the 
 
 ---
 
+## Search Mental Models
+
+The same hybrid search as [page search](./pages#search-pages), over every mental model in the bank: a full-text (BM25) match and a vector-similarity match, fused with Reciprocal Rank Fusion, with no reranking step. It covers standalone mental models and the ones behind pages, and each hit is keyed by the mental model's id.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={mentalModelsPy} section="search-mental-models" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={mentalModelsMjs} section="search-mental-models" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={mentalModelsSh} section="search-mental-models" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={mentalModelsGo} section="search-mental-models" language="go" />
+</TabItem>
+</Tabs>
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `q` | string | — | Required. Search query (min length 1). |
+| `limit` | int | `10` | Maximum results, 1–50. |
+| `tags` | string[] | — | Only mental models carrying these tags, matched per `tags_match`. |
+| `tags_match` | string | `any` | `any`, `all`, `any_strict`, `all_strict`, or `exact`. |
+| `tag_groups` | string | — | JSON-encoded compound filter, same shape as recall's `tag_groups`. |
+
+Each result has `id`, `name`, `source_query`, `snippet`, `score` (0..1, a rank score comparable only within one result set) and `updated_at`.
+
+---
+
 ## Get a Mental Model
 
 <Tabs>

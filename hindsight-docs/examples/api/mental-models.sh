@@ -63,6 +63,11 @@ sleep 5
 hindsight mental-model list "$BANK_ID"
 # [/docs:list-mental-models]
 
+# [docs:search-mental-models]
+# Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+hindsight mental-model search "$BANK_ID" "team communication" --limit 5
+# [/docs:search-mental-models]
+
 # Get the first mental model ID for subsequent examples
 MENTAL_MODEL_ID=$(hindsight mental-model list "$BANK_ID" -o json | python3 -c "import sys,json; items=json.load(sys.stdin).get('items',[]); print(items[0]['id'] if items else '')" 2>/dev/null || echo "")
 

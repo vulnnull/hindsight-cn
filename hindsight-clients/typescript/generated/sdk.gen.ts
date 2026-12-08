@@ -356,6 +356,9 @@ import type {
   SearchKnowledgeBaseData,
   SearchKnowledgeBaseErrors,
   SearchKnowledgeBaseResponses,
+  SearchMentalModelsData,
+  SearchMentalModelsErrors,
+  SearchMentalModelsResponses,
   SearchPagesData,
   SearchPagesErrors,
   SearchPagesResponses,
@@ -1116,6 +1119,20 @@ export const createMentalModel = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * Hybrid search over mental models (BM25 + vector)
+ *
+ * Hybrid search across all of a bank's mental models, including the ones that back pages: a full-text (BM25) match and a vector-similarity match, Reciprocal-Rank-Fusion fused. No reranker — tuned for latency.
+ */
+export const searchMentalModels = <ThrowOnError extends boolean = false>(
+  options: Options<SearchMentalModelsData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    SearchMentalModelsResponses,
+    SearchMentalModelsErrors,
+    ThrowOnError
+  >({ url: "/v1/default/banks/{bank_id}/mental-models/search", ...options });
 
 /**
  * Delete mental model

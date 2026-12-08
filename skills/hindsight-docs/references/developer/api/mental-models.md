@@ -520,6 +520,62 @@ A [page](./pages.md) keeps its content in a mental model, so the list includes t
 
 ---
 
+## Search Mental Models
+
+The same hybrid search as [page search](./pages.md#search-pages), over every mental model in the bank: a full-text (BM25) match and a vector-similarity match, fused with Reciprocal Rank Fusion, with no reranking step. It covers standalone mental models and the ones behind pages, and each hit is keyed by the mental model's id.
+
+### Python
+
+```python
+# Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+results = client.search_mental_models(BANK_ID, q="team communication", limit=5)
+
+for hit in results.results:
+    print(f"{hit.score:.3f}  {hit.name}: {hit.snippet}")
+```
+
+### Node.js
+
+```javascript
+// Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+const results = await client.searchMentalModels(BANK_ID, 'team communication', { limit: 5 });
+
+for (const hit of results.results) {
+    console.log(`${hit.score.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
+}
+```
+
+### CLI
+
+```bash
+# Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+hindsight mental-model search "$BANK_ID" "team communication" --limit 5
+```
+
+### Go
+
+```go
+// Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+results, _, _ := client.MentalModelsAPI.SearchMentalModels(ctx, mmBankID).
+	Q("team communication").Limit(5).Execute()
+
+for _, hit := range results.Results {
+	fmt.Printf("%.3f  %s: %s\n", hit.Score, hit.Name, hit.Snippet)
+}
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `q` | string | — | Required. Search query (min length 1). |
+| `limit` | int | `10` | Maximum results, 1–50. |
+| `tags` | string[] | — | Only mental models carrying these tags, matched per `tags_match`. |
+| `tags_match` | string | `any` | `any`, `all`, `any_strict`, `all_strict`, or `exact`. |
+| `tag_groups` | string | — | JSON-encoded compound filter, same shape as recall's `tag_groups`. |
+
+Each result has `id`, `name`, `source_query`, `snippet`, `score` (0..1, a rank score comparable only within one result set) and `updated_at`.
+
+---
+
 ## Get a Mental Model
 
 ### Python

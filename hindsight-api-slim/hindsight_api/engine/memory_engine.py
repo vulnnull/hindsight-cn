@@ -21576,11 +21576,53 @@ class MemoryEngine(MemoryEngineInterface):
         ``tag_filter`` restricts every arm to the pages whose tags match it, before
         ranking, so a filtered search still fills ``limit`` from the matching pages.
         """
-
-        tag_filter = await self._page_read_filter(
-            bank_id, BankReadOperation.SEARCH_KNOWLEDGE_BASE, tag_filter or PageTagFilter(), request_context
+        return await self._hybrid_search_mental_models(
+            bank_id,
+            query,
+            limit=limit,
+            tag_filter=tag_filter,
+            request_context=request_context,
+            pages_only=True,
+            operation=BankReadOperation.SEARCH_KNOWLEDGE_BASE,
         )
-        # Search returns pages only, so the caller's tag scope simply joins the filter.
+
+    async def search_mental_models(
+        self,
+        bank_id: str,
+        query: str,
+        *,
+        limit: int = 10,
+        tag_filter: PageTagFilter | None = None,
+        request_context: "RequestContext",
+    ) -> list[dict[str, Any]]:
+        """:meth:`search_pages` over every mental model in the bank, the ones that back a page and
+        the standalone ones alike. Same arms, same fusion, same score; ``id`` is the mental model's."""
+        return await self._hybrid_search_mental_models(
+            bank_id,
+            query,
+            limit=limit,
+            tag_filter=tag_filter,
+            request_context=request_context,
+            pages_only=False,
+            operation=BankReadOperation.SEARCH_MENTAL_MODELS,
+        )
+
+    async def _hybrid_search_mental_models(
+        self,
+        bank_id: str,
+        query: str,
+        *,
+        limit: int,
+        tag_filter: PageTagFilter | None,
+        request_context: "RequestContext",
+        pages_only: bool,
+        operation: BankReadOperation,
+    ) -> list[dict[str, Any]]:
+        """The body of :meth:`search_pages` and :meth:`search_mental_models`. ``pages_only`` ranks
+        through the page tree (folders out, ``id`` is the page's); otherwise straight off
+        ``mental_models`` (``id`` is the mental model's)."""
+        tag_filter = await self._page_read_filter(bank_id, operation, tag_filter or PageTagFilter(), request_context)
+        # Search returns documents only, so the caller's tag scope simply joins the filter.
         tag_scope = await self._tag_scope(bank_id, request_context)
         if tag_scope:
             tag_filter = replace(tag_filter, tag_groups=[*(tag_filter.tag_groups or []), *tag_scope])
@@ -21599,12 +21641,35 @@ class MemoryEngine(MemoryEngineInterface):
 
         kp = fq_table("knowledge_pages")
         mm = fq_table("mental_models")
-        join = self._kp_join()
+        # What the SQL below ranks: pages through the page tree, or every mental model directly.
+        # `scope(n)` is the WHERE prefix with the bank bound at $n.
+        if pages_only:
+            src = self._kp_join()
+            key = "kp.id"
+            cols = "kp.id, kp.name, kp.mental_model_id"
 
-        # A store that indexes pages answers the ranking; Postgres still hydrates it. The store is
-        # given the whole page set and knows nothing about folders, so the join below is what keeps
-        # folders and pinned mental models out — which is also why it over-fetches: ids the join
-        # drops would otherwise eat into `limit`.
+            def scope(n: int) -> str:
+                return f"kp.bank_id = ${n} AND kp.kind = 'page'"
+
+            hydrate = (
+                f"JOIN {kp} kp ON kp.id = f.page_id AND kp.bank_id = $2 "
+                f"LEFT JOIN {mm} mm ON mm.id = kp.mental_model_id AND mm.bank_id = kp.bank_id"
+            )
+        else:
+            src = f"{mm} mm"
+            key = "mm.id"
+            cols = "mm.id, mm.name, mm.id AS mental_model_id"
+
+            def scope(n: int) -> str:
+                return f"mm.bank_id = ${n}"
+
+            hydrate = f"JOIN {mm} mm ON mm.id = f.page_id AND mm.bank_id = $2"
+
+        # A store that indexes pages answers the ranking; Postgres still hydrates it. The store
+        # indexes every mental model and knows nothing about folders, so for page search the join
+        # below is what keeps folders and standalone mental models out — which is also why it
+        # over-fetches: ids the join drops would otherwise eat into `limit`. Mental-model search
+        # keeps every id the store returns.
         from .memories import get_memories
 
         store = get_memories()
@@ -21625,10 +21690,10 @@ class MemoryEngine(MemoryEngineInterface):
             async with acquire_with_retry(backend) as conn:
                 rows = await conn.fetch(
                     f"""
-                    SELECT kp.id, kp.name, kp.mental_model_id,
+                    SELECT {cols},
                            mm.content, mm.source_query, mm.last_refreshed_at AS updated_at
-                    FROM {join}
-                    WHERE kp.bank_id = $1 AND kp.kind = 'page' AND kp.mental_model_id = ANY($2::text[])
+                    FROM {src}
+                    WHERE {scope(1)} AND mm.id = ANY($2::text[])
                           {store_tags.sql}
                     """,
                     bank_id,
@@ -21687,11 +21752,11 @@ class MemoryEngine(MemoryEngineInterface):
             if emb_str is not None and not include_bm25:
                 # Vector-only: no BM25 arm to fuse with, so rank straight off the ANN scan.
                 sql = f"""
-                    SELECT kp.id, kp.name, kp.mental_model_id,
+                    SELECT {cols},
                            mm.content, mm.source_query, mm.last_refreshed_at AS updated_at,
                            {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector)) AS score
-                    FROM {join}
-                    WHERE kp.bank_id = $2 AND kp.kind = 'page' AND mm.embedding IS NOT NULL
+                    FROM {src}
+                    WHERE {scope(2)} AND mm.embedding IS NOT NULL
                           {tags_clause.sql}
                     ORDER BY mm.embedding <=> $1::vector
                     LIMIT {limit}
@@ -21732,19 +21797,19 @@ class MemoryEngine(MemoryEngineInterface):
                     # independently, then RRF-fused (k=60) in SQL.
                     sql = f"""
                         WITH vec AS (
-                            SELECT kp.id AS page_id,
+                            SELECT {key} AS page_id,
                                    ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector) AS rnk
-                            FROM {join}
-                            WHERE kp.bank_id = $2 AND kp.kind = 'page' AND mm.embedding IS NOT NULL
+                            FROM {src}
+                            WHERE {scope(2)} AND mm.embedding IS NOT NULL
                                   {tags_clause.sql}
                             ORDER BY mm.embedding <=> $1::vector
                             LIMIT {fetch}
                         ),
                         bm AS (
-                            SELECT kp.id AS page_id,
+                            SELECT {key} AS page_id,
                                    ROW_NUMBER() OVER (ORDER BY {bm25.order_by}) AS rnk
-                            FROM {join}
-                            WHERE kp.bank_id = $2 AND kp.kind = 'page'
+                            FROM {src}
+                            WHERE {scope(2)}
                                   {bm25.match_filter}
                                   {tags_clause.sql}
                             ORDER BY {bm25.order_by}
@@ -21756,11 +21821,10 @@ class MemoryEngine(MemoryEngineInterface):
                                                                 + COALESCE(1.0 / ({_PAGE_RRF_K} + bm.rnk), 0)) AS score
                             FROM vec FULL OUTER JOIN bm ON vec.page_id = bm.page_id
                         )
-                        SELECT kp.id, kp.name, kp.mental_model_id,
+                        SELECT {cols},
                                mm.content, mm.source_query, mm.last_refreshed_at AS updated_at, f.score
                         FROM fused f
-                        JOIN {kp} kp ON kp.id = f.page_id AND kp.bank_id = $2
-                        LEFT JOIN {mm} mm ON mm.id = kp.mental_model_id AND mm.bank_id = kp.bank_id
+                        {hydrate}
                         ORDER BY f.score DESC
                         LIMIT {limit}
                     """
@@ -21781,11 +21845,11 @@ class MemoryEngine(MemoryEngineInterface):
                     # nothing in common with each other or with the fused path above. The
                     # rank does, so the same normalized RRF curve is applied here too.
                     sql = f"""
-                        SELECT kp.id, kp.name, kp.mental_model_id,
+                        SELECT {cols},
                                mm.content, mm.source_query, mm.last_refreshed_at AS updated_at,
                                {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY {bm25.order_by})) AS score
-                        FROM {join}
-                        WHERE kp.bank_id = $1 AND kp.kind = 'page'
+                        FROM {src}
+                        WHERE {scope(1)}
                               {bm25.match_filter}
                               {tags_clause.sql}
                         ORDER BY {bm25.order_by}

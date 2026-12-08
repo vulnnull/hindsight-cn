@@ -3851,6 +3851,35 @@ class PageSearchResponse(BaseModel):
     total: int
 
 
+class MentalModelSearchResult(BaseModel):
+    """One hybrid-search hit: a mental model and its fused relevance score."""
+
+    id: str
+    name: str
+    source_query: str | None = Field(default=None, description="The question the mental model answers.")
+    snippet: str = Field(
+        description=(
+            "The mental model's opening text. One whose body is still empty says so in words — "
+            "'No content yet.' — rather than coming back blank."
+        )
+    )
+    score: float = Field(
+        description=(
+            "Rank-fusion score in 0..1, where 1.0 means every search arm placed this mental model first. "
+            "It reflects where it ranked for this query, not how well its text matched, so it is only "
+            "comparable within one result set."
+        )
+    )
+    updated_at: str | None = None
+
+
+class MentalModelSearchResponse(BaseModel):
+    """Ranked mental model search results (BM25 + vector, RRF-fused)."""
+
+    results: list[MentalModelSearchResult]
+    total: int
+
+
 def _page_node_model(node: dict[str, Any]) -> PageNode:
     """Project an engine node dict into a (childless) PageNode."""
     is_page = node.get("kind") == "page"
@@ -6669,6 +6698,44 @@ def _register_routes(app: FastAPI):
             raise
         except Exception as e:
             raise _internal_error(e, f"GET /v1/default/banks/{bank_id}/mental-models")
+
+    @app.get(
+        "/v1/default/banks/{bank_id}/mental-models/search",
+        response_model=MentalModelSearchResponse,
+        summary="Hybrid search over mental models (BM25 + vector)",
+        description=(
+            "Hybrid search across all of a bank's mental models, including the ones that back pages: "
+            "a full-text (BM25) match and a vector-similarity match, Reciprocal-Rank-Fusion fused. "
+            "No reranker — tuned for latency."
+        ),
+        operation_id="search_mental_models",
+        tags=["Mental Models"],
+        responses=_BANK_NOT_FOUND_RESPONSES,
+    )
+    async def api_search_mental_models(
+        bank_id: str,
+        q: str = Query(..., description="Search query", min_length=1),
+        limit: Annotated[
+            int, Query(ge=1, description="Maximum results to return. Values above 50 are trimmed to 50."), trim_to(50)
+        ] = 10,
+        tag_filter: PageTagFilter = Depends(_page_tag_filter),
+        request_context: RequestContext = Depends(get_request_context),
+    ):
+        """Return mental models ranked by fused BM25 + vector relevance."""
+        try:
+            results = await app.state.memory.search_mental_models(
+                bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
+            )
+            return MentalModelSearchResponse(
+                results=[MentalModelSearchResult(**r) for r in results],
+                total=len(results),
+            )
+        except OperationValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.reason)
+        except (AuthenticationError, HTTPException):
+            raise
+        except Exception as e:
+            raise _internal_error(e, f"GET /v1/default/banks/{bank_id}/mental-models/search")
 
     @app.get(
         "/v1/default/banks/{bank_id}/mental-models/{mental_model_id}",
