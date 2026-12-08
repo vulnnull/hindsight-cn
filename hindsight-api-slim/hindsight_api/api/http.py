@@ -711,10 +711,12 @@ class RecallRequest(BaseModel):
     @field_validator("query")
     @classmethod
     def validate_query_not_empty(cls, v: str) -> str:
-        from ..engine.search.retrieval import tokenize_query
-
-        if not tokenize_query(v):
-            raise ValueError("query must contain at least one word character after normalization")
+        # Blank is a broken request. A query with no words ("?", "...", emoji) is a normal chat
+        # message, so the engine answers it with no results instead (#7274). This used to reject
+        # wordless queries too (#632), as a guard for a keyword-search crash #632 fixed in the
+        # engine; the guard outlived the crash and turned agents' "?" messages into HTTP 422.
+        if not v.strip():
+            raise ValueError("query must not be blank")
         return v
 
     @model_validator(mode="after")

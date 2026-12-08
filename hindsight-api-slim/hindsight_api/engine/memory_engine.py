@@ -10093,6 +10093,15 @@ class MemoryEngine(MemoryEngineInterface):
         # stay 422, and the profile row is process-cached, so an existing bank pays no extra query.
         await self._require_bank_exists(bank_id)
 
+        # A query with no words ("?", "...", "👍") has nothing to look up. The semantic arm would
+        # still answer it with the memories nearest to a question mark, and a caller that injects
+        # recall into a prompt would read that noise as relevant (#7274). "Nothing found" is the
+        # honest answer, for every caller: REST, MCP, reflect, consolidation.
+        from .search.retrieval import tokenize_query
+
+        if not tokenize_query(query):
+            return RecallResultModel(results=[], entities={}, chunks={})
+
         # Resolve fuzzy tag tokens into real tags before anything builds SQL. Runs after
         # the validator so a validator-supplied tag_groups is resolved too. The linked knowledge
         # banks get the groups as asked: each resolves fuzzy leaves against its own tags.
