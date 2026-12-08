@@ -872,6 +872,29 @@ class TestDefaultBankTemplateEnvVar:
         assert "Default Env Directive" in names
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "path,body",
+        [
+            ("knowledge-base/folders", {"name": "Initiatives"}),
+            ("knowledge-base/pages", {"name": "Notes", "source_query": "What are the notes?", "content": "x"}),
+            ("mental-models", {"name": "Prefs", "source_query": "What does the user prefer?"}),
+            ("directives", {"name": "Be brief", "content": "Answer briefly."}),
+            ("webhooks", {"url": "https://example.com/hook", "event_types": ["consolidation.completed"]}),
+            ("memories", {"items": [{"content": "Alice works at Google"}], "async": True}),
+        ],
+        ids=["folder", "page", "mental-model", "directive", "webhook", "async-retain"],
+    )
+    async def test_default_template_applied_whatever_write_creates_the_bank(
+        self, api_client, bank_id, _patched_default_template, path, body
+    ):
+        """Every write that can create a bank applies the default template, not only some (#7279)."""
+        resp = await api_client.post(f"/v1/default/banks/{bank_id}/{path}", json=body)
+        assert resp.status_code in (200, 201), resp.text
+
+        config_resp = await api_client.get(f"/v1/default/banks/{bank_id}/config")
+        assert config_resp.json()["overrides"]["reflect_mission"] == "default-env-mission"
+
+    @pytest.mark.asyncio
     async def test_import_updates_resources_provisioned_by_default_template(
         self,
         api_client,
