@@ -180,6 +180,8 @@ hindsight_client_api/models/mental_model_refresh_trace.py
 hindsight_client_api/models/mental_model_refresh_window.py
 hindsight_client_api/models/mental_model_response.py
 hindsight_client_api/models/mental_model_retraction.py
+hindsight_client_api/models/mental_model_search_response.py
+hindsight_client_api/models/mental_model_search_result.py
 hindsight_client_api/models/mental_model_trace_tool_call.py
 hindsight_client_api/models/mental_model_trigger_input.py
 hindsight_client_api/models/mental_model_trigger_output.py

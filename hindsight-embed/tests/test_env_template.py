@@ -36,7 +36,7 @@ def test_only_user_values_are_active():
     EXACTLY the values passed in — nothing more. The old bare config wrote only
     the user's keys; everything else in the template must stay commented so the
     daemon sees the identical active config and never inherits the template's
-    api-server defaults (port 8888, OpenAI base url, gpt-4o-mini, host)."""
+    api-server defaults (port 8888, OpenAI base url, gpt-6-luna, host)."""
     values = {
         "HINDSIGHT_API_LLM_PROVIDER": "anthropic",
         "HINDSIGHT_API_LLM_API_KEY": "sk-secret",

@@ -1116,6 +1116,32 @@ enum MentalModelCommands {
         bank_id: String,
     },
 
+    /// Search mental models (hybrid full-text + vector), the ones behind pages included
+    Search {
+        /// Bank ID
+        bank_id: String,
+
+        /// Search query
+        query: String,
+
+        /// Maximum results to return (1-50)
+        #[arg(long)]
+        limit: Option<u64>,
+
+        /// Only mental models carrying these tags (comma-separated, e.g. user:alice,team)
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+
+        /// Tag matching mode: any, all, any_strict, all_strict, exact (default: any,
+        /// which also returns untagged mental models)
+        #[arg(long)]
+        tags_match: Option<String>,
+
+        /// Compound tag filter as JSON, same shape as recall's tag_groups
+        #[arg(long)]
+        tag_groups: Option<String>,
+    },
+
     /// Get a specific mental model
     Get {
         /// Bank ID
@@ -2333,6 +2359,22 @@ fn run() -> Result<()> {
             MentalModelCommands::List { bank_id } => {
                 commands::mental_model::list(&client, &bank_id, verbose, output_format)
             }
+            MentalModelCommands::Search {
+                bank_id,
+                query,
+                limit,
+                tags,
+                tags_match,
+                tag_groups,
+            } => commands::mental_model::search(
+                &client,
+                &bank_id,
+                &query,
+                limit,
+                &commands::pages::tag_filter(tags, tags_match, tag_groups)?,
+                verbose,
+                output_format,
+            ),
             MentalModelCommands::Get {
                 bank_id,
                 mental_model_id,

@@ -3051,6 +3051,8 @@ def test_a_pdf_that_renders_forever_fails_in_time_and_the_next_renders(monkeypat
     with pytest.raises(media.MediaError, match="took over 1s"):
         media._in_pdf_worker(time.sleep, 30)
     assert time.monotonic() - started < 20
+    # The next file gets a fresh worker, whose start-up alone can pass 1s on a busy runner (#7298).
+    monkeypatch.undo()
     assert [d.page for d in media.split_pdf(_pdf((255, 0, 0)), page_pixels=128, max_pages=10)] == [1]
 
 
@@ -3311,3 +3313,22 @@ def test_audio_whose_tag_is_not_utf8_is_probed_and_split():
 
     assert media.probe(wav).duration == pytest.approx(1.0)
     assert len(list(media.split_media(wav, "audio", window_seconds=30, overlap_seconds=5, max_seconds=60))) == 1
+
+
+async def test_a_bank_missing_its_vector_index_gets_it_back_on_first_use(api_client, kb, memory):
+    """`hindsight-admin repair-knowledge-bank` drops vector indexes of another backend over stored passages
+    (#7264); the next process to use knowledge banks builds the bank's index back."""
+    from hindsight_api.engine.db_utils import acquire_with_retry
+    from hindsight_api.knowledge.store import _bank_index
+
+    await api_client.post(f"{KB}/{kb}/ingest", json={"items": [{"document_id": "m", "text": _LONG_TEXT}]})
+    store = get_knowledge_service(memory).store
+    name = _bank_index("kb_passages", kb)
+    async with acquire_with_retry(await store._pool()) as conn:
+        await conn.execute(f'DROP INDEX "{name}"')
+    dimension = store._ready.pop("public")  # what a new process starts from
+
+    await store.ensure_ready(dimension)
+
+    async with acquire_with_retry(await store._pool()) as conn:
+        assert await conn.fetchval("SELECT 1 FROM pg_indexes WHERE indexname = $1", name) == 1

@@ -283,6 +283,7 @@ Key behaviours:
 
 - **Extracted from the final document.** The structured output is parsed from the content that is actually stored — so in `delta` mode it reflects the whole merged document, not just the facts that changed in that refresh.
 - **Fails loudly.** If a `response_schema` is configured but the structured extraction cannot be produced, the refresh **fails** rather than silently persisting content with no structured view. The model's previous content and `structured_output` are preserved, and the refresh can be retried.
+- **An emptied page has none.** When every fact a page cited is gone and nothing in its scope is left to read, the refresh empties the page and clears its `structured_output` — there is nothing left to extract, and keeping the old one would keep stating what was deleted.
 - **Invalid schemas are rejected** at request time: the schema must be an object with at least one property, and each property's `type` must be one of `string`, `number`, `integer`, `boolean`, `array`, or `object`.
 
 See [Reflect → `response_schema`](./reflect.md#response_schema) for how the same schema works on the `reflect` endpoint. The `structured_output` value appears on the model's `reflect_response` (see [Response Fields](#response-fields)).
@@ -517,6 +518,62 @@ for _, mm := range mentalModels.GetItems() {
 ```
 
 A [page](./pages.md) keeps its content in a mental model, so the list includes the models behind pages too. Each item carries `is_page` to tell them apart, and `exclude_pages=true` lists standalone mental models only (both the items and `total`).
+
+---
+
+## Search Mental Models
+
+The same hybrid search as [page search](./pages.md#search-pages), over every mental model in the bank: a full-text (BM25) match and a vector-similarity match, fused with Reciprocal Rank Fusion, with no reranking step. It covers standalone mental models and the ones behind pages, and each hit is keyed by the mental model's id.
+
+### Python
+
+```python
+# Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+results = client.search_mental_models(BANK_ID, q="team communication", limit=5)
+
+for hit in results.results:
+    print(f"{hit.score:.3f}  {hit.name}: {hit.snippet}")
+```
+
+### Node.js
+
+```javascript
+// Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+const results = await client.searchMentalModels(BANK_ID, 'team communication', { limit: 5 });
+
+for (const hit of results.results) {
+    console.log(`${hit.score.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
+}
+```
+
+### CLI
+
+```bash
+# Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+hindsight mental-model search "$BANK_ID" "team communication" --limit 5
+```
+
+### Go
+
+```go
+// Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+results, _, _ := client.MentalModelsAPI.SearchMentalModels(ctx, mmBankID).
+	Q("team communication").Limit(5).Execute()
+
+for _, hit := range results.Results {
+	fmt.Printf("%.3f  %s: %s\n", hit.Score, hit.Name, hit.Snippet)
+}
+```
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `q` | string | — | Required. Search query (min length 1). |
+| `limit` | int | `10` | Maximum results, 1–50. |
+| `tags` | string[] | — | Only mental models carrying these tags, matched per `tags_match`. |
+| `tags_match` | string | `any` | `any`, `all`, `any_strict`, `all_strict`, or `exact`. |
+| `tag_groups` | string | — | JSON-encoded compound filter, same shape as recall's `tag_groups`. |
+
+Each result has `id`, `name`, `source_query`, `snippet`, `score` (0..1, a rank score comparable only within one result set) and `updated_at`.
 
 ---
 

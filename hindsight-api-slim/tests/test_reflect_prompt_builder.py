@@ -47,11 +47,9 @@ _CURRENT_DATETIME = (
 )
 
 _LANGUAGE_AND_RULES = """\
-## LANGUAGE RULE (default - directives take precedence)
+## LANGUAGE RULE
 - By default, detect the language of the user's question and respond in that SAME language.
 - If the question is in Chinese, respond in Chinese. If in Japanese, respond in Japanese.
-- IMPORTANT: The DIRECTIVES section above has HIGHER PRIORITY than this rule.
-  If a directive specifies a language (e.g. 'Always respond in French'), follow the directive.
 
 ## CRITICAL RULES
 - ONLY use information from tool results - no external knowledge or guessing
@@ -109,6 +107,21 @@ For simple factual lookups that don't involve conflict or arithmetic, you can an
 
 ## HIERARCHICAL RETRIEVAL STRATEGY
 """
+
+# A bank with directives keeps the rule deferring to them; only a bank without any loses it (#7307).
+_LANGUAGE_AND_RULES_WITH_DIRECTIVES = _LANGUAGE_AND_RULES.replace(
+    """## LANGUAGE RULE
+- By default, detect the language of the user's question and respond in that SAME language.
+- If the question is in Chinese, respond in Chinese. If in Japanese, respond in Japanese.
+""",
+    """## LANGUAGE RULE (default - directives take precedence)
+- By default, detect the language of the user's question and respond in that SAME language.
+- If the question is in Chinese, respond in Chinese. If in Japanese, respond in Japanese.
+- IMPORTANT: The DIRECTIVES section above has HIGHER PRIORITY than this rule.
+  If a directive specifies a language (e.g. 'Always respond in French'), follow the directive.
+""",
+    1,
+)
 
 _QUERY_STRATEGY = """\
 ## Query Strategy
@@ -207,7 +220,7 @@ You have access to TWO levels of knowledge. Use them in this order:
 ### 2. RAW FACTS (recall) - Ground Truth
 - Individual memories (world facts and experiences)
 - Use when: no observations exist, they're stale, or you need specific details
-- MANDATORY: If search_observations returns 0 results or count=0, OR returns observations that do not STATE the answer, you MUST call recall() before giving up. Never report that the bank holds nothing about something until recall() has run with the question's key terms verbatim
+- MANDATORY: If search_observations returns 0 results, OR returns observations that do not STATE the answer, you MUST call recall() before giving up. Never report that the bank holds nothing about something until recall() has run with the question's key terms verbatim
 - This is the source of truth that observations are built from
 
 **Tool result ordering:** `recall()` and `search_observations()` return their `memories` / `observations` arrays sorted by SEMANTIC RELEVANCE to the query, NOT by time. The POSITION of an entry tells you nothing about when it was retained. For any temporal reasoning — recency, supersession, applying events on top of a state — IGNORE the position and read the per-entry `mentioned_at` field (and `occurred_start` / `occurred_end` for events).
@@ -341,7 +354,7 @@ def _assemble(
     parts.append("")
     parts.append("Answer the user's question by reasoning over retrieved memories.")
     parts.append("")
-    parts.append(_LANGUAGE_AND_RULES)
+    parts.append(_LANGUAGE_AND_RULES_WITH_DIRECTIVES if directives_header else _LANGUAGE_AND_RULES)
     parts.append(retrieval)
     parts.append(_QUERY_STRATEGY)
     if budget:
@@ -661,8 +674,11 @@ def test_final_prompt_injects_directives_so_answer_obeys_them():
 
 def test_tools_prompt_includes_language_rule_when_no_output_language_is_set():
     prompt = build_system_prompt_for_tools(BANK)
-    assert "## LANGUAGE RULE (default - directives take precedence)" in prompt
+    assert "## LANGUAGE RULE" in prompt
     assert "respond in that SAME language" in prompt
+    # No directives, so nothing to defer to: naming a missing DIRECTIVES section sent the
+    # model looking for it (#7307).
+    assert "DIRECTIVES" not in prompt
 
 
 def test_tools_prompt_output_language_override_replaces_the_language_rule():
@@ -730,3 +746,32 @@ def test_tools_prompt_without_recall_never_mentions_recall(has_mental_models, in
     # still have one, a single level has none.
     if budget in ("low", "mid"):
         assert ("go on to the next level" in prompt) == (has_mental_models and include_observations)
+
+
+def test_the_closing_request_does_not_forbid_the_reasoning_the_system_prompt_asks_for():
+    """The loop's system prompt asks the answer to show its work on a conflict; the closing
+    request, read last, used to say "Do NOT explain your reasoning process" (#7307)."""
+    from hindsight_api.engine.reflect.prompts import build_done_request_prompt
+
+    assert "Showing Your Reasoning" in build_system_prompt_for_tools(BANK)
+    closing = build_done_request_prompt("q")
+    assert "Do NOT explain your reasoning" not in closing
+    assert "show that derivation" in closing
+
+
+def test_a_bank_without_directives_is_never_told_to_defer_to_them():
+    """Every language rule named a directive the prompt did not have (#7307)."""
+    import json
+
+    from hindsight_api.engine.reflect.prompts import build_final_system_prompt
+    from hindsight_api.engine.reflect.tools_schema import get_reflect_tools
+
+    assert "DIRECTIVES" not in build_system_prompt_for_tools(BANK)
+    assert "directive" not in build_final_system_prompt(None).lower()
+    done = next(t for t in get_reflect_tools() if t["function"]["name"] == "done")
+    assert "directive" not in json.dumps(done).lower()
+
+    # With directives, the rules still defer to them.
+    directives = [{"name": "Lang", "content": "Always respond in French."}]
+    assert "HIGHER PRIORITY" in build_system_prompt_for_tools(BANK, directives=directives)
+    assert "follow the directive" in build_final_system_prompt(None, directives=directives)

@@ -16,10 +16,9 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
-from hindsight_system_tests import KnowledgeBanks, UploadFile
+from hindsight_system_tests import KnowledgeBanks, UploadFile, mcp_session
 
 from .test_110_knowledge_banks import GUIDES, _text_pdf
-from .test_115_knowledge_bank_over_mcp import _session
 
 pytestmark = pytest.mark.asyncio
 
@@ -107,7 +106,7 @@ async def test_an_agents_mcp_search_asks_for_the_rerank_like_an_http_search(
 
     async def order(url: str, path: str, arguments: dict[str, object]) -> list[str]:
         async with httpx.AsyncClient(base_url=url, timeout=60) as http:
-            found = await (await _session(http, path)).call("search_knowledge_bank", {"query": query, **arguments})
+            found = await (await mcp_session(http, path)).call("search_knowledge_bank", {"query": query, **arguments})
         return [hit["document_id"] for hit in found["results"]]
 
     # Opt-in server, the bank's own endpoint: unset keeps the search's order, true reranks.

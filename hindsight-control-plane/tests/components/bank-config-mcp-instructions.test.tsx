@@ -20,6 +20,7 @@ const api = vi.hoisted(() => ({
   getBankConfig: vi.fn(),
   updateBankConfig: vi.fn(),
   listBankAliases: vi.fn(),
+  listAllDirectives: vi.fn(() => Promise.resolve([])),
   previewConsolidationStrategies: vi.fn(() => new Promise(() => {})),
   listTags: vi.fn(() => Promise.resolve({ items: [] })),
 }));

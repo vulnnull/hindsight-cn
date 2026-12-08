@@ -34,13 +34,21 @@ async def test_embedding_and_rerank_calls_are_in_request_history(client, llm, ba
     for _ in range(50):
         embedding = (await traces.list_llm_requests(bank_id, call_type="embedding", limit=500)).items
         rerank = (await traces.list_llm_requests(bank_id, call_type="rerank", limit=500)).items
-        if {"embedding_document", "embedding_query"} <= {r.scope for r in embedding} and rerank:
+        # Wait for the rows asserted on below, not any of their kind: consolidation embeds and
+        # reranks too, and its rows can land before the recall's (#7228).
+        query = next((r for r in embedding if r.scope == "embedding_query" and r.operation == "recall"), None)
+        if (
+            query is not None
+            and any(r.scope == "embedding_document" and r.operation == "retain" for r in embedding)
+            and any(r.trace_id == query.trace_id for r in rerank)
+        ):
             break
         await asyncio.sleep(0.1)
     else:
-        raise AssertionError(f"missing traces: embedding={[r.scope for r in embedding]} rerank={len(rerank)}")
+        raise AssertionError(
+            f"missing traces: embedding={[(r.scope, r.operation) for r in embedding]} rerank={len(rerank)}"
+        )
 
-    query = next(r for r in embedding if r.scope == "embedding_query" and r.operation == "recall")
     assert query.provider == "openai" and query.status == "success"
     assert query.input == {"texts": ["Where does Alice live?"]}
     assert query.input_tokens == len("Where does Alice live?".split())

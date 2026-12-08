@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { FileText, Home, Library, Search, Settings } from "lucide-react";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 import { client } from "@/lib/api";
 import { useBank } from "@/lib/bank-context";
@@ -93,10 +93,10 @@ export default function KnowledgeBankPage() {
     router.replace(knowledgeBankRoute(bankId, view === "home" ? "" : `?view=${view}`));
 
   const items: SidebarItem<Section>[] = [
-    { id: "home", label: t("navHome"), icon: Home },
-    { id: "documents", label: t("navDocuments"), icon: FileText },
-    { id: "search", label: t("navSearch"), icon: Search },
-    { id: "settings", label: t("navSettings"), icon: Settings },
+    { id: "home", label: t("navHome"), icon: FEATURE_ICONS.home },
+    { id: "documents", label: t("navDocuments"), icon: FEATURE_ICONS.documents },
+    { id: "search", label: t("navSearch"), icon: FEATURE_ICONS.knowledgeSearch },
+    { id: "settings", label: t("navSettings"), icon: FEATURE_ICONS.bankConfiguration },
   ];
 
   return (
@@ -123,7 +123,7 @@ export default function KnowledgeBankPage() {
             <div className="max-w-[1024px] xl:max-w-[1280px] 2xl:max-w-[1440px] mx-auto w-full">
               {missing ? (
                 <div className="flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
-                  <Library className="mb-4 h-10 w-10 text-muted-foreground" />
+                  <FEATURE_ICONS.knowledgeBanks className="mb-4 h-10 w-10 text-muted-foreground" />
                   <h1 className="text-lg font-semibold">{t("notFound")}</h1>
                   <p className="mt-1 font-mono text-xs text-muted-foreground">{bankId}</p>
                   <Button className="mt-6" variant="outline" asChild>

@@ -1,0 +1,104 @@
+---
+title: "Qwen4 35B A3B in Hindsight: Claude Haiku 5.5 and GPT-6 Luna quality, with open weights"
+description: "Qwen's new open-weight model activates 3B parameters per token. With hs-decide-1-flash it passes 90.5% of Hindsight's system eval cases, level with Claude Haiku 5.5, GPT-6 Luna and Gemini 3.8 Flash, at a sixth of Gemini's cost."
+authors: [andrewneeser]
+date: 2026-12-08
+slug: "2026/12/08/qwen4-35b-a3b-in-hindsight"
+tags: [models, benchmarks, open-source, qwen]
+image: /img/blog/qwen4-35b-a3b/quality-light.png
+hide_table_of_contents: true
+---
+
+import useBaseUrl from '@docusaurus/useBaseUrl';
+import ThemedImage from '@theme/ThemedImage';
+
+Qwen released Qwen4 35B A3B on December 4: open weights under Apache 2.0, 35B parameters with 3B active per token, and a 1M-token context. We ran it through Hindsight's system evals the same week, alone and with our decision model, `hs-decide-1-flash`. With the decision model it passes 90.5% of the cases. That puts it level with Gemini 3.8 Flash, the top of our leaderboard, at a sixth of the cost.
+
+## TL;DR
+
+- With `hs-decide-1-flash`, Qwen4 35B A3B passes 90.5% of the cases. With the same decision model, Claude Haiku 5.5 passes 88.5% and GPT-6 Luna 87.0%. Those gaps are within the run-to-run variation of these evals, so we read the three as level. Per 1,000 cases of each operation, Qwen4 costs $18, Claude Haiku 5.5 $21 and GPT-6 Luna $11.
+- The best result on the [leaderboard](https://benchmarks.hindsight.ai/leaderboards/all-operations) is Gemini 3.8 Flash with the decision model, at 90.6%. It costs $116, and $215 without the decision model.
+- Without a decision model, Qwen4 passes 86.8%. Claude Haiku 5.5 passes 87.9% at twice the cost, and GPT-6 Luna 84.7% at the same cost. On the leaderboard's combined score of quality and cost, Qwen4 ranks first among LLMs running alone. It is 5.8 points above Qwen3.6 35B A3B, the previous model of the same size.
+- [Artificial Analysis](https://artificialanalysis.ai/models/qwen4-35b-a3b) measures 231 output tokens per second, against 64 for Qwen3.8 27B. In our runs through OpenRouter, the median LLM call took 3.0 seconds.
+- The weights are open. Run it on your own GPU, or through OpenRouter at $0.06 per million input tokens.
+
+<!-- truncate -->
+
+<div style={{position: "relative", paddingBottom: "56.25%", height: 0, margin: "1rem 0 2rem", borderRadius: "8px", overflow: "hidden"}}>
+  <iframe
+    style={{position: "absolute", top: 0, left: 0, width: "100%", height: "100%"}}
+    src="https://www.youtube.com/embed/Om9KYj1TFvI"
+    title="Qwen4 35B A3B in Hindsight"
+    frameBorder="0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowFullScreen
+  ></iframe>
+</div>
+
+## Results
+
+<div className="post-wide">
+
+<a href="https://benchmarks.hindsight.ai/leaderboards/all-operations"><ThemedImage alt={"Quality across Hindsight for seven LLMs, each alone and with hs-decide-1-flash. Qwen4 35B A3B passes 86.8% alone and 90.5% with the decision model; Claude Haiku 5.5 passes 87.9% and 88.5%; GPT-6 Luna passes 84.7% and 87.0%."} sources={{light: useBaseUrl("/img/blog/qwen4-35b-a3b/quality-light.png"), dark: useBaseUrl("/img/blog/qwen4-35b-a3b/quality-dark.png")}} /></a>
+
+<a href="https://benchmarks.hindsight.ai/leaderboards/all-operations"><ThemedImage alt={"Cost across Hindsight for the same seven LLMs. Qwen4 35B A3B costs $18 per 1,000 cases of each operation alone and with hs-decide-1-flash; Claude Haiku 5.5 costs $35 alone and $21 with the decision model; GPT-6 Luna costs $18 alone and $11 with the decision model."} sources={{light: useBaseUrl("/img/blog/qwen4-35b-a3b/cost-light.png"), dark: useBaseUrl("/img/blog/qwen4-35b-a3b/cost-dark.png")}} /></a>
+
+</div>
+
+| Setup | Quality | Cost per 1k cases of each operation | LLM calls per case |
+|---|---:|---:|---:|
+| **qwen4-35b-a3b + hs-decide-1-flash** | **90.5%** | **$18** | **3.1** |
+| qwen4-35b-a3b | 86.8% | $18 | 4.8 |
+| claude-haiku-5.5 + hs-decide-1-flash | 88.5% | $21 | 3.1 |
+| claude-haiku-5.5 | 87.9% | $35 | 4.7 |
+| gpt-6-luna + hs-decide-1-flash | 87.0% | $11 | 3.1 |
+| gpt-6-luna | 84.7% | $18 | 4.6 |
+| gemini-3.8-flash + hs-decide-1-flash | 90.6% | $116 | 3.0 |
+| qwen3.8-27b | 87.5% | $91 | 4.8 |
+| qwen3.6-35b-a3b | 81.0% | $57 | 4.3 |
+
+The decision model raised every LLM we paired it with: Qwen4 by 3.7 points, Claude Haiku 5.5 by 0.6 and GPT-6 Luna by 2.3. With it, GPT-6 Luna is the cheapest setup in the table, at $11.
+
+Alone, Qwen4 35B A3B lands within a point of Qwen3.8 27B at a fifth of the cost. Qwen3.8 27B is dense, so it runs all 27B of its parameters for every token.
+
+## Why it fits Hindsight's workload
+
+Hindsight makes many short LLM calls that read a lot and write little: extracting facts from a conversation, checking new facts against what a bank already believes, answering from evidence, rewriting a knowledge page. Across our evals, Qwen4 reads about 48,000 tokens per case and writes about 5,100.
+
+That shape suits Qwen4 for three reasons. Input is cheap: $0.06 per million tokens on OpenRouter, and $0.003 per million for cached input. It also writes less than the Qwen models before it, about 5,100 tokens per case against 8,200 for Qwen3.8 27B and 12,000 for Qwen3.6 35B A3B, so each operation finishes sooner and costs less. And with 3B active parameters, each token is fast: 231 tokens per second on Artificial Analysis, and on one NVIDIA B300, vLLM [reports](https://vllm.ai/blog/2026-12-04-qwen4-35b-a3b) 514 tokens per second for a single request.
+
+## With hs-decide-1-flash
+
+Much of what Hindsight asks an LLM is a judgment rather than writing: is this fact new, is this evidence enough to answer, could this memory change that page. [`hs-decide-1-flash`](/blog/2026/11/03/hindsight-models) answers those judgments directly and leaves the writing to the LLM.
+
+With Qwen4, the decision model raised quality from 86.8% to 90.5%. It cut the LLM's calls from 4.8 to 3.1 per case, and the tokens the LLM reads from 48,000 to 20,000. Consolidation went from 41 to 46 of 50 cases, the best consolidation result on the board.
+
+The cost stayed at $18. Qwen4's tokens are cheap enough that what the LLM saves and what the decision model costs come out about even, so the gain shows up in quality and in fewer, shorter LLM calls.
+
+## Use Qwen4 35B A3B with Hindsight
+
+Through OpenRouter, with `hs-decide-1-flash` on [Hindsight Inference](https://inference.hindsight.ai):
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=openrouter
+export HINDSIGHT_API_LLM_API_KEY=your-openrouter-api-key
+export HINDSIGHT_API_LLM_MODEL=qwen/qwen4-35b-a3b
+
+# Sign in to Hindsight Cloud, which saves a key for the decision model
+hindsight-admin cloud login
+export HINDSIGHT_API_DECISION_MODEL_PROVIDER=hindsight
+```
+
+To run it yourself, the weights are on [Hugging Face](https://huggingface.co/Qwen/Qwen4-35B-A3B), with day-0 support in vLLM, SGLang and llama.cpp. Point Hindsight's `openai` provider at your server with `HINDSIGHT_API_LLM_BASE_URL`. [Decision Models](/developer/decision-models) also covers running `hs-decide-1-flash` yourself.
+
+## How we measured
+
+- **The evals.** Hindsight's own system evals on Hindsight 1.2.0, run against a fresh server through the public API: 104 cases across retain, consolidation, reflect and knowledge page refresh, two passes each.
+- **Quality** is the share of cases passed, averaged over the four operations so each counts the same. The same judge, `gemini-3.1-flash-lite`, grades every case.
+- **Cost** is the tokens each run actually used, at list prices, per 1,000 cases of each operation. Qwen4 is priced at OpenRouter's $0.06 per million input tokens, $0.36 per million output tokens and $0.003 per million cached input tokens; `hs-decide-1-flash` at $0.02 per million input tokens.
+- **Reasoning.** Qwen4 ran at its default reasoning level, high. Every LLM on the board runs at its provider's default.
+- **Noise.** Each setup is two passes over 104 cases. Gaps of a few points, such as 90.5% against 88.5%, are within run-to-run variation, so we read setups that close as level.
+
+## Try it
+
+See every model and every case on the [Hindsight leaderboard](https://benchmarks.hindsight.ai/leaderboards/all-operations). To try Qwen4 with the decision model, [turn it on](/developer/decision-models) in your Hindsight, or [open the Playground](https://inference.hindsight.ai/playground). The code is on [GitHub](https://github.com/vectorize-io/hindsight).

@@ -32,6 +32,7 @@ from hindsight_api.engine.reflect.agent import (
     _is_done_tool,
     _normalize_tool_name,
     _process_done_tool,
+    _with_cited_handles,
     run_reflect_agent,
 )
 from hindsight_api.engine.reflect.models import TokenUsageSummary
@@ -884,6 +885,52 @@ class TestReflectAgentMocked:
         mock_functions["recall_fn"].assert_not_called()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "include_recall,source_facts,store_text,offered",
+        [
+            (False, False, True, False),  # page refresh: only observation ids, nothing behind them
+            (False, True, True, True),  # observations carry source facts, which have chunks
+            (True, False, True, True),
+            (True, False, False, False),  # no document text stored
+        ],
+    )
+    async def test_expand_offered_only_when_some_id_has_text_behind_it(
+        self, mock_llm, mock_functions, include_recall, source_facts, store_text, offered
+    ):
+        """An observation has no chunk or document: expanding one returns the observation again (#7257)."""
+        mock_llm.call_with_tools.side_effect = closing_echo(
+            [
+                LLMToolCallResult(
+                    tool_calls=[LLMToolCall(id="s", name="search_observations", arguments={"query": "q"})],
+                    finish_reason="tool_calls",
+                ),
+                LLMToolCallResult(
+                    tool_calls=[LLMToolCall(id="d", name="done", arguments={"answer": "Nothing is recorded."})],
+                    finish_reason="tool_calls",
+                ),
+            ]
+        )
+
+        await run_reflect_agent(
+            llm_config=mock_llm,
+            bank_id="test-bank",
+            query="test query",
+            bank_profile={"name": "Test", "mission": "Testing"},
+            include_observations=True,
+            include_recall=include_recall,
+            store_document_text=store_text,
+            observations_show_source_facts=source_facts,
+            budget="high",
+            max_iterations=5,
+            **mock_functions,
+        )
+
+        first_turn = mock_llm.call_with_tools.await_args_list[0].kwargs
+        declared = {t["function"]["name"] for t in first_turn["declared_tools"]}
+        assert ("expand" in declared) is offered
+        assert ("expand()" in first_turn["messages"][0]["content"]) is offered
+
+    @pytest.mark.asyncio
     async def test_short_circuited_agent_may_still_retrieve_on_a_free_turn(self, mock_llm, mock_functions):
         """After release, the agent can still choose to retrieve deeper itself (its own query)."""
         mock_functions["search_mental_models_fn"].return_value = {
@@ -1674,7 +1721,7 @@ class TestReflectAgentMocked:
         # directive instead.
         assert mock_llm.call.await_args.kwargs["max_completion_tokens"] is None
         final_prompt = mock_llm.call.await_args.kwargs["messages"][1]["content"]
-        assert f"approximately {cap} tokens" in final_prompt
+        assert f"under {cap} tokens" in final_prompt
 
     @pytest.mark.asyncio
     async def test_max_iterations_reached(self, mock_llm, mock_functions):
@@ -2223,6 +2270,20 @@ class TestContextOverflowHelpers:
     def test_is_context_overflow_error_generic(self):
         assert _is_context_overflow_error(Exception("input is too long to process"))
         assert _is_context_overflow_error(Exception("too many tokens in the request"))
+
+    def test_is_context_overflow_error_ollama(self):
+        # Ollama's /api/chat wording (#7260).
+        assert _is_context_overflow_error(
+            Exception(
+                'HTTP 400 from http://127.0.0.1:11434/api/chat: {"error":"the prompt is longer than the context '
+                'length currently available to the model; shorten the prompt"}'
+            )
+        )
+
+    def test_is_context_overflow_error_llama_cpp(self):
+        assert _is_context_overflow_error(
+            Exception("the request exceeds the available context size, try increasing it")
+        )
 
     def test_is_context_overflow_error_unrelated(self):
         assert not _is_context_overflow_error(Exception("connection timeout"))
@@ -3117,6 +3178,49 @@ class TestReflectShortIdAliases:
         assert result.used_observation_ids == ["obs-uuid-1"]
         # The raw record stays in the trace; only the prompt carried the alias.
         assert result.tool_trace[1].output["memories"][0]["id"] == "mem-uuid-1"
+
+
+def test_cited_ids_max_items_stays_within_grammar_limits():
+    """A large retrieval must not push done's maxItems past what grammar engines accept (#7254).
+
+    oMLX and llama.cpp compile the schema into a grammar and refuse maxItems above 256;
+    the enum still lists every handle, so nothing citable is lost.
+    """
+    presenter = ToolResultPresenter()
+    for i in range(983):
+        presenter.alias(f"mem-{i}", "f")
+    presenter.alias("obs-1", "o")
+    done = {
+        "function": {
+            "name": "done",
+            "parameters": {
+                "type": "object",
+                "properties": {"memory_ids": {"type": "array"}, "observation_ids": {"type": "array"}},
+            },
+        }
+    }
+
+    properties = _with_cited_handles([done], presenter)[0]["function"]["parameters"]["properties"]
+
+    assert len(properties["memory_ids"]["items"]["enum"]) == 983
+    assert properties["memory_ids"]["maxItems"] == 256
+    assert properties["observation_ids"]["maxItems"] == 1
+
+
+def test_cited_ids_max_items_at_the_bound_is_unchanged():
+    presenter = ToolResultPresenter()
+    for i in range(256):
+        presenter.alias(f"mem-{i}", "f")
+    done = {
+        "function": {
+            "name": "done",
+            "parameters": {"type": "object", "properties": {"memory_ids": {"type": "array"}}},
+        }
+    }
+
+    field = _with_cited_handles([done], presenter)[0]["function"]["parameters"]["properties"]["memory_ids"]
+
+    assert field["maxItems"] == 256
 
 
 def _done(arguments: dict) -> LLMToolCallResult:

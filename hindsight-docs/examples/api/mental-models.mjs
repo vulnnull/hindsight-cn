@@ -92,6 +92,15 @@ for (const mm of mentalModels.items) {
 }
 // [/docs:list-mental-models]
 
+// [docs:search-mental-models]
+// Hybrid search (full-text + vector) over every mental model, the ones behind pages included
+const results = await client.searchMentalModels(BANK_ID, 'team communication', { limit: 5 });
+
+for (const hit of results.results) {
+    console.log(`${hit.score.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
+}
+// [/docs:search-mental-models]
+
 const mentalModelId = mentalModels.items[0]?.id;
 if (!mentalModelId) {
     console.log('mental-models.mjs: All examples passed (no mental models created yet)');

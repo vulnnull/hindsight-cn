@@ -12,9 +12,9 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  FileText,
   Upload,
   X,
+  Type,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -31,6 +31,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 /** File types the API splits into passages; the picker offers these first. */
 const ACCEPTED_FILE_TYPES =
@@ -224,7 +225,7 @@ export function KnowledgeAddDocumentDialog({
           <Tabs value={tab} onValueChange={(v) => setTab(v as AddDocumentTab)}>
             <TabsList className="grid w-full grid-cols-2">
               <TabsTrigger value="text" className="flex items-center gap-2">
-                <FileText className="h-4 w-4" />
+                <Type className="h-4 w-4" />
                 {tAdd("tabText")}
               </TabsTrigger>
               <TabsTrigger value="upload" className="flex items-center gap-2">
@@ -394,7 +395,7 @@ export function KnowledgeAddDocumentDialog({
                               ) : (
                                 <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                               )}
-                              <FileText
+                              <FEATURE_ICONS.documents
                                 className={`h-4 w-4 shrink-0 ${
                                   tagCount > 0 || f.documentId
                                     ? "text-primary"

@@ -244,6 +244,15 @@ class StatsSummaryAggregates:
     first_memory: SummaryMemory | None = None
 
 
+@dataclass(frozen=True)
+class RetainLinkCounts:
+    """How many links of each kind a retain wrote for its new memories."""
+
+    temporal: int = 0
+    semantic: int = 0
+    causal: int = 0
+
+
 # ------------------------------------------------------------------ document and chunk types
 
 
@@ -4109,14 +4118,10 @@ class MemoriesExtension(Extension, ABC):
         log_buffer: list[str] | None = None,
     ) -> list[tuple]:
         """Semantic neighbours among the bank's existing memories, as link tuples, for
-        :meth:`create_semantic_links` / :meth:`insert_links`. None here: the store derives its own."""
+        :meth:`create_retain_links` / :meth:`insert_links`. None here: the store derives its own."""
         return []
 
-    async def create_temporal_links(self, *, conn, ops, bank_id: str, unit_ids: list[str]) -> int:
-        """Link each new memory to the memories close to it in time; how many links were written."""
-        return 0
-
-    async def create_semantic_links(
+    async def create_retain_links(
         self,
         *,
         conn,
@@ -4124,18 +4129,15 @@ class MemoriesExtension(Extension, ABC):
         bank_id: str,
         unit_ids: list[str],
         embeddings: Sequence[EmbeddingLike],
-        threshold: float,
-        pre_computed_ann_links: list[tuple] | None = None,
-    ) -> int:
-        """Link each new memory to similar ones — within the batch, plus the precomputed ANN
-        neighbours; how many links were written."""
-        return 0
-
-    async def create_causal_links(
-        self, *, conn, ops, bank_id: str, unit_ids: list[str], causal_relations_per_fact: list[list[CausalRelation]]
-    ) -> int:
-        """Write the new memories' ``caused_by`` edges; how many links were written."""
-        return 0
+        semantic_threshold: float | None,
+        pre_computed_ann_links: list[tuple] | None,
+        causal_relations_per_fact: list[list[CausalRelation]],
+    ) -> RetainLinkCounts:
+        """Link the new memories: to those close in time, to similar ones (within the batch, plus
+        the precomputed ANN neighbours; skipped when ``semantic_threshold`` is None, which leaves
+        them to the final ANN pass) and along their
+        ``caused_by`` edges. How many of each were written."""
+        return RetainLinkCounts()
 
     async def restore_legacy_causal_links(
         self, *, conn, ops, bank_id: str, unit_ids: list[str], causal_relations_per_fact: list[list[CausalRelation]]

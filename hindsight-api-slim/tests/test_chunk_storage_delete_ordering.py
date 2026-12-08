@@ -34,9 +34,15 @@ async def test_delete_chunks_by_ids_predeletes_links_before_chunks():
 
     await chunk_storage.delete_chunks_by_ids(conn, chunk_ids, "bank-1")
 
-    assert len(conn.calls) == 2
-    link_sql, link_args = conn.calls[0]
-    chunk_sql, chunk_args = conn.calls[1]
+    assert len(conn.calls) == 3
+    lock_sql, lock_args = conn.calls[0]
+    link_sql, link_args = conn.calls[1]
+    chunk_sql, chunk_args = conn.calls[2]
+
+    # The chunks' memories are locked in id order first: the chunk delete cascades to them in
+    # scan order, which deadlocks against a link insert locking them by id (#7217).
+    assert lock_args == ("bank-1", chunk_ids)
+    assert "ORDER BY id FOR UPDATE" in lock_sql
 
     # Both statements carry the bank alongside the ids: the delete is bank-scoped, so a
     # colliding legacy chunk id cannot reach another bank's rows (#4244).
@@ -73,7 +79,7 @@ async def test_delete_chunks_by_ids_matches_link_endpoints_through_indexable_joi
 
     await chunk_storage.delete_chunks_by_ids(conn, ["chunk-a"], "bank-1")
 
-    link_sql = conn.calls[0][0]
+    link_sql = conn.calls[1][0]
     normalized = " ".join(link_sql.split())
     assert "tu.id = ml.from_unit_id OR tu.id = ml.to_unit_id" not in normalized, (
         "the endpoint match must not reintroduce an OR across from_unit_id/to_unit_id"

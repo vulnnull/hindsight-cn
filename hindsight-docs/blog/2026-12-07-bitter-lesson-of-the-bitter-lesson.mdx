@@ -36,11 +36,11 @@ Memory as a cache over the raw log. Figures per ticket from the 500-ticket help 
 
 ## An example from CL Bench
 
-When we read through the CL Bench traces, one pair of runs showed the difference better than the averages. Both agents made the same mistake early on, were told the right answer, and later got a similar question after the migration at question 20. Same model, first run of each.
+When we read through the CL Bench traces, one pair of runs showed the difference better than the averages. After the migration at question 20, both agents found the new columns at question 29 and got a related question right after. Same model, first run of each.
 
 <ClExample />
 
-The raw log had the correction in it, and the agent even reread it, but a small model still repeated the method. Hindsight had stored the correction as a rule about the price column, and that rule is what came back.
+The raw log had found the new columns one question earlier, but its search brought back an older session, and a small model went back to the old schema. Hindsight had stored what it found as facts about the columns, and those are what came back.
 
 ## Three kinds of agents
 

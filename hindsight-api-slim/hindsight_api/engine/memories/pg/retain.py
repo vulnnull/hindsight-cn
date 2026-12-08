@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from ..base import DocumentBase, DocumentChunkState, ExistingChunk, RelabelResult
+from . import writes
 
 
 async def read_document_base(
@@ -228,8 +229,6 @@ async def delete_document_for_replace(
     outgoing_unit_ids: list[str],
 ) -> datetime | None:
     """Drop the document's links in lock order, its memories, then its row; the row's ``created_at``."""
-    from . import writes
-
     # Drop the outgoing facts' links in lock order before the cascade reaches them: a
     # concurrent delete of a document linked to this one would otherwise lock the
     # same bidirectional pairs from the other end (#4251).
@@ -407,6 +406,10 @@ async def memory_ids_for_chunks(
 
 async def delete_chunks(*, conn, fq_table: Callable[[str], str], bank_id: str, chunk_ids: list[str]) -> None:
     """Delete the named chunks with their memories and links, taking row locks in a total order."""
+    # The chunk delete below cascades to their memories, in whatever order it meets them.
+    await writes.lock_memories_for_delete(
+        conn=conn, fq_table=fq_table, bank_id=bank_id, where="chunk_id = ANY($2::text[])", arg=chunk_ids
+    )
     if getattr(conn, "backend_type", None) == "oracle":
         # Oracle has no ctid, DELETE ... USING or FOR UPDATE inside a CTE, so the
         # ordered-lock form below cannot be ported as is: delete plainly, like

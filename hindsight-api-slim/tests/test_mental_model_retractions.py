@@ -211,6 +211,7 @@ async def _create_page(
     content: str = _PAGE_CONTENT,
     name: str = "Conventions",
     tags: list[str] | None = None,
+    response_schema: dict[str, Any] | None = None,
 ) -> str:
     """A delta-mode page with a stored grounding, as a real refresh would leave it."""
     model = await memory.create_mental_model(
@@ -220,7 +221,7 @@ async def _create_page(
         content=content,
         tags=tags,
         request_context=request_context,
-        trigger={"mode": "delta", "refresh_after_consolidation": True},
+        trigger={"mode": "delta", "refresh_after_consolidation": True, "response_schema": response_schema},
     )
     # Stamp the grounding and the watermark a real refresh would have left behind.
     await conn.execute(
@@ -1184,6 +1185,55 @@ async def test_page_whose_whole_source_was_deleted_is_emptied(
     assert refreshed["content"].strip() == ""
     stored = await memory.get_mental_model(bank_id, mm_id, detail="full", request_context=request_context)
     assert based_on_fact_ids(stored["reflect_response"]["based_on"]) == []
+
+    await memory.delete_bank(bank_id, request_context=request_context)
+
+
+@pytest.mark.asyncio
+async def test_page_with_a_response_schema_whose_whole_source_was_deleted_is_emptied(
+    memory: MemoryEngine, request_context: RequestContext, monkeypatch, patch_reflect
+):
+    """An emptied page has no structured view to extract: the refresh succeeds and clears it (#7277).
+
+    It used to send the empty page to structured-output extraction, which refuses empty
+    text, so the refresh failed as retryable and the worker retried it forever.
+    """
+    bank_id = f"test-retract-gone-schema-{uuid.uuid4().hex[:8]}"
+    await _ensure_bank(memory, bank_id, request_context)
+    gone_id = str(uuid.uuid4())
+    schema = {"type": "object", "properties": {"rules": {"type": "array", "items": {"type": "string"}}}}
+
+    pool = await memory._get_pool()
+    async with pool.acquire() as conn:
+        mm_id = await _create_page(
+            memory,
+            conn,
+            bank_id,
+            request_context,
+            based_on={"world": [_fact(gone_id, "Autocommit is disabled.", "world")]},
+            content=f"## Conventions\n\nAutocommit is disabled. [{gone_id}]\n",
+            response_schema=schema,
+        )
+        await conn.execute(
+            f"UPDATE {fq_store_table('mental_models')} SET reflect_response = reflect_response || $3::jsonb "
+            f"WHERE bank_id = $1 AND id = $2",
+            bank_id,
+            mm_id,
+            json.dumps({"structured_output": {"rules": ["Autocommit is disabled."]}}),
+        )
+
+    patch_reflect(memory, text="")
+    _patch_op_calls(monkeypatch, memory, retraction_ops=[], delta_ops=[])
+
+    refreshed = await memory.refresh_mental_model(
+        bank_id=bank_id, mental_model_id=mm_id, request_context=request_context
+    )
+
+    assert refreshed is not None
+    assert refreshed["content"].strip() == ""
+    stored = await memory.get_mental_model(bank_id, mm_id, detail="full", request_context=request_context)
+    assert stored["reflect_response"].get("structured_output") is None, "the deleted source's rules must go too"
+    assert "refresh_skipped" not in stored["reflect_response"]
 
     await memory.delete_bank(bank_id, request_context=request_context)
 

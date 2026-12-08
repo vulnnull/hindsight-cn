@@ -181,10 +181,9 @@ TOOL_EXPAND = {
 # it out-ranked the directive from the very last position in the model's context — and it
 # pointed at "a language directive in the system prompt", where the directive no longer
 # lives (#3776).
-_DONE_ANSWER_DEFAULT_LANGUAGE = (
-    " LANGUAGE: By default, write in the SAME language as the user's question. However, if a "
-    "language directive in the system prompt specifies a different language, follow that directive instead."
-)
+# Only on the done tool offered to a bank WITHOUT directives (the directive-aware one
+# replaces it), so it names no directive to defer to (#7307).
+_DONE_ANSWER_DEFAULT_LANGUAGE = " LANGUAGE: Write in the SAME language as the user's question."
 
 #: Appended to both ``done`` descriptions. The stopping condition is what the
 #: model weighs at the moment it picks this tool over another search, and

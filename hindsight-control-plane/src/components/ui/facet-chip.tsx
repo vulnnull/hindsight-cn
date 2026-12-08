@@ -1,4 +1,5 @@
-import { Braces, Tag as TagIcon, Users, X } from "lucide-react";
+import { X } from "lucide-react";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 /**
  * The one place tags, entities and metadata are turned into chips.
@@ -78,10 +79,10 @@ const CHIP_ACCENT = "bg-transparent text-chip-accent border-chip-accent/30";
 
 const CHIP_HOVER = "hover:border-chip-accent/40 hover:text-chip-accent";
 
-const FACET_ICON: Record<FacetKind, typeof TagIcon> = {
-  tag: TagIcon,
-  entity: Users,
-  metadata: Braces,
+const FACET_ICON: Record<FacetKind, typeof FEATURE_ICONS.tags> = {
+  tag: FEATURE_ICONS.tags,
+  entity: FEATURE_ICONS.entities,
+  metadata: FEATURE_ICONS.metadata,
 };
 
 function chipClass(kind: FacetKind, size: ChipSize, active: boolean): string {
@@ -259,7 +260,7 @@ export function TagList({
     <div>
       {showLabel && (
         <div className="text-xs font-bold text-muted-foreground uppercase mb-2 flex items-center gap-1">
-          <TagIcon className="w-3 h-3" />
+          <FEATURE_ICONS.tags className="w-3 h-3" />
           Tags
         </div>
       )}

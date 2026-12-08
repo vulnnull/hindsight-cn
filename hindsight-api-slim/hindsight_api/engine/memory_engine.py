@@ -771,7 +771,6 @@ from .reflect import (
     ReflectToolTokenLimits,
     run_reflect_agent,
 )
-from .reflect.models import StructuredOutputResult
 from .reflect.retractions import (
     RetractedGrounding,
     based_on_fact_ids,
@@ -10094,6 +10093,15 @@ class MemoryEngine(MemoryEngineInterface):
         # stay 422, and the profile row is process-cached, so an existing bank pays no extra query.
         await self._require_bank_exists(bank_id)
 
+        # A query with no words ("?", "...", "👍") has nothing to look up. The semantic arm would
+        # still answer it with the memories nearest to a question mark, and a caller that injects
+        # recall into a prompt would read that noise as relevant (#7274). "Nothing found" is the
+        # honest answer, for every caller: REST, MCP, reflect, consolidation.
+        from .search.retrieval import tokenize_query
+
+        if not tokenize_query(query):
+            return RecallResultModel(results=[], entities={}, chunks={})
+
         # Resolve fuzzy tag tokens into real tags before anything builds SQL. Runs after
         # the validator so a validator-supplied tag_groups is resolved too. The linked knowledge
         # banks get the groups as asked: each resolves fuzzy leaves against its own tags.
@@ -15615,19 +15623,10 @@ class MemoryEngine(MemoryEngineInterface):
         The ``HINDSIGHT_API_DEFAULT_BANK_TEMPLATE`` hook is best-effort, opens
         its own connections and can itself create pinned mental models, so it is
         never run inside the caller's transaction. When ``conn`` is omitted it is
-        applied inline here. When ``conn`` is supplied the caller MUST apply it
-        after committing, gated on the returned flag::
-
-            async with acquire_with_retry(backend) as conn:
-                async with conn.transaction():
-                    created = await self._ensure_bank_exists(bank_id, rc, conn=conn)
-                    ...  # bank-scoped write on the same conn
-            if created:
-                await self._apply_default_bank_template(bank_id, rc)
-
-        A ``conn`` caller must also run that transaction under ``retry_with_backoff``: a fresh
-        bank's plain CREATE INDEX can lose a deadlock to another bank's CONCURRENTLY index DDL,
-        and only the caller can redo the rolled-back transaction (#5830).
+        applied inline here. Pass ``conn`` only through ``_write_in_bank``, which
+        applies it after the commit and retries the transaction: every caller that
+        did both by hand eventually forgot one (#7279 — a folder as a bank's first
+        write never got the template; webhooks never retried the #5830 deadlock).
 
         Concurrency:
           An existence probe runs first, so a write to an already-existing bank
@@ -15705,6 +15704,37 @@ class MemoryEngine(MemoryEngineInterface):
         if created:
             await self._apply_default_bank_template(bank_id, request_context)
         return created
+
+    async def _write_in_bank(
+        self,
+        bank_id: str,
+        request_context: "RequestContext",
+        write: Callable[[Any], Awaitable[_R]],
+    ) -> _R:
+        """Run ``write(conn)`` in one transaction that also creates the bank if it is missing.
+
+        The single path for a write that may be a bank's first: the bank row commits or rolls
+        back with ``write``, and the default bank template is applied after the commit, never
+        inside it (it opens its own connections and can itself create pinned mental models).
+
+        Retried as a whole: a fresh bank's plain CREATE INDEX can lose a deadlock to another
+        bank's CONCURRENTLY index DDL, and only a redo of the rolled-back transaction recovers
+        (#5830). ``created`` is taken from the attempt that committed.
+        """
+        backend = await self._get_backend()
+        created = False
+
+        async def _attempt() -> _R:
+            nonlocal created
+            async with acquire_with_retry(backend) as conn:
+                async with conn.transaction():
+                    created = await self._ensure_bank_exists(bank_id, request_context, conn=conn)
+                    return await write(conn)
+
+        result = await retry_with_backoff(_attempt)
+        if created:
+            await self._apply_default_bank_template(bank_id, request_context)
+        return result
 
     async def _ensure_bank_storage(self, bank_id: str) -> None:
         """Make sure the bank's external storage exists, for a store that owns its own.
@@ -16942,6 +16972,7 @@ class MemoryEngine(MemoryEngineInterface):
                             llm_output_language=getattr(resolved_reflect_config, "llm_output_language", None),
                             cancel_check=request_context.raise_if_cancelled,
                             store_document_text=config_dict.get("store_document_text", DEFAULT_STORE_DOCUMENT_TEXT),
+                            observations_show_source_facts=reflect_source_facts_max_tokens != -1,
                             answer_as_document=answer_as_document,
                             tool_token_limits=tool_token_limits,
                             evidence_is_sufficient_fn=decision_model.evidence_is_sufficient if decision_model else None,
@@ -18697,7 +18728,6 @@ class MemoryEngine(MemoryEngineInterface):
         _refuse_tags_outside_scope(tags, tag_scope)
         self._refuse_unwritable(tags, await self._write_tag_scope(bank_id, request_context), "a mental model")
         trigger = _scope_mental_model_trigger(trigger, tag_scope)
-        backend = await self._get_backend()
 
         embedding_vec = await self._mental_model_embedding_vector(bank_id, name, content)
         embedding = str(embedding_vec) if embedding_vec else None
@@ -18708,38 +18738,23 @@ class MemoryEngine(MemoryEngineInterface):
         # mental_models.bank_id has a FK to banks. Retain creates banks lazily;
         # pinned model creation must do the same. The lazy bank-create runs inside
         # the same transaction as the INSERT below, so a freshly-created bank never
-        # outlives a mental-model insert that ultimately fails.
-        #
-        # Retried as a whole transaction: creating a bank builds its vector indexes with a plain
-        # CREATE INDEX (ShareLock on the shared memory_units table), which can lose a deadlock to
-        # a concurrent CONCURRENTLY build/drop of another bank's index (#5830). The transaction
-        # rolled back, so a redo is safe.
-        created = False
-
-        async def _write() -> Any:
-            nonlocal created
-            async with acquire_with_retry(backend) as conn:
-                async with conn.transaction():
-                    created = await self._ensure_bank_exists(
-                        bank_id,
-                        request_context,
-                        conn=conn,
-                    )
-                    return await self._insert_pinned_mental_model(
-                        conn,
-                        mental_model_id=mental_model_id,
-                        bank_id=bank_id,
-                        name=name,
-                        source_query=source_query,
-                        content=content,
-                        embedding=embedding,
-                        tags=tags,
-                        max_tokens=max_tokens,
-                        trigger=trigger,
-                    )
+        # outlives a mental-model insert that ultimately fails (retried whole: see _write_in_bank).
+        async def _write(conn: Any) -> Any:
+            return await self._insert_pinned_mental_model(
+                conn,
+                mental_model_id=mental_model_id,
+                bank_id=bank_id,
+                name=name,
+                source_query=source_query,
+                content=content,
+                embedding=embedding,
+                tags=tags,
+                max_tokens=max_tokens,
+                trigger=trigger,
+            )
 
         try:
-            row = await retry_with_backoff(_write)
+            row = await self._write_in_bank(bank_id, request_context, _write)
         except asyncpg.UniqueViolationError as exc:
             # mental_models_pkey is the table's only unique constraint, so a violation naming
             # this table is the caller's id colliding with a model that already exists. Anything
@@ -18757,11 +18772,6 @@ class MemoryEngine(MemoryEngineInterface):
         self._index_created_page_soon(
             bank_id, mental_model_id, index_text=_page_index_text(row["name"], row["content"]), embedding=embedding_vec
         )
-
-        # Best-effort default-template hook runs after the bank-create commits
-        # (it opens its own connections and can create pinned models).
-        if created:
-            await self._apply_default_bank_template(bank_id, request_context)
 
         logger.info(f"[MENTAL_MODELS] Created pinned mental model '{name}' for bank {bank_id}")
         return self._row_to_mental_model(row)
@@ -20118,19 +20128,6 @@ class MemoryEngine(MemoryEngineInterface):
             prev_structured_output = (mental_model.get("reflect_response") or {}).get("structured_output")
             prev_based_on = (mental_model.get("reflect_response") or {}).get("based_on")
 
-            async def _structured_output_for(content_text: str) -> StructuredOutputResult:
-                if not response_schema or not content_text.strip():
-                    return StructuredOutputResult(error="no response_schema, or the content was empty")
-                from .reflect.agent import _generate_structured_output
-
-                return await _generate_structured_output(
-                    content_text,
-                    response_schema,
-                    self._reflect_llm_config,
-                    f"mm-{mental_model_id[:8]}",
-                    mental_model.get("max_tokens"),
-                )
-
             if run.outcome == "content_preserved_no_new_facts":
                 logger.info(
                     f"[MENTAL_MODELS] Refresh for {mental_model_id} ({run.effective_mode}): "
@@ -20249,8 +20246,20 @@ class MemoryEngine(MemoryEngineInterface):
             # persisting content with no structured view (which would also clobber the
             # previously-stored value); failing here leaves content/structured untouched,
             # so the prior content and structured_output are preserved for retry.
-            if response_schema:
-                structured = await _structured_output_for(run.final_content)
+            # An empty document reaching this point was emptied on purpose (its whole
+            # source is gone — every accidental empty failed above), so it has no
+            # structured view: store none rather than fail a refresh whose retry is
+            # bound to come back the same (#7277).
+            if response_schema and run.final_content.strip():
+                from .reflect.agent import _generate_structured_output
+
+                structured = await _generate_structured_output(
+                    run.final_content,
+                    response_schema,
+                    self._reflect_llm_config,
+                    f"mm-{mental_model_id[:8]}",
+                    mental_model.get("max_tokens"),
+                )
                 if structured.structured_output is None:
                     await _preserve_and_fail(
                         reason="structured_output_failed",
@@ -21224,31 +21233,25 @@ class MemoryEngine(MemoryEngineInterface):
             )
             await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
         await self._require_page_nodes_in_tag_scope(bank_id, request_context, [parent_id])
-        backend = await self._get_backend()
         folder_id = f"kf-{uuid.uuid4().hex}"
 
-        # Retried for the same reason as create_mental_model: the lazy bank create can lose a
-        # deadlock to another bank's index DDL (#5830).
-        async def _write() -> Any:
-            async with acquire_with_retry(backend) as conn:
-                async with conn.transaction():
-                    await self._ensure_bank_exists(bank_id, request_context, conn=conn)
-                    await self._kp_lock_bank(conn, bank_id)
-                    await self._kp_assert_folder_parent(conn, bank_id, parent_id)
-                    return await conn.fetchrow(
-                        f"""
-                        INSERT INTO {fq_table("knowledge_pages")} (id, bank_id, parent_id, kind, name, managed)
-                        VALUES ($1, $2, $3, 'folder', $4, $5)
-                        RETURNING {self._KP_COLUMNS}
-                        """,
-                        folder_id,
-                        bank_id,
-                        parent_id,
-                        name,
-                        managed,
-                    )
+        async def _write(conn: Any) -> Any:
+            await self._kp_lock_bank(conn, bank_id)
+            await self._kp_assert_folder_parent(conn, bank_id, parent_id)
+            return await conn.fetchrow(
+                f"""
+                INSERT INTO {fq_table("knowledge_pages")} (id, bank_id, parent_id, kind, name, managed)
+                VALUES ($1, $2, $3, 'folder', $4, $5)
+                RETURNING {self._KP_COLUMNS}
+                """,
+                folder_id,
+                bank_id,
+                parent_id,
+                name,
+                managed,
+            )
 
-        return self._row_to_page_node(await retry_with_backoff(_write))
+        return self._row_to_page_node(await self._write_in_bank(bank_id, request_context, _write))
 
     async def create_page(
         self,
@@ -21299,52 +21302,45 @@ class MemoryEngine(MemoryEngineInterface):
         _refuse_tags_outside_scope(tags, page_scope)
         self._refuse_unwritable(tags, await self._write_tag_scope(bank_id, request_context), "a page")
         effective_trigger = _scope_mental_model_trigger(effective_trigger, page_scope)
-        backend = await self._get_backend()
         page_id = f"kp-{uuid.uuid4().hex}"
-        created = False
         mm_row: Any = None
         row: Any = None
 
-        # Retried for the same reason as create_mental_model: the lazy bank create can lose a
-        # deadlock to another bank's index DDL (#5830).
-        async def _write() -> None:
-            nonlocal created, mm_row, row
-            async with acquire_with_retry(backend) as conn:
-                # The page row and its backing model have one lifecycle, so they
-                # share a transaction instead of compensating after a partial commit.
-                async with conn.transaction():
-                    created = await self._ensure_bank_exists(bank_id, request_context, conn=conn)
-                    await self._kp_lock_bank(conn, bank_id)
-                    await self._kp_assert_folder_parent(conn, bank_id, parent_id)
-                    mm_row = await self._insert_pinned_mental_model(
-                        conn,
-                        mental_model_id=mental_model_id,
-                        bank_id=bank_id,
-                        name=name,
-                        source_query=source_query,
-                        content=content,
-                        embedding=embedding,
-                        tags=tags,
-                        max_tokens=effective_max_tokens,
-                        trigger=effective_trigger,
-                    )
-                    row = await conn.fetchrow(
-                        f"""
-                        INSERT INTO {fq_table("knowledge_pages")}
-                            (id, bank_id, parent_id, kind, name, mental_model_id, managed)
-                        VALUES ($1, $2, $3, 'page', $4, $5, $6)
-                        RETURNING {self._KP_COLUMNS}
-                        """,
-                        page_id,
-                        bank_id,
-                        parent_id,
-                        name,
-                        mental_model_id,
-                        managed,
-                    )
+        # The page row and its backing model have one lifecycle, so they
+        # share a transaction instead of compensating after a partial commit.
+        async def _write(conn: Any) -> None:
+            nonlocal mm_row, row
+            await self._kp_lock_bank(conn, bank_id)
+            await self._kp_assert_folder_parent(conn, bank_id, parent_id)
+            mm_row = await self._insert_pinned_mental_model(
+                conn,
+                mental_model_id=mental_model_id,
+                bank_id=bank_id,
+                name=name,
+                source_query=source_query,
+                content=content,
+                embedding=embedding,
+                tags=tags,
+                max_tokens=effective_max_tokens,
+                trigger=effective_trigger,
+            )
+            row = await conn.fetchrow(
+                f"""
+                INSERT INTO {fq_table("knowledge_pages")}
+                    (id, bank_id, parent_id, kind, name, mental_model_id, managed)
+                VALUES ($1, $2, $3, 'page', $4, $5, $6)
+                RETURNING {self._KP_COLUMNS}
+                """,
+                page_id,
+                bank_id,
+                parent_id,
+                name,
+                mental_model_id,
+                managed,
+            )
 
         try:
-            await retry_with_backoff(_write)
+            await self._write_in_bank(bank_id, request_context, _write)
         except asyncpg.UniqueViolationError as exc:
             if getattr(exc, "constraint_name", None) != "uq_kp_folder_pagename":
                 raise
@@ -21357,10 +21353,6 @@ class MemoryEngine(MemoryEngineInterface):
             index_text=_page_index_text(mm_row["name"], mm_row["content"]),
             embedding=embedding_vec,
         )
-
-        # This hook opens its own connections and therefore must run after commit.
-        if created:
-            await self._apply_default_bank_template(bank_id, request_context)
         logger.info(f"[MENTAL_MODELS] Created pinned mental model '{name}' for bank {bank_id}")
         mm = self._row_to_mental_model(mm_row)
         node = self._row_to_page_node(row)
@@ -21576,11 +21568,53 @@ class MemoryEngine(MemoryEngineInterface):
         ``tag_filter`` restricts every arm to the pages whose tags match it, before
         ranking, so a filtered search still fills ``limit`` from the matching pages.
         """
-
-        tag_filter = await self._page_read_filter(
-            bank_id, BankReadOperation.SEARCH_KNOWLEDGE_BASE, tag_filter or PageTagFilter(), request_context
+        return await self._hybrid_search_mental_models(
+            bank_id,
+            query,
+            limit=limit,
+            tag_filter=tag_filter,
+            request_context=request_context,
+            pages_only=True,
+            operation=BankReadOperation.SEARCH_KNOWLEDGE_BASE,
         )
-        # Search returns pages only, so the caller's tag scope simply joins the filter.
+
+    async def search_mental_models(
+        self,
+        bank_id: str,
+        query: str,
+        *,
+        limit: int = 10,
+        tag_filter: PageTagFilter | None = None,
+        request_context: "RequestContext",
+    ) -> list[dict[str, Any]]:
+        """:meth:`search_pages` over every mental model in the bank, the ones that back a page and
+        the standalone ones alike. Same arms, same fusion, same score; ``id`` is the mental model's."""
+        return await self._hybrid_search_mental_models(
+            bank_id,
+            query,
+            limit=limit,
+            tag_filter=tag_filter,
+            request_context=request_context,
+            pages_only=False,
+            operation=BankReadOperation.SEARCH_MENTAL_MODELS,
+        )
+
+    async def _hybrid_search_mental_models(
+        self,
+        bank_id: str,
+        query: str,
+        *,
+        limit: int,
+        tag_filter: PageTagFilter | None,
+        request_context: "RequestContext",
+        pages_only: bool,
+        operation: BankReadOperation,
+    ) -> list[dict[str, Any]]:
+        """The body of :meth:`search_pages` and :meth:`search_mental_models`. ``pages_only`` ranks
+        through the page tree (folders out, ``id`` is the page's); otherwise straight off
+        ``mental_models`` (``id`` is the mental model's)."""
+        tag_filter = await self._page_read_filter(bank_id, operation, tag_filter or PageTagFilter(), request_context)
+        # Search returns documents only, so the caller's tag scope simply joins the filter.
         tag_scope = await self._tag_scope(bank_id, request_context)
         if tag_scope:
             tag_filter = replace(tag_filter, tag_groups=[*(tag_filter.tag_groups or []), *tag_scope])
@@ -21599,12 +21633,35 @@ class MemoryEngine(MemoryEngineInterface):
 
         kp = fq_table("knowledge_pages")
         mm = fq_table("mental_models")
-        join = self._kp_join()
+        # What the SQL below ranks: pages through the page tree, or every mental model directly.
+        # `scope(n)` is the WHERE prefix with the bank bound at $n.
+        if pages_only:
+            src = self._kp_join()
+            key = "kp.id"
+            cols = "kp.id, kp.name, kp.mental_model_id"
 
-        # A store that indexes pages answers the ranking; Postgres still hydrates it. The store is
-        # given the whole page set and knows nothing about folders, so the join below is what keeps
-        # folders and pinned mental models out — which is also why it over-fetches: ids the join
-        # drops would otherwise eat into `limit`.
+            def scope(n: int) -> str:
+                return f"kp.bank_id = ${n} AND kp.kind = 'page'"
+
+            hydrate = (
+                f"JOIN {kp} kp ON kp.id = f.page_id AND kp.bank_id = $2 "
+                f"LEFT JOIN {mm} mm ON mm.id = kp.mental_model_id AND mm.bank_id = kp.bank_id"
+            )
+        else:
+            src = f"{mm} mm"
+            key = "mm.id"
+            cols = "mm.id, mm.name, mm.id AS mental_model_id"
+
+            def scope(n: int) -> str:
+                return f"mm.bank_id = ${n}"
+
+            hydrate = f"JOIN {mm} mm ON mm.id = f.page_id AND mm.bank_id = $2"
+
+        # A store that indexes pages answers the ranking; Postgres still hydrates it. The store
+        # indexes every mental model and knows nothing about folders, so for page search the join
+        # below is what keeps folders and standalone mental models out — which is also why it
+        # over-fetches: ids the join drops would otherwise eat into `limit`. Mental-model search
+        # keeps every id the store returns.
         from .memories import get_memories
 
         store = get_memories()
@@ -21625,10 +21682,10 @@ class MemoryEngine(MemoryEngineInterface):
             async with acquire_with_retry(backend) as conn:
                 rows = await conn.fetch(
                     f"""
-                    SELECT kp.id, kp.name, kp.mental_model_id,
+                    SELECT {cols},
                            mm.content, mm.source_query, mm.last_refreshed_at AS updated_at
-                    FROM {join}
-                    WHERE kp.bank_id = $1 AND kp.kind = 'page' AND kp.mental_model_id = ANY($2::text[])
+                    FROM {src}
+                    WHERE {scope(1)} AND mm.id = ANY($2::text[])
                           {store_tags.sql}
                     """,
                     bank_id,
@@ -21687,11 +21744,11 @@ class MemoryEngine(MemoryEngineInterface):
             if emb_str is not None and not include_bm25:
                 # Vector-only: no BM25 arm to fuse with, so rank straight off the ANN scan.
                 sql = f"""
-                    SELECT kp.id, kp.name, kp.mental_model_id,
+                    SELECT {cols},
                            mm.content, mm.source_query, mm.last_refreshed_at AS updated_at,
                            {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector)) AS score
-                    FROM {join}
-                    WHERE kp.bank_id = $2 AND kp.kind = 'page' AND mm.embedding IS NOT NULL
+                    FROM {src}
+                    WHERE {scope(2)} AND mm.embedding IS NOT NULL
                           {tags_clause.sql}
                     ORDER BY mm.embedding <=> $1::vector
                     LIMIT {limit}
@@ -21732,19 +21789,19 @@ class MemoryEngine(MemoryEngineInterface):
                     # independently, then RRF-fused (k=60) in SQL.
                     sql = f"""
                         WITH vec AS (
-                            SELECT kp.id AS page_id,
+                            SELECT {key} AS page_id,
                                    ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector) AS rnk
-                            FROM {join}
-                            WHERE kp.bank_id = $2 AND kp.kind = 'page' AND mm.embedding IS NOT NULL
+                            FROM {src}
+                            WHERE {scope(2)} AND mm.embedding IS NOT NULL
                                   {tags_clause.sql}
                             ORDER BY mm.embedding <=> $1::vector
                             LIMIT {fetch}
                         ),
                         bm AS (
-                            SELECT kp.id AS page_id,
+                            SELECT {key} AS page_id,
                                    ROW_NUMBER() OVER (ORDER BY {bm25.order_by}) AS rnk
-                            FROM {join}
-                            WHERE kp.bank_id = $2 AND kp.kind = 'page'
+                            FROM {src}
+                            WHERE {scope(2)}
                                   {bm25.match_filter}
                                   {tags_clause.sql}
                             ORDER BY {bm25.order_by}
@@ -21756,11 +21813,10 @@ class MemoryEngine(MemoryEngineInterface):
                                                                 + COALESCE(1.0 / ({_PAGE_RRF_K} + bm.rnk), 0)) AS score
                             FROM vec FULL OUTER JOIN bm ON vec.page_id = bm.page_id
                         )
-                        SELECT kp.id, kp.name, kp.mental_model_id,
+                        SELECT {cols},
                                mm.content, mm.source_query, mm.last_refreshed_at AS updated_at, f.score
                         FROM fused f
-                        JOIN {kp} kp ON kp.id = f.page_id AND kp.bank_id = $2
-                        LEFT JOIN {mm} mm ON mm.id = kp.mental_model_id AND mm.bank_id = kp.bank_id
+                        {hydrate}
                         ORDER BY f.score DESC
                         LIMIT {limit}
                     """
@@ -21781,11 +21837,11 @@ class MemoryEngine(MemoryEngineInterface):
                     # nothing in common with each other or with the fused path above. The
                     # rank does, so the same normalized RRF curve is applied here too.
                     sql = f"""
-                        SELECT kp.id, kp.name, kp.mental_model_id,
+                        SELECT {cols},
                                mm.content, mm.source_query, mm.last_refreshed_at AS updated_at,
                                {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY {bm25.order_by})) AS score
-                        FROM {join}
-                        WHERE kp.bank_id = $1 AND kp.kind = 'page'
+                        FROM {src}
+                        WHERE {scope(1)}
                               {bm25.match_filter}
                               {tags_clause.sql}
                         ORDER BY {bm25.order_by}
@@ -22866,35 +22922,25 @@ class MemoryEngine(MemoryEngineInterface):
                 await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
         # An untagged directive steers everyone's reflect, so a restricted writer cannot make one.
         self._refuse_unwritable(tags, await self._write_tag_scope(bank_id, request_context), "a directive")
-        backend = await self._get_backend()
 
         # A first write to a new bank creates it, like retain and pinned mental models do (#6853).
-        # Same transaction as the insert, retried whole: see create_mental_model for why (#5830).
-        created = False
+        async def _write(conn: Any) -> Any:
+            return await conn.fetchrow(
+                f"""
+                INSERT INTO {fq_table("directives")}
+                (bank_id, name, content, priority, is_active, tags)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                RETURNING id, bank_id, name, content, priority, is_active, tags, created_at, updated_at
+                """,
+                bank_id,
+                name,
+                content,
+                priority,
+                is_active,
+                tags or [],
+            )
 
-        async def _write() -> Any:
-            nonlocal created
-            async with acquire_with_retry(backend) as conn:
-                async with conn.transaction():
-                    created = await self._ensure_bank_exists(bank_id, request_context, conn=conn)
-                    return await conn.fetchrow(
-                        f"""
-                        INSERT INTO {fq_table("directives")}
-                        (bank_id, name, content, priority, is_active, tags)
-                        VALUES ($1, $2, $3, $4, $5, $6)
-                        RETURNING id, bank_id, name, content, priority, is_active, tags, created_at, updated_at
-                        """,
-                        bank_id,
-                        name,
-                        content,
-                        priority,
-                        is_active,
-                        tags or [],
-                    )
-
-        row = await retry_with_backoff(_write)
-        if created:
-            await self._apply_default_bank_template(bank_id, request_context)
+        row = await self._write_in_bank(bank_id, request_context, _write)
 
         logger.info(f"[DIRECTIVES] Created directive '{name}' for bank {bank_id}")
         return self._row_to_directive(row)
@@ -23837,32 +23883,21 @@ class MemoryEngine(MemoryEngineInterface):
 
         backend = await self._get_backend()
 
-        # Ensure the bank row exists before inserting into webhooks (FK constraint).
-        # The lazy bank-create shares the webhook insert's transaction so the two
-        # commit (or roll back) atomically.
-        async with acquire_with_retry(backend) as conn:
-            async with conn.transaction():
-                created = await self._ensure_bank_exists(
-                    bank_id,
-                    request_context,
-                    conn=conn,
-                )
-                row = await backend.ops.create_webhook(
-                    conn,
-                    fq_table("webhooks"),
-                    webhook_id,
-                    bank_id,
-                    url,
-                    secret,
-                    event_types,
-                    enabled,
-                    http_config_json,
-                )
+        # The webhook row has a FK to banks: a first write to a new bank creates it.
+        async def _write(conn: Any) -> Any:
+            return await backend.ops.create_webhook(
+                conn,
+                fq_table("webhooks"),
+                webhook_id,
+                bank_id,
+                url,
+                secret,
+                event_types,
+                enabled,
+                http_config_json,
+            )
 
-        # Best-effort default-template hook runs after the bank-create commits.
-        if created:
-            await self._apply_default_bank_template(bank_id, request_context)
-
+        row = await self._write_in_bank(bank_id, request_context, _write)
         return dict(row) if row is not None else None
 
     async def list_webhooks(
@@ -24606,7 +24641,6 @@ class MemoryEngine(MemoryEngineInterface):
         # Always create parent operation (even for single batch - simpler, more reliable code path).
         # A caller-supplied id becomes the parent id so retries are idempotent.
         parent_operation_id = client_operation_id if client_operation_id is not None else uuid.uuid4()
-        backend = await self._get_backend()
 
         # Create typed metadata for parent operation. `doc_ids` was validated
         # above to be duplicate-free, so a length of 1 means the batch targets a
@@ -24644,91 +24678,88 @@ class MemoryEngine(MemoryEngineInterface):
         # defer them all uniformly for clarity.
         deferred_child_payloads: list[dict[str, Any]] = []
 
+        # async_operations.bank_id has a FK to banks: the bank is created lazily in the same
+        # transaction, so it is atomic with the parent + child operation rows.
+        async def _write(conn: Any) -> None:
+            # Cleared per attempt: a retried transaction must not queue the rolled-back children.
+            deferred_child_payloads.clear()
+            await conn.execute(
+                f"""
+                INSERT INTO {fq_table("async_operations")} (operation_id, bank_id, operation_type, result_metadata, status)
+                VALUES ($1, $2, $3, $4, $5)
+                """,
+                parent_operation_id,
+                bank_id,
+                "batch_retain",
+                json.dumps(parent_metadata.to_dict()),
+                "pending",  # Will be updated by status aggregation
+            )
+
+            for i, sub_batch in enumerate(sub_batches, 1):
+                if len(sub_batches) > 1:
+                    sub_batch_tokens = sum(count_tokens(item.get("content", "")) for item in sub_batch)
+                    logger.info(
+                        f"Submitting child {i}/{len(sub_batches)}: {len(sub_batch)} items, {sub_batch_tokens:,} tokens"
+                    )
+
+                task_payload: dict[str, Any] = {"contents": sub_batch}
+                if document_tags:
+                    task_payload["document_tags"] = document_tags
+                if strategy:
+                    task_payload["strategy"] = strategy
+                # Pass tenant_id and api_key_id through task payload
+                if request_context.tenant_id:
+                    task_payload["_tenant_id"] = request_context.tenant_id
+                if request_context.api_key_id:
+                    task_payload["_api_key_id"] = request_context.api_key_id
+                # Carry the enqueueing request's trace context so the
+                # worker's hindsight.retain span continues this trace
+                # rather than starting an unrelated one.
+                inject_task_trace_context(task_payload)
+
+                # Per-child single-document surfacing (see parent note):
+                # in a multi-document batch, each single-document child
+                # still lets the UI badge its row.
+                child_doc_ids = [item.get("document_id") for item in sub_batch if item.get("document_id")]
+                child_metadata = BatchRetainChildMetadata(
+                    items_count=len(sub_batch),
+                    parent_operation_id=str(parent_operation_id),
+                    sub_batch_index=i,
+                    total_sub_batches=len(sub_batches),
+                    document_id=child_doc_ids[0] if len(child_doc_ids) == 1 else None,
+                )
+
+                child_operation_id = uuid.uuid4()
+                full_payload = {
+                    "type": "batch_retain",
+                    "operation_id": str(child_operation_id),
+                    "bank_id": bank_id,
+                    **task_payload,
+                }
+
+                await conn.execute(
+                    f"""
+                    INSERT INTO {fq_table("async_operations")}
+                        (operation_id, bank_id, operation_type, result_metadata, status,
+                         task_payload, serialization_key)
+                    VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+                    """,
+                    child_operation_id,
+                    bank_id,
+                    "retain",
+                    json.dumps(child_metadata.to_dict(), default=_json_default),
+                    "pending",
+                    json.dumps(full_payload, default=_json_default),
+                    # Serialize (and coalesce) this child against other
+                    # retains for the same document. Only a child that
+                    # targets exactly one document has a document to be
+                    # serialized on; NULL leaves it claimable freely.
+                    child_metadata.document_id,
+                )
+                deferred_child_payloads.append(full_payload)
+
         try:
-            async with acquire_with_retry(backend) as conn:
-                async with conn.transaction():
-                    # async_operations.bank_id has a FK to banks. Create the bank
-                    # lazily inside this same transaction so it is atomic with the
-                    # parent + child operation rows.
-                    created = await self._ensure_bank_exists(
-                        bank_id,
-                        request_context,
-                        conn=conn,
-                    )
-                    await conn.execute(
-                        f"""
-                        INSERT INTO {fq_table("async_operations")} (operation_id, bank_id, operation_type, result_metadata, status)
-                        VALUES ($1, $2, $3, $4, $5)
-                        """,
-                        parent_operation_id,
-                        bank_id,
-                        "batch_retain",
-                        json.dumps(parent_metadata.to_dict()),
-                        "pending",  # Will be updated by status aggregation
-                    )
-
-                    for i, sub_batch in enumerate(sub_batches, 1):
-                        if len(sub_batches) > 1:
-                            sub_batch_tokens = sum(count_tokens(item.get("content", "")) for item in sub_batch)
-                            logger.info(
-                                f"Submitting child {i}/{len(sub_batches)}: {len(sub_batch)} items, {sub_batch_tokens:,} tokens"
-                            )
-
-                        task_payload: dict[str, Any] = {"contents": sub_batch}
-                        if document_tags:
-                            task_payload["document_tags"] = document_tags
-                        if strategy:
-                            task_payload["strategy"] = strategy
-                        # Pass tenant_id and api_key_id through task payload
-                        if request_context.tenant_id:
-                            task_payload["_tenant_id"] = request_context.tenant_id
-                        if request_context.api_key_id:
-                            task_payload["_api_key_id"] = request_context.api_key_id
-                        # Carry the enqueueing request's trace context so the
-                        # worker's hindsight.retain span continues this trace
-                        # rather than starting an unrelated one.
-                        inject_task_trace_context(task_payload)
-
-                        # Per-child single-document surfacing (see parent note):
-                        # in a multi-document batch, each single-document child
-                        # still lets the UI badge its row.
-                        child_doc_ids = [item.get("document_id") for item in sub_batch if item.get("document_id")]
-                        child_metadata = BatchRetainChildMetadata(
-                            items_count=len(sub_batch),
-                            parent_operation_id=str(parent_operation_id),
-                            sub_batch_index=i,
-                            total_sub_batches=len(sub_batches),
-                            document_id=child_doc_ids[0] if len(child_doc_ids) == 1 else None,
-                        )
-
-                        child_operation_id = uuid.uuid4()
-                        full_payload = {
-                            "type": "batch_retain",
-                            "operation_id": str(child_operation_id),
-                            "bank_id": bank_id,
-                            **task_payload,
-                        }
-
-                        await conn.execute(
-                            f"""
-                            INSERT INTO {fq_table("async_operations")}
-                                (operation_id, bank_id, operation_type, result_metadata, status,
-                                 task_payload, serialization_key)
-                            VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
-                            """,
-                            child_operation_id,
-                            bank_id,
-                            "retain",
-                            json.dumps(child_metadata.to_dict(), default=_json_default),
-                            "pending",
-                            json.dumps(full_payload, default=_json_default),
-                            # Serialize (and coalesce) this child against other
-                            # retains for the same document. Only a child that
-                            # targets exactly one document has a document to be
-                            # serialized on; NULL leaves it claimable freely.
-                            child_metadata.document_id,
-                        )
-                        deferred_child_payloads.append(full_payload)
+            await self._write_in_bank(bank_id, request_context, _write)
         except Exception as e:
             # Concurrency backstop: a caller-supplied id that lost the parent
             # primary-key race against a simultaneous first submission of the
@@ -24743,10 +24774,6 @@ class MemoryEngine(MemoryEngineInterface):
             if replay is not None:
                 return replay
             raise
-
-        # Best-effort default-template hook runs after the bank-create commits.
-        if created:
-            await self._apply_default_bank_template(bank_id, request_context)
 
         logger.info(f"Created parent operation {parent_operation_id} with {len(sub_batches)} child sub-batch(es)")
 

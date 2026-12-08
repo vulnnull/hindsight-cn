@@ -6,6 +6,7 @@
 // from the knowledge-bank API's own operations endpoints) and its identity;
 // Configuration is this bank's own ingest settings.
 
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 import * as React from "react";
 import { useTranslations } from "next-intl";
 import { MoreVertical, RotateCcw, Trash2 } from "lucide-react";
@@ -133,8 +134,8 @@ export function KnowledgeBankSettings({
         value={tab}
         onChange={onTabChange}
         tabs={[
-          { id: "general", label: t("tabGeneral") },
-          { id: "configuration", label: t("tabConfiguration") },
+          { id: "general", label: t("tabGeneral"), icon: FEATURE_ICONS.general },
+          { id: "configuration", label: t("tabConfiguration"), icon: FEATURE_ICONS.configuration },
         ]}
       />
 

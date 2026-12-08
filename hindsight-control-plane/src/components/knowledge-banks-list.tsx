@@ -7,7 +7,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { AlertTriangle, Library, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { client } from "@/lib/api";
@@ -46,6 +46,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 export function CreateKnowledgeBankDialog({
   open,
@@ -331,7 +332,7 @@ export function KnowledgeBanksList() {
         <ListSkeleton />
       ) : banks.length === 0 ? (
         <div className="flex flex-col items-center rounded-xl border border-dashed border-border bg-card px-6 py-16 text-center">
-          <Library className="mb-4 h-10 w-10 text-muted-foreground" />
+          <FEATURE_ICONS.knowledgeBanks className="mb-4 h-10 w-10 text-muted-foreground" />
           <h2 className="text-lg font-semibold text-card-foreground">
             {failed ? t("loadFailed") : t("emptyTitle")}
           </h2>

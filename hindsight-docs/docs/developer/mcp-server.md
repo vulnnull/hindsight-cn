@@ -100,8 +100,8 @@ The MCP server operates in two modes depending on the URL:
 
 | Mode | URL | Tools | bank_id |
 |------|-----|-------|---------|
-| **Single-bank** | `/mcp/{bank_id}/` | 27 tools (memory, mental models, directives, documents, operations, tags, bank management) | Implicit from URL |
-| **Multi-bank** | `/mcp/` | All 30 tools including `list_banks`, `create_bank`, `get_bank_stats` | Explicit `bank_id` parameter on each tool |
+| **Single-bank** | `/mcp/{bank_id}/` | Every bank-scoped tool (memory, mental models, directives, documents, operations, tags, pages, bank management) | Implicit from URL |
+| **Multi-bank** | `/mcp/` | Every tool, adding `list_banks`, `create_bank`, `get_bank_stats` and the knowledge-bank tools | Explicit `bank_id` parameter on each tool |
 
 **Single-bank mode** (recommended) scopes all operations to the bank in the URL. Tools don't expose a `bank_id` parameter.
 
@@ -238,6 +238,20 @@ Search memories to provide personalized responses.
 }
 ```
 
+Facts from the same document usually share one `context`. To keep the response small, each distinct `context` is sent once in a top-level `contexts` map, and every result points to its own with `context_ref`:
+
+```json
+{
+  "contexts": {"c1": "Meeting notes, Q3 vendor sync. Speaker labels are not names."},
+  "results": [
+    {"id": "...", "text": "Speaker 1 proposed net-60 terms", "context_ref": "c1"},
+    {"id": "...", "text": "Legal review is pending", "context_ref": "c1"}
+  ]
+}
+```
+
+The text is never changed, only identical strings are merged, and a result without a `context` has no `context_ref`. The HTTP recall API still returns `context` on each result.
+
 **When to use:**
 - Start of conversation to recall relevant context
 - Before making recommendations
@@ -350,6 +364,17 @@ model's synthesized content, call `get_mental_model` with an id from this list.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `tags` | list[string] | No | Filter models by tags |
+
+---
+
+### search_mental_models
+
+Find mental models by relevance: the same hybrid BM25 + vector search as `search_pages`, over the names and content of every mental model in the bank, including the ones behind pages. Returns ranked mental models with a snippet each.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | Yes | What to search for |
+| `limit` | integer | No | Maximum mental models to return, 1–50 (default: 10) |
 
 ---
 

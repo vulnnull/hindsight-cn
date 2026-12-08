@@ -3,7 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import cronstrue from "cronstrue";
-import { CalendarClock, FilePenLine, FileText, Hand, Zap } from "lucide-react";
+import { CalendarClock, FilePenLine, Hand, Zap, Replace } from "lucide-react";
 import { client, type TagGroup, type TagsMatch } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
@@ -370,7 +370,7 @@ export function MentalModelTriggerFields({
             },
             {
               value: "full",
-              icon: FileText,
+              icon: Replace,
               label: t("triggerModeFull"),
               description: t("triggerCardFull"),
               hint: t("triggerModeFullDesc"),

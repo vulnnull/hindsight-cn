@@ -7,7 +7,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { ArrowRight, CircleAlert, FolderOpen, Layers, Network } from "lucide-react";
+import { ArrowRight, CircleAlert } from "lucide-react";
 import {
   Area,
   AreaChart,
@@ -53,6 +53,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 const SERIES = [
   { key: "documents", color: CHART_COLORS.semantic },
@@ -287,14 +288,18 @@ export function KnowledgeBankStats({ bank }: { bank: KnowledgeBank }) {
         <div className="grid grid-cols-1 md:grid-cols-3 md:divide-x divide-y md:divide-y-0 divide-border/60">
           <StatLink href={documentsHref}>
             <InlineStat
-              icon={FolderOpen}
+              icon={FEATURE_ICONS.documents}
               label={t("documents")}
               value={bank.document_count}
               note={ingestNote}
             />
           </StatLink>
           <StatLink href={documentsHref}>
-            <InlineStat icon={Layers} label={t("passages")} value={bank.passage_count} />
+            <InlineStat
+              icon={FEATURE_ICONS.chunks}
+              label={t("passages")}
+              value={bank.passage_count}
+            />
           </StatLink>
         </div>
         {bank.failed_count > 0 && (
@@ -375,7 +380,7 @@ export function KnowledgeBankHome({
         <div className="flex flex-col overflow-hidden rounded-[16px] border border-border bg-card lg:col-span-2 lg:h-full">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">
             <div className="flex min-w-0 items-center gap-2">
-              <Network className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <FEATURE_ICONS.constellation className="h-4 w-4 shrink-0 text-muted-foreground" />
               <h2 className="truncate text-sm font-semibold text-foreground">
                 {t("constellationTitle")}
               </h2>

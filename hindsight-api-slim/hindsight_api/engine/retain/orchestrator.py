@@ -946,41 +946,26 @@ async def _insert_facts_and_links(
             f"  Insert unit_entities: {len(unit_entity_pairs)} pairs in {time.perf_counter() - step_start:.3f}s"
         )
 
-        # Create temporal links
+        # Temporal, semantic and causal links, in one insert so the memories they point at
+        # are locked in one ascending pass (#7217). Semantic links can be deferred to the
+        # final ANN pass. Entity links are NOT inserted here: they are deferred to Phase 3
+        # (post-transaction, best-effort) since retrieval uses the unit_entities self-join
+        # instead; they only serve UI visualization.
         step_start = time.perf_counter()
-        temporal_link_count = await link_creation.create_temporal_links_batch(conn, bank_id, unit_ids, ops=ops)
-        log_buffer.append(f"  Temporal links: {temporal_link_count} links in {time.perf_counter() - step_start:.3f}s")
-
-        # Create semantic links (within-batch + pre-computed ANN from Phase 1)
-        if skip_semantic_links:
-            log_buffer.append("  Semantic links: skipped (deferred to final ANN pass)")
-            semantic_link_count = 0
-        else:
-            step_start = time.perf_counter()
-            embeddings_for_links = [fact.embedding for fact in processed_facts]
-            semantic_link_count = await link_creation.create_semantic_links_batch(
-                conn,
-                bank_id,
-                unit_ids,
-                embeddings_for_links,
-                threshold=config.semantic_link_min_similarity,
-                pre_computed_ann_links=semantic_ann_links,
-                ops=ops,
-            )
-            log_buffer.append(
-                f"  Semantic links: {semantic_link_count} links in {time.perf_counter() - step_start:.3f}s"
-            )
-
-        # NOTE: Entity links are NOT inserted here. They are deferred to
-        # Phase 3 (post-transaction, best-effort) since retrieval uses the
-        # unit_entities self-join instead. Entity links only serve UI visualization.
-
-        # Create causal links
-        step_start = time.perf_counter()
-        causal_link_count = await link_creation.create_causal_links_batch(
-            conn, bank_id, unit_ids, processed_facts, ops=ops
+        link_counts = await link_creation.create_links_batch(
+            conn,
+            bank_id,
+            unit_ids,
+            processed_facts,
+            semantic_threshold=None if skip_semantic_links else config.semantic_link_min_similarity,
+            pre_computed_ann_links=semantic_ann_links,
+            ops=ops,
         )
-        log_buffer.append(f"  Causal links: {causal_link_count} links in {time.perf_counter() - step_start:.3f}s")
+        semantic_note = " (semantic deferred to final ANN pass)" if skip_semantic_links else ""
+        log_buffer.append(
+            f"  Links: {link_counts.temporal} temporal, {link_counts.semantic} semantic, "
+            f"{link_counts.causal} causal{semantic_note} in {time.perf_counter() - step_start:.3f}s"
+        )
 
     # Map results back to original content items. Use processed_facts (not
     # extracted_facts) because unit_ids has 1:1 alignment with processed_facts —

@@ -25,7 +25,7 @@ _QUERY = "[" + ",".join(["1.0"] + ["0.0"] * (EMBED_DIM - 1)) + "]"
 _SIM_100 = _QUERY
 
 
-async def _insert_unit(conn, bank_id: str, text: str, when: datetime) -> uuid.UUID:
+async def _insert_unit(conn, bank_id: str, text: str, when: datetime, embedding: str = _SIM_100) -> uuid.UUID:
     row = await conn.fetchrow(
         f"""
         INSERT INTO {fq_table("memory_units")} (bank_id, text, fact_type, embedding, event_date, mentioned_at)
@@ -34,7 +34,7 @@ async def _insert_unit(conn, bank_id: str, text: str, when: datetime) -> uuid.UU
         """,
         bank_id,
         text,
-        _SIM_100,
+        embedding,
         when,
     )
     return row["id"]

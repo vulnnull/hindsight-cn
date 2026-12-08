@@ -312,7 +312,12 @@ def _server_env(stub_url: str, extra_env: dict[str, str] | None) -> dict[str, st
     # A second server for a story that needs different server-level config — the
     # reranker provider, say, which is not per-bank. It shares the stub and the
     # database; banks are isolated by id, so two servers on one database do not
-    # collide.
+    # collide. They do share its connection limit, though: some 30 servers and
+    # workers at the default pool (5 held open, up to 100) go over it, and the next
+    # one to start dies with "too many clients" (#7226). A second server serves a
+    # story or two, so a small pool is plenty; a story can still set its own.
+    if extra_env is not None:
+        env.update({"HINDSIGHT_API_DB_POOL_MIN_SIZE": "1", "HINDSIGHT_API_DB_POOL_MAX_SIZE": "10"})
     env.update(extra_env or {})
 
     env.update(

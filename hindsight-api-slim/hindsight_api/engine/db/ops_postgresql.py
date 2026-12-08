@@ -379,8 +379,10 @@ class PostgreSQLOps(DataAccessOps):
         # concurrent DELETE until our transaction commits and is held through the
         # deferred check, and the INSERT only takes links whose endpoints are in
         # the locked set, so rows that already vanished are dropped. Folding it
-        # into the one INSERT keeps this to a single round-trip — no extra query
-        # and no surrounding transaction needed. (Oracle's FK is immediate, so its
+        # into the one INSERT keeps a batch of up to chunk_size links to a single
+        # round-trip. A larger batch takes all its locks first (below), which only
+        # holds across its statements inside the caller's transaction — every
+        # caller runs in one. (Oracle's FK is immediate, so its
         # own bulk_insert_links drops a vanished endpoint's link at insert time.)
         from ..schema import fq_store_table
 
@@ -390,6 +392,17 @@ class PostgreSQLOps(DataAccessOps):
         types = [lnk[2] for lnk in sorted_links]
         weights = [lnk[3] for lnk in sorted_links]
         entity_ids = [lnk[4] for lnk in sorted_links]
+
+        if len(sorted_links) > chunk_size:
+            # Each chunk below locks its own endpoints ascending, but chunk two can need
+            # an id below one chunk one already holds. Against a delete locking the same
+            # units ascending that deadlocks (#7217), so take every endpoint first, in
+            # one ascending pass; the chunks then find their locks already held.
+            await conn.execute(
+                f"SELECT id FROM {mu_table} WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE",
+                sorted({str(x) for x in from_ids} | {str(x) for x in to_ids}),
+                timeout=300,
+            )
 
         for chunk_start in range(0, len(sorted_links), chunk_size):
             chunk_end = min(chunk_start + chunk_size, len(sorted_links))

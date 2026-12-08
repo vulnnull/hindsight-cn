@@ -190,7 +190,8 @@
     "cloneNothingSelected": "请至少选择一项要复制的内容。",
     "pagesDescription": "由该记忆库的记忆综合沉淀出的页面与知识摘要。",
     "observationTree": "观察",
-    "observationTreeDescription": "此记忆库学到的一切，以可浏览、搜索和导出的 Markdown 文件夹呈现——与代理可以列出和用 grep 搜索的是同一批文件。每个主题文件包含其全部观察；每个文件夹的 index.md 提供概览。"
+    "observationTreeDescription": "此记忆库学到的一切，以可浏览、搜索和导出的 Markdown 文件夹呈现——与代理可以列出和用 grep 搜索的是同一批文件。每个主题文件包含其全部观察；每个文件夹的 index.md 提供概览。",
+    "overview": "查看此记忆库的概览统计。"
   },
   "bankProfile": {
     "noBankSelected": "未选择记忆库",

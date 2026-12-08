@@ -30,6 +30,7 @@ from hindsight_api.knowledge.store import (
     PostgresKnowledgeStore,
     SearchFilters,
     StoreSearchTrace,
+    _bank_index,
 )
 from hindsight_api.migrations import ensure_text_search_extension, ensure_vector_extension, run_migrations
 from hindsight_api.schema_context import _current_schema
@@ -146,22 +147,32 @@ async def _reconcile(monkeypatch, extension: str, conn: _IndexConn) -> list[str]
     return conn.statements
 
 
-_HNSW = "CREATE INDEX idx_kbp_emb_x ON public.kb_passages USING hnsw (embedding vector_cosine_ops) WHERE ..."
+_B1 = _bank_index("kb_passages", "b1")
+_HNSW = f"CREATE INDEX {_B1} ON public.kb_passages USING hnsw (embedding vector_cosine_ops) WHERE ..."
 
 
 async def test_vector_reconcile_leaves_matching_indexes_alone(monkeypatch, no_queue_index):
-    assert await _reconcile(monkeypatch, "pgvector", _IndexConn({"idx_kbp_emb_x": _HNSW})) == []
+    assert await _reconcile(monkeypatch, "pgvector", _IndexConn({_B1: _HNSW})) == []
 
 
 async def test_vector_reconcile_rebuilds_the_banks_indexes_on_a_new_backend(monkeypatch, no_queue_index):
-    statements = await _reconcile(monkeypatch, "vchord", _IndexConn({"idx_kbp_emb_x": _HNSW}))
-    assert statements[0] == "DROP INDEX IF EXISTS public.idx_kbp_emb_x"
+    statements = await _reconcile(monkeypatch, "vchord", _IndexConn({_B1: _HNSW}))
+    assert statements[0] == f"DROP INDEX IF EXISTS public.{_B1}"
     assert "USING vchordrq (embedding vector_cosine_ops) WHERE bank_id = 'b1'" in statements[1]
 
 
+async def test_vector_reconcile_builds_a_missing_bank_index(monkeypatch, no_queue_index):
+    """A bank whose index is gone (`hindsight-admin repair-knowledge-bank` dropped it, #7264) gets it back."""
+    statements = await _reconcile(monkeypatch, "pgvector", _IndexConn({}))
+    assert statements == [
+        f"CREATE INDEX IF NOT EXISTS {_B1} ON public.kb_passages "
+        "USING hnsw (embedding vector_cosine_ops) WHERE bank_id = 'b1'"
+    ]
+
+
 async def test_vector_reconcile_moves_scann_to_one_table_index_past_its_row_minimum(monkeypatch, no_queue_index):
-    few = await _reconcile(monkeypatch, "scann", _IndexConn({"idx_kbp_emb_x": _HNSW}, rows=10))
-    assert few == ["DROP INDEX IF EXISTS public.idx_kbp_emb_x"]  # exact scan until AlloyDB can build it
+    few = await _reconcile(monkeypatch, "scann", _IndexConn({_B1: _HNSW}, rows=10))
+    assert few == [f"DROP INDEX IF EXISTS public.{_B1}"]  # exact scan until AlloyDB can build it
 
     enough = await _reconcile(monkeypatch, "scann", _IndexConn({}, rows=20_000))
     assert enough == [

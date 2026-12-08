@@ -294,7 +294,7 @@ class TestSplitSynthesisAgentFlow:
             "no synthesis call may inherit the caller's answer budget as a transport cap"
         )
         reduce_prompt = llm.call.await_args_list[-1].kwargs["messages"][1]["content"]
-        assert "approximately 64 tokens" in reduce_prompt, "length target must reach the reduce prompt"
+        assert "under 64 tokens" in reduce_prompt, "length target must reach the reduce prompt"
 
     @pytest.mark.asyncio
     async def test_map_calls_run_at_temperature_zero(self):

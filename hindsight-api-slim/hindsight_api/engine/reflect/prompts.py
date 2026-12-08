@@ -134,13 +134,27 @@ def build_directives_reminder(directives: list[dict[str, Any]]) -> str:
 # "above", and nothing ever put one there for a configured language: the rule stayed,
 # out-ranked the directive, and the done() answer came back in the question's language
 # on every run that never fell through to forced synthesis (#3776, review).
+# Since #7307 only the variant for a bank with directives defers to them at all.
 _TOOLS_LANGUAGE_RULE = (
+    "## LANGUAGE RULE\n"
+    "- By default, detect the language of the user's question and respond in that SAME language.\n"
+    "- If the question is in Chinese, respond in Chinese. If in Japanese, respond in Japanese."
+)
+
+#: The same rule for a bank with directives. Without any, deferring to a DIRECTIVES
+#: section the prompt does not have sent the model looking for it (#7307).
+_TOOLS_LANGUAGE_RULE_WITH_DIRECTIVES = (
     "## LANGUAGE RULE (default - directives take precedence)\n"
     "- By default, detect the language of the user's question and respond in that SAME language.\n"
     "- If the question is in Chinese, respond in Chinese. If in Japanese, respond in Japanese.\n"
     "- IMPORTANT: The DIRECTIVES section above has HIGHER PRIORITY than this rule.\n"
     "  If a directive specifies a language (e.g. 'Always respond in French'), follow the directive."
 )
+
+
+def tools_language_rule(has_directives: bool) -> str:
+    """The reasoning loop's language rule, deferring to directives only when there are some."""
+    return _TOOLS_LANGUAGE_RULE_WITH_DIRECTIVES if has_directives else _TOOLS_LANGUAGE_RULE
 
 
 def build_agent_user_prompt(query: str, llm_output_language: str | None = None, mission: str | None = None) -> str:
@@ -222,6 +236,7 @@ def build_system_prompt_for_tools(
     answer_ready: bool = False,
     tz: tzinfo = timezone.utc,
     include_recall: bool = True,
+    include_expand: bool = True,
 ) -> str:
     """
     Build the system prompt for tool-calling reflect agent.
@@ -244,6 +259,7 @@ def build_system_prompt_for_tools(
         include_observations: Whether search_observations is in the tool list.
         include_recall: Whether recall is in the tool list. It is not when the fact types
             leave out world and experience facts, as a page refresh does.
+        include_expand: Whether expand is in the tool list; its prompt lines go with it (#7257).
         budget: Search depth budget - "low", "mid", or "high". Controls exploration thoroughness.
         answer_as_document: Whether done() takes the answer as a markdown document, split into
             sections by its headings (see tools_schema's markdown document tool).
@@ -282,7 +298,7 @@ def build_system_prompt_for_tools(
     # Mutually exclusive with the configured output language — the rule is dropped
     # outright rather than left to out-rank the directive (#3776). The directive itself
     # is not appended here: it rides on the user message, see build_agent_user_prompt().
-    tools_language_section = default_language_section(_TOOLS_LANGUAGE_RULE, llm_output_language)
+    tools_language_section = default_language_section(tools_language_rule(bool(directives)), llm_output_language)
     if tools_language_section:
         parts.extend([tools_language_section.rstrip("\n"), ""])
 
@@ -411,7 +427,7 @@ def build_system_prompt_for_tools(
             recall_body.extend(
                 [
                     "- Use when: no observations exist, they're stale, or you need specific details",
-                    "- MANDATORY: If search_observations returns 0 results or count=0, OR returns observations that do "
+                    "- MANDATORY: If search_observations returns 0 results, OR returns observations that do "
                     "not STATE the answer, you MUST call recall() before giving up. Never report that the bank holds "
                     "nothing about something until recall() has run with the question's key terms verbatim",
                     "- This is the source of truth that observations are built from",
@@ -558,7 +574,7 @@ def build_system_prompt_for_tools(
                     "- Search across all available knowledge levels",
                     "- Use multiple query variations to ensure coverage",
                     "- Verify information across different retrieval levels",
-                    "- Use expand() to get full context on important memories",
+                    *(["- Use expand() to get full context on important memories"] if include_expand else []),
                     "- Take time to synthesize a complete, well-researched answer",
                     "",
                 ]
@@ -594,7 +610,8 @@ def build_system_prompt_for_tools(
             )
         else:
             steps.append("Call recall() to gather raw facts")
-    steps.append("Use expand() if you need more context on specific memories")
+    if include_expand:
+        steps.append("Use expand() if you need more context on specific memories")
     steps.append(
         "When ready, call answer_ready(); you are then asked for the answer through done()"
         if answer_ready
@@ -724,14 +741,26 @@ NO_IDS_IN_TEXT_RULE = (
 )
 
 
-_FINAL_INSTRUCTIONS = (
+_SYNTHESIS_INSTRUCTIONS = (
     "Provide a thoughtful answer by synthesizing and reasoning from the retrieved data above. "
     "You can make reasonable inferences from the memories, but don't completely fabricate information. "
     "If the exact answer isn't stated, use what IS stated to give the best possible answer, "
     "within the inference rules in the system prompt.\n\n"
     "IMPORTANT: Output ONLY the final answer. Do NOT include meta-commentary like "
-    '"I\'ll search..." or "Let me analyze...". Do NOT explain your reasoning process. '
-    "Just provide the direct synthesized answer."
+    '"I\'ll search..." or "Let me analyze...". '
+)
+
+#: Forced synthesis: its system prompt asks for no reasoning, so neither does this.
+_FINAL_INSTRUCTIONS = (
+    _SYNTHESIS_INSTRUCTIONS + "Do NOT explain your reasoning process. Just provide the direct synthesized answer."
+)
+
+#: The closing request of the tool loop, whose system prompt asks the answer to show its
+#: work when it settles a conflict ("Showing Your Reasoning"). Forbidding that here, as the
+#: last thing the model reads, broke one instruction or the other (#7307).
+_DONE_INSTRUCTIONS = (
+    _SYNTHESIS_INSTRUCTIONS + "Do not narrate how you searched. When the answer settles a conflict or "
+    "derives a count, show that derivation as the system prompt describes; otherwise answer directly."
 )
 
 
@@ -906,7 +935,7 @@ def _bank_identity_section(bank_profile: dict, additional_context: str | None) -
     return parts
 
 
-def _length_directive(max_tokens: int | None) -> str | None:
+def _length_directive(max_tokens: int | None, *, as_document: bool = False) -> str | None:
     """Soft visible-length directive for a synthesis prompt, or None.
 
     ``max_tokens`` is the desired *visible* length of the answer (e.g. a mental
@@ -916,13 +945,25 @@ def _length_directive(max_tokens: int | None) -> str | None:
     off mid-word (#3365). The hard length guarantee is the post-hoc rewrite in
     the agent; this directive just steers the model toward the target so the
     rewrite rarely has to fire.
+
+    Only a page aims for ``max_tokens``: it is the page's length budget. For a reflect
+    answer it is the API's documented maximum, so the answer is told to stay under it and
+    be as long as the question needs — a one-line question asked to aim for 4096 tokens
+    pads, or reasons its way out of the instruction (#7307).
     """
     if max_tokens is None:
         return None
+    if as_document:
+        target = f"Aim for a complete, self-contained answer of approximately {max_tokens} tokens. "
+    else:
+        target = (
+            f"Keep the answer under {max_tokens} tokens. Write only as much as the question needs: "
+            "a simple question gets a short answer. "
+        )
     return (
         "\n## Length\n"
-        f"Aim for a complete, self-contained answer of approximately {max_tokens} tokens. "
-        "Finishing cleanly matters more than length: end on a complete sentence and NEVER stop "
+        + target
+        + "Finishing cleanly matters more than length: end on a complete sentence and NEVER stop "
         "mid-word, mid-list, or mid-code-fence. If you near the budget, wrap up gracefully rather "
         "than cutting off."
     )
@@ -936,10 +977,12 @@ def build_final_prompt(
     max_context_tokens: int = 100_000,
     max_tokens: int | None = None,
     llm_output_language: str | None = None,
+    as_document: bool = False,
 ) -> str:
     """Build the final prompt when forcing a text response (no tools).
 
-    ``max_tokens`` is the soft visible-length target (see ``_length_directive``).
+    ``max_tokens`` is the soft visible-length bound, a target only when ``as_document``
+    (see ``_length_directive``).
 
     ``llm_output_language`` closes the prompt with :func:`output_language_directive`.
     It rides on the USER message, not the system prompt, because it has to be the last
@@ -981,7 +1024,7 @@ def build_final_prompt(
     # Final instructions
     parts.append("\n## Instructions\n" + _FINAL_INSTRUCTIONS)
 
-    length_directive = _length_directive(max_tokens)
+    length_directive = _length_directive(max_tokens, as_document=as_document)
     if length_directive is not None:
         parts.append(length_directive)
 
@@ -1028,11 +1071,11 @@ def build_done_request_prompt(
         "This is the ANSWER, not a summary of it: carry over every relevant fact, date and number from the "
         "tool results, at the same depth you would write for a reader who cannot see them.",
         f"\n## Question\n{query}",
-        "\n## Instructions\n" + _FINAL_INSTRUCTIONS,
+        "\n## Instructions\n" + _DONE_INSTRUCTIONS,
     ]
     if as_document:
         parts.append(_DOCUMENT_SHAPE_INSTRUCTIONS)
-    length_directive = _length_directive(max_tokens)
+    length_directive = _length_directive(max_tokens, as_document=as_document)
     if length_directive is not None:
         parts.append(length_directive)
     return "\n".join(parts) + output_language_directive(llm_output_language)
@@ -1100,6 +1143,7 @@ def build_reduce_prompt(
     additional_context: str | None = None,
     max_tokens: int | None = None,
     llm_output_language: str | None = None,
+    as_document: bool = False,
 ) -> str:
     """Build the final prompt that synthesizes the answer from per-chunk claims.
 
@@ -1112,6 +1156,7 @@ def build_reduce_prompt(
 
     Carries the output-language directive for the same reason, and in the same place, as
     :func:`build_final_prompt` — this is the other prompt that writes a user-visible answer.
+    ``max_tokens`` and ``as_document`` set the length line as they do there.
     """
     parts = _bank_identity_section(bank_profile, additional_context)
 
@@ -1134,7 +1179,7 @@ def build_reduce_prompt(
         "rather than picking one.\n\n" + _FINAL_INSTRUCTIONS
     )
 
-    length_directive = _length_directive(max_tokens)
+    length_directive = _length_directive(max_tokens, as_document=as_document)
     if length_directive is not None:
         parts.append(length_directive)
 
@@ -1185,12 +1230,15 @@ CRITICAL: This is a NON-CONVERSATIONAL system. NEVER ask follow-up questions, of
 # The escape hatch below defers to a directive "above", but nothing ever put one there:
 # with a configured language the model saw this rule, phrased more forcefully, and
 # answered in the question's language instead. Retain and consolidation drop their rule
-# for exactly this reason (#3776); reflect does too.
+# for exactly this reason (#3776); reflect does too. The escape hatch is added only when
+# the bank has directives: with none, it named a directive that was not there (#7307).
 _FINAL_LANGUAGE_RULE = (
     "## LANGUAGE\n"
     "- Respond in the SAME language as the user's question "
-    "(e.g. a question in Chinese gets a Chinese answer; Japanese → Japanese).\n"
-    "- If a directive above specifies a response language, follow the directive — "
+    "(e.g. a question in Chinese gets a Chinese answer; Japanese → Japanese)."
+)
+_FINAL_LANGUAGE_DIRECTIVES_PRECEDENCE = (
+    "\n- If a directive above specifies a response language, follow the directive — "
     "it takes precedence over this default."
 )
 
@@ -1228,7 +1276,8 @@ def build_final_system_prompt(
             role_section=role_section, grounding_boundary=_GROUNDING_BOUNDARY, no_ids_rule=NO_IDS_IN_TEXT_RULE
         )
     )
-    parts.append(default_language_section(_FINAL_LANGUAGE_RULE, llm_output_language))
+    final_language_rule = _FINAL_LANGUAGE_RULE + (_FINAL_LANGUAGE_DIRECTIVES_PRECEDENCE if directives else "")
+    parts.append(default_language_section(final_language_rule, llm_output_language))
     parts.append(build_directives_reminder(directives) if directives else "")
     # Volatile "now" reference last, so the static/per-bank instructions above
     # remain a cacheable prefix and only this timestamp falls outside the cache.

@@ -103,7 +103,9 @@ for _, r := range response.GetResults() {
 
 ### query
 
-The natural language question or statement to search for. This is the only required field. The query drives all four retrieval strategies simultaneously: it is embedded for semantic search, tokenized for BM25 keyword search, used to seed graph traversal, and parsed for temporal expressions. After retrieval, the raw query text is also passed to the cross-encoder reranker to re-score every candidate. Queries exceeding 500 tokens are rejected.
+The natural language question or statement to search for. This is the only required field. The query drives all four retrieval strategies simultaneously: it is embedded for semantic search, tokenized for BM25 keyword search, used to seed graph traversal, and parsed for temporal expressions. After retrieval, the raw query text is also passed to the cross-encoder reranker to re-score every candidate. A query over 500 tokens is cut to its first 500 tokens.
+
+A query with no words in it — only punctuation or emoji, such as `?`, `...` or `👍` — returns no results instead of an error: there is nothing to look up, and a similarity search on a question mark would only return noise. A blank query is still rejected with `422`.
 
 ### types
 

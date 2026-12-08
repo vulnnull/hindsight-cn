@@ -14,7 +14,7 @@ hermes-agent's plugin code, hindsight_embed, hindsight_client, pytest):
 Skipped automatically if `HINDSIGHT_LLM_API_KEY` (or `OPENAI_API_KEY`) is not
 set, since embedded mode needs an LLM to extract facts during retain.
 
-Defaults: openai / gpt-4o-mini. Override via `HINDSIGHT_LLM_PROVIDER` and
+Defaults: openai / gpt-6-luna. Override via `HINDSIGHT_LLM_PROVIDER` and
 `HINDSIGHT_LLM_MODEL`.
 """
 
@@ -34,7 +34,7 @@ import pytest
 HERMES_VENV_SITE = Path.home() / ".hermes" / "hermes-agent"
 LLM_API_KEY = os.environ.get("HINDSIGHT_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
 LLM_PROVIDER = os.environ.get("HINDSIGHT_LLM_PROVIDER", "openai")
-LLM_MODEL = os.environ.get("HINDSIGHT_LLM_MODEL", "gpt-4o-mini")
+LLM_MODEL = os.environ.get("HINDSIGHT_LLM_MODEL", "gpt-6-luna")
 
 pytestmark = [
     pytest.mark.skipif(

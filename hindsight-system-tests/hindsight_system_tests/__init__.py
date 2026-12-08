@@ -6,6 +6,7 @@ server through the public client.
 """
 
 from .knowledge import KnowledgeBanks, UploadFile
+from .mcp import McpSession, mcp_session
 from .reflect import reflect_loop
 from .rulebook import ChatRequest, LLMStub, Stubs
 from .server import (
@@ -23,6 +24,8 @@ __all__ = [
     "HindsightServer",
     "KnowledgeBanks",
     "LLMStub",
+    "McpSession",
+    "mcp_session",
     "StubServer",
     "Stubs",
     "start_hindsight_server",

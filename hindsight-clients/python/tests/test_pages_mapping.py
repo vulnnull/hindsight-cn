@@ -220,3 +220,25 @@ def test_tree_forwards_detail(monkeypatch):
     captured.clear()
     client.get_page_tree("bank-1")
     assert captured["kwargs"]["detail"] is None
+
+
+def test_search_mental_models_forwards_query_limit_and_tag_filter(monkeypatch):
+    client = Hindsight(base_url="http://example.invalid")
+    captured: dict[str, object] = {}
+
+    async def fake(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return MagicMock()
+
+    monkeypatch.setattr(client._mental_models_api, "search_mental_models", fake)
+    groups = [{"tags": ["team"], "match": "all_strict"}]
+
+    client.search_mental_models("bank-1", "refunds", limit=5, tags=["ops"], tags_match="any_strict", tag_groups=groups)
+
+    assert captured["args"] == ("bank-1", "refunds")
+    kwargs = captured["kwargs"]
+    assert kwargs["limit"] == 5
+    assert kwargs["tags"] == ["ops"]
+    assert kwargs["tags_match"] == "any_strict"
+    assert json.loads(kwargs["tag_groups"]) == groups

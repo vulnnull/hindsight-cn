@@ -1156,6 +1156,196 @@ func (a *MentalModelsAPIService) RefreshMentalModelExecute(r ApiRefreshMentalMod
 	return localVarReturnValue, localVarHTTPResponse, nil
 }
 
+type ApiSearchMentalModelsRequest struct {
+	ctx context.Context
+	ApiService *MentalModelsAPIService
+	bankId string
+	q *string
+	limit *int32
+	tags *[]string
+	tagsMatch *string
+	tagGroups *string
+	authorization *string
+}
+
+// Search query
+func (r ApiSearchMentalModelsRequest) Q(q string) ApiSearchMentalModelsRequest {
+	r.q = &q
+	return r
+}
+
+// Maximum results to return. Values above 50 are trimmed to 50.
+func (r ApiSearchMentalModelsRequest) Limit(limit int32) ApiSearchMentalModelsRequest {
+	r.limit = &limit
+	return r
+}
+
+// Only return pages carrying these tags (matched per &#x60;tags_match&#x60;, like recall).
+func (r ApiSearchMentalModelsRequest) Tags(tags []string) ApiSearchMentalModelsRequest {
+	r.tags = &tags
+	return r
+}
+
+// How &#x60;tags&#x60; match a page&#39;s tags: any, all, any_strict, all_strict, exact. &#39;any&#39;/&#39;all&#39; also return untagged pages; the _strict modes and &#39;exact&#39; do not.
+func (r ApiSearchMentalModelsRequest) TagsMatch(tagsMatch string) ApiSearchMentalModelsRequest {
+	r.tagsMatch = &tagsMatch
+	return r
+}
+
+// JSON-encoded compound tag filter, same shape as recall&#39;s &#x60;tag_groups&#x60;, e.g. &#x60;[{\&quot;or\&quot;:[{\&quot;tags\&quot;:[\&quot;user:kate\&quot;],\&quot;match\&quot;:\&quot;all_strict\&quot;},{\&quot;tags\&quot;:[\&quot;team\&quot;]}]}]&#x60;. Top-level groups are AND-ed, and AND-ed with &#x60;tags&#x60;.
+func (r ApiSearchMentalModelsRequest) TagGroups(tagGroups string) ApiSearchMentalModelsRequest {
+	r.tagGroups = &tagGroups
+	return r
+}
+
+func (r ApiSearchMentalModelsRequest) Authorization(authorization string) ApiSearchMentalModelsRequest {
+	r.authorization = &authorization
+	return r
+}
+
+func (r ApiSearchMentalModelsRequest) Execute() (*MentalModelSearchResponse, *http.Response, error) {
+	return r.ApiService.SearchMentalModelsExecute(r)
+}
+
+/*
+SearchMentalModels Hybrid search over mental models (BM25 + vector)
+
+Hybrid search across all of a bank's mental models, including the ones that back pages: a full-text (BM25) match and a vector-similarity match, Reciprocal-Rank-Fusion fused. No reranker — tuned for latency.
+
+ @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
+ @param bankId
+ @return ApiSearchMentalModelsRequest
+*/
+func (a *MentalModelsAPIService) SearchMentalModels(ctx context.Context, bankId string) ApiSearchMentalModelsRequest {
+	return ApiSearchMentalModelsRequest{
+		ApiService: a,
+		ctx: ctx,
+		bankId: bankId,
+	}
+}
+
+// Execute executes the request
+//  @return MentalModelSearchResponse
+func (a *MentalModelsAPIService) SearchMentalModelsExecute(r ApiSearchMentalModelsRequest) (*MentalModelSearchResponse, *http.Response, error) {
+	var (
+		localVarHTTPMethod   = http.MethodGet
+		localVarPostBody     interface{}
+		formFiles            []formFile
+		localVarReturnValue  *MentalModelSearchResponse
+	)
+
+	localBasePath, err := a.client.cfg.ServerURLWithContext(r.ctx, "MentalModelsAPIService.SearchMentalModels")
+	if err != nil {
+		return localVarReturnValue, nil, &GenericOpenAPIError{error: err.Error()}
+	}
+
+	localVarPath := localBasePath + "/v1/default/banks/{bank_id}/mental-models/search"
+	localVarPath = strings.Replace(localVarPath, "{"+"bank_id"+"}", url.PathEscape(parameterValueToString(r.bankId, "bankId")), -1)
+
+	localVarHeaderParams := make(map[string]string)
+	localVarQueryParams := url.Values{}
+	localVarFormParams := url.Values{}
+	if r.q == nil {
+		return localVarReturnValue, nil, reportError("q is required and must be specified")
+	}
+	if strlen(*r.q) < 1 {
+		return localVarReturnValue, nil, reportError("q must have at least 1 elements")
+	}
+
+	parameterAddToHeaderOrQuery(localVarQueryParams, "q", r.q, "form", "")
+	if r.limit != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "limit", r.limit, "form", "")
+	} else {
+		var defaultValue int32 = 10
+		r.limit = &defaultValue
+	}
+	if r.tags != nil {
+		t := *r.tags
+		if reflect.TypeOf(t).Kind() == reflect.Slice {
+			s := reflect.ValueOf(t)
+			for i := 0; i < s.Len(); i++ {
+				parameterAddToHeaderOrQuery(localVarQueryParams, "tags", s.Index(i).Interface(), "form", "multi")
+			}
+		} else {
+			parameterAddToHeaderOrQuery(localVarQueryParams, "tags", t, "form", "multi")
+		}
+	}
+	if r.tagsMatch != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "tags_match", r.tagsMatch, "form", "")
+	} else {
+		var defaultValue string = "any"
+		r.tagsMatch = &defaultValue
+	}
+	if r.tagGroups != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "tag_groups", r.tagGroups, "form", "")
+	}
+	// to determine the Content-Type header
+	localVarHTTPContentTypes := []string{}
+
+	// set Content-Type header
+	localVarHTTPContentType := selectHeaderContentType(localVarHTTPContentTypes)
+	if localVarHTTPContentType != "" {
+		localVarHeaderParams["Content-Type"] = localVarHTTPContentType
+	}
+
+	// to determine the Accept header
+	localVarHTTPHeaderAccepts := []string{"application/json"}
+
+	// set Accept header
+	localVarHTTPHeaderAccept := selectHeaderAccept(localVarHTTPHeaderAccepts)
+	if localVarHTTPHeaderAccept != "" {
+		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
+	}
+	if r.authorization != nil {
+		parameterAddToHeaderOrQuery(localVarHeaderParams, "authorization", r.authorization, "simple", "")
+	}
+	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
+	if err != nil {
+		return localVarReturnValue, nil, err
+	}
+
+	localVarHTTPResponse, err := a.client.callAPI(req)
+	if err != nil || localVarHTTPResponse == nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	localVarBody, err := io.ReadAll(localVarHTTPResponse.Body)
+	localVarHTTPResponse.Body.Close()
+	localVarHTTPResponse.Body = io.NopCloser(bytes.NewBuffer(localVarBody))
+	if err != nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	if localVarHTTPResponse.StatusCode >= 300 {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 422 {
+			var v HTTPValidationError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	err = a.client.decode(&localVarReturnValue, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+	if err != nil {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: err.Error(),
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	return localVarReturnValue, localVarHTTPResponse, nil
+}
+
 type ApiUpdateMentalModelRequest struct {
 	ctx context.Context
 	ApiService *MentalModelsAPIService

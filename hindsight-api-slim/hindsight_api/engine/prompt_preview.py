@@ -507,12 +507,12 @@ def _render_reflect(
     directives: list[dict[str, Any]] | None,
 ) -> PromptPreview:
     from .reflect.prompts import (
-        _TOOLS_LANGUAGE_RULE,
         bank_disposition_line,
         bank_name_line,
         build_agent_user_prompt,
         build_directives_section,
         build_system_prompt_for_tools,
+        tools_language_rule,
     )
     from .stored_dates import bank_timezone
 
@@ -540,6 +540,9 @@ def _render_reflect(
         directives=directives,
         has_mental_models=PREVIEW_REFLECT_HAS_MENTAL_MODELS,
         include_observations=PREVIEW_REFLECT_INCLUDE_OBSERVATIONS,
+        # The preview offers recall, so expand follows the bank's document text alone, as in
+        # the engine (#7257): with none stored, the prompt does not name expand.
+        include_expand=config.store_document_text,
         budget=None,
         llm_output_language=config.llm_output_language,
         answer_ready=not decision_orchestrated,
@@ -564,7 +567,7 @@ def _render_reflect(
             active=bool(directives),
         ),
         _setting("reflect_mission", mission, value=config.reflect_mission),
-        *_language_blocks(config, _TOOLS_LANGUAGE_RULE),
+        *_language_blocks(config, tools_language_rule(bool(directives))),
     ]
     # The mission is restated after the question too (see build_agent_user_prompt).
     user_pieces = [

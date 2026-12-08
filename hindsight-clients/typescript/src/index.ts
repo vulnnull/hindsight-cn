@@ -74,6 +74,7 @@ import type {
   PageBundleResponse,
   PageResponse,
   PageSearchResponse,
+  MentalModelSearchResponse,
   PageTreeResponse,
   KnowledgeBankConfigResponse,
   KnowledgeBankListResponse,
@@ -1687,6 +1688,28 @@ export class HindsightClient {
   }
 
   /**
+   * Hybrid search (full-text + vector) over all of the bank's mental models, the ones behind pages included.
+   */
+  async searchMentalModels(
+    bankId: string,
+    query: string,
+    options?: PageTagFilterOptions & { limit?: number; signal?: AbortSignal }
+  ): Promise<MentalModelSearchResponse> {
+    const response = await sdk.searchMentalModels({
+      client: this.client,
+      path: { bank_id: bankId },
+      query: {
+        q: query,
+        ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+        ...pageTagQuery(options),
+      },
+      signal: options?.signal,
+    });
+
+    return this.validateResponse(response, "searchMentalModels");
+  }
+
+  /**
    * Hybrid search (full-text + vector) over the bank's pages.
    */
   async searchPages(
@@ -2635,6 +2658,7 @@ export type {
   PageBundleResponse,
   PageResponse,
   PageSearchResponse,
+  MentalModelSearchResponse,
   PageTreeResponse,
   LabelGroupInput,
   ListDocumentsResponse,

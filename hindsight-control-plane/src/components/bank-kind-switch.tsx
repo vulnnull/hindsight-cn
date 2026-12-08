@@ -4,8 +4,8 @@
 // this switch sits at the top of the header's bank picker and on both overview pages.
 
 import { useTranslations } from "next-intl";
-import { Brain, Library } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 export type BankKind = "memory" | "knowledge";
 
@@ -20,8 +20,8 @@ export function BankKindSwitch({
 }) {
   const t = useTranslations("knowledgeBanks.kindSwitch");
   const options = [
-    { kind: "memory" as const, label: t("memory"), Icon: Brain },
-    { kind: "knowledge" as const, label: t("knowledge"), Icon: Library },
+    { kind: "memory" as const, label: t("memory"), Icon: FEATURE_ICONS.memoryBanks },
+    { kind: "knowledge" as const, label: t("knowledge"), Icon: FEATURE_ICONS.knowledgeBanks },
   ];
   return (
     <div

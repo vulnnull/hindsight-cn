@@ -95,7 +95,7 @@ def test_per_operation_provider_default_model():
         config = HindsightConfig.from_env()
 
         # Global LLM should use OpenAI default
-        assert config.llm_model == "gpt-5-nano", f"Expected gpt-5-nano, got {config.llm_model}"
+        assert config.llm_model == "gpt-6-luna", f"Expected gpt-6-luna, got {config.llm_model}"
 
         # Retain should use Anthropic default
         assert config.retain_llm_model == "claude-haiku-5-5", (

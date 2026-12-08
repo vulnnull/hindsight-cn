@@ -34,7 +34,7 @@ from ..base import (
     RetagResult,
     StoredMemory,
 )
-from . import counts
+from . import counts, writes
 from .writes import delete_stale_observations
 
 # ------------------------------------------------------------------ uploaded file
@@ -329,6 +329,11 @@ async def delete_document_rows(
 
     # Drop the facts' links in lock order before the cascade reaches them (#4251).
     await ops.delete_unit_links(conn, fq_table("memory_links"), bank_id, unit_ids)
+    # And lock the facts themselves in id order: the document delete cascades to them in
+    # whatever order it meets them.
+    await writes.lock_memories_for_delete(
+        conn=conn, fq_table=fq_table, bank_id=bank_id, where="document_id = $2", arg=document_id
+    )
 
     # Delete document first (cascades to memory_units and all their links).
     # Running the stale-observation sweep AFTER the delete ensures we also

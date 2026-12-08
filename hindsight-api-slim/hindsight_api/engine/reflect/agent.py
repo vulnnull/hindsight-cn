@@ -484,6 +484,10 @@ def _is_context_overflow_error(exc: Exception) -> bool:
             "resource_exhausted",
             "input is too long",
             "too many tokens",
+            # Ollama: "the prompt is longer than the context length currently available..." (#7260)
+            "longer than the context length",
+            # llama.cpp server: "the request exceeds the available context size..."
+            "exceeds the available context size",
         )
     )
 
@@ -581,6 +585,7 @@ async def _run_reflect_agent_inner(
     llm_output_language: str | None = None,
     cancel_check: Callable[[], None] | None = None,
     store_document_text: bool = True,
+    observations_show_source_facts: bool = False,
     answer_as_document: bool = False,
     tool_token_limits: ReflectToolTokenLimits | None = None,
     evidence_is_sufficient_fn: EvidenceIsSufficient | None = None,
@@ -609,7 +614,9 @@ async def _run_reflect_agent_inner(
         expand_fn: Tool callback for expand (memory_ids, depth) -> result
         context: Optional additional context
         max_iterations: Maximum number of iterations before forcing response
-        max_tokens: Desired *visible* length of the final answer. Communicated to
+        max_tokens: Visible-length bound of the final answer: the length a page
+            aims for (``answer_as_document``), a ceiling for a reflect answer
+            (#7307). Communicated to
             the model as a soft directive and enforced by the post-hoc rewrite --
             NOT passed as the provider's ``max_completion_tokens``, which on
             thinking models is consumed by reasoning tokens and would truncate the
@@ -634,7 +641,7 @@ async def _run_reflect_agent_inner(
     decision_orchestrated = evidence_is_sufficient_fn is not None
 
     # Transport-level output cap for the synthesis calls. Decoupled from
-    # ``max_tokens`` (a page-length target enforced via prompt + rewrite): None by
+    # ``max_tokens`` (a visible-length bound enforced via prompt + rewrite): None by
     # default so reasoning models run to a natural stop instead of truncating the
     # visible page mid-word (#3365). An operator can set a hard cost ceiling via
     # HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS.
@@ -655,9 +662,13 @@ async def _run_reflect_agent_inner(
     directive_rules = _extract_directive_rules(directives) if directives else None
 
     # Get tools for this agent (with directive compliance field if directives exist).
-    # The expand tool only reads back raw source text (chunks/documents), so it is
-    # useless and excluded when document text storage is disabled (per bank).
-    include_expand = store_document_text
+    # The expand tool reads the chunk or document behind a fact. Only recall's facts and the
+    # source facts an observation search can attach have one: an observation has no chunk or
+    # document, so expanding it hands back the observation already shown (#7257). It is also
+    # useless when the bank stores no document text.
+    include_expand = store_document_text and (
+        include_recall or (include_observations and observations_show_source_facts)
+    )
     # The closing step writes the answer unless a decision model takes the free turn's done
     # as-is (see the done handling below). Then a free turn only has to say "enough", and
     # the cheap way to say it is answer_ready (one bool), not an answer that is discarded.
@@ -698,6 +709,7 @@ async def _run_reflect_agent_inner(
         has_mental_models=has_mental_models,
         include_observations=include_observations,
         include_recall=include_recall,
+        include_expand=include_expand,
         budget=budget,
         answer_as_document=answer_as_document,
         llm_output_language=llm_output_language,
@@ -1069,6 +1081,7 @@ async def _run_reflect_agent_inner(
                 max_context_tokens=max_context_tokens,
                 max_tokens=max_tokens,
                 llm_output_language=llm_output_language,
+                as_document=answer_as_document,
             )
             answer = await _tracked_llm_call(
                 prompt, "final", final_system, synthesis_max_completion_tokens, pictures=knowledge_pictures
@@ -1100,6 +1113,7 @@ async def _run_reflect_agent_inner(
                 context,
                 max_tokens=max_tokens,
                 llm_output_language=llm_output_language,
+                as_document=answer_as_document,
             )
             answer = await _tracked_llm_call(
                 prompt, "final", final_system, synthesis_max_completion_tokens, pictures=knowledge_pictures
@@ -2501,6 +2515,11 @@ def _missing_done_answer(done_call: "LLMToolCall", finish_reason: str | None, as
     return f"the call has no `{field}`: write the full answer in `{field}`, not only `answer_found`"
 
 
+#: Upper bound on how many ids one of done's id fields may cite. Grammar-compiling
+#: OpenAI-compatible servers (oMLX, llama.cpp) expand maxItems into the grammar and refuse
+#: large values ("maxItems 983 ... is above 256", #7254); no real answer cites more.
+_MAX_CITED_IDS = 256
+
 #: Which alias prefix each of done's id fields cites (presentation._LISTS).
 _CITED_ID_PREFIXES = {"memory_ids": "f", "observation_ids": "o", "mental_model_ids": "p"}
 
@@ -2536,7 +2555,7 @@ def _with_cited_handles(tools: list[dict[str, Any]], presenter: ToolResultPresen
                     # Emitted like every other maxItems: providers that reject the keyword
                     # (Anthropic) strip it themselves. It used to be gated on
                     # llm_supports_max_items, which #6164 removed.
-                    "maxItems": len(handles),
+                    "maxItems": min(len(handles), _MAX_CITED_IDS),
                 }
                 if field not in required:
                     required.append(field)

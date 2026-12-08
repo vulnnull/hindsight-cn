@@ -45,7 +45,7 @@ _HINDSIGHT_GLYPH = "💭"
 _MIN_VERSION_FOR_UPDATE_MODE_APPEND = "0.5.0"
 _VALID_BUDGETS = {"low", "mid", "high"}
 _PROVIDER_DEFAULT_MODELS = {
-    "openai": "gpt-5-nano",
+    "openai": "gpt-6-luna",
     "anthropic": "claude-haiku-5-5",
     "gemini": "gemini-3.8-flash",
     "groq": "openai/gpt-oss-120b",

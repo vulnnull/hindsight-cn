@@ -5949,6 +5949,60 @@ export type MentalModelRetraction = {
 };
 
 /**
+ * MentalModelSearchResponse
+ *
+ * Ranked mental model search results (BM25 + vector, RRF-fused).
+ */
+export type MentalModelSearchResponse = {
+  /**
+   * Results
+   */
+  results: Array<MentalModelSearchResult>;
+  /**
+   * Total
+   */
+  total: number;
+};
+
+/**
+ * MentalModelSearchResult
+ *
+ * One hybrid-search hit: a mental model and its fused relevance score.
+ */
+export type MentalModelSearchResult = {
+  /**
+   * Id
+   */
+  id: string;
+  /**
+   * Name
+   */
+  name: string;
+  /**
+   * Source Query
+   *
+   * The question the mental model answers.
+   */
+  source_query?: string | null;
+  /**
+   * Snippet
+   *
+   * The mental model's opening text. One whose body is still empty says so in words — 'No content yet.' — rather than coming back blank.
+   */
+  snippet: string;
+  /**
+   * Score
+   *
+   * Rank-fusion score in 0..1, where 1.0 means every search arm placed this mental model first. It reflects where it ranked for this query, not how well its text matched, so it is only comparable within one result set.
+   */
+  score: number;
+  /**
+   * Updated At
+   */
+  updated_at?: string | null;
+};
+
+/**
  * MentalModelTraceToolCall
  *
  * One reflect tool call made during a refresh.
@@ -11165,6 +11219,78 @@ export type CreateMentalModelResponses = {
 
 export type CreateMentalModelResponse2 =
   CreateMentalModelResponses[keyof CreateMentalModelResponses];
+
+export type SearchMentalModelsData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query: {
+    /**
+     * Q
+     *
+     * Search query
+     */
+    q: string;
+    /**
+     * Limit
+     *
+     * Maximum results to return. Values above 50 are trimmed to 50.
+     */
+    limit?: number;
+    /**
+     * Tags
+     *
+     * Only return pages carrying these tags (matched per `tags_match`, like recall).
+     */
+    tags?: Array<string> | null;
+    /**
+     * Tags Match
+     *
+     * How `tags` match a page's tags: any, all, any_strict, all_strict, exact. 'any'/'all' also return untagged pages; the _strict modes and 'exact' do not.
+     */
+    tags_match?: "any" | "all" | "any_strict" | "all_strict" | "exact";
+    /**
+     * Tag Groups
+     *
+     * JSON-encoded compound tag filter, same shape as recall's `tag_groups`, e.g. `[{"or":[{"tags":["user:kate"],"match":"all_strict"},{"tags":["team"]}]}]`. Top-level groups are AND-ed, and AND-ed with `tags`.
+     */
+    tag_groups?: string | null;
+  };
+  url: "/v1/default/banks/{bank_id}/mental-models/search";
+};
+
+export type SearchMentalModelsErrors = {
+  /**
+   * The bank does not exist.
+   */
+  404: unknown;
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type SearchMentalModelsError = SearchMentalModelsErrors[keyof SearchMentalModelsErrors];
+
+export type SearchMentalModelsResponses = {
+  /**
+   * Successful Response
+   */
+  200: MentalModelSearchResponse;
+};
+
+export type SearchMentalModelsResponse =
+  SearchMentalModelsResponses[keyof SearchMentalModelsResponses];
 
 export type DeleteMentalModelData = {
   body?: never;

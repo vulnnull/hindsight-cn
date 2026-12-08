@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, ChevronRight, History } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { client, type DocumentEvent, type DocumentEventKind } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
@@ -15,6 +15,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { MemoryDetailModal } from "./memory-detail-modal";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 // Same pill as the operations status badges; the colour says what kind of change it was.
 const KIND_PILL: Record<DocumentEventKind, string> = {
@@ -109,7 +110,7 @@ export function DocumentHistory({ bankId, documentId }: { bankId: string; docume
   if (events.length === 0) {
     return (
       <div className="py-20 text-center">
-        <History className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
+        <FEATURE_ICONS.history className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
         <div className="text-sm text-muted-foreground">{t("empty")}</div>
       </div>
     );

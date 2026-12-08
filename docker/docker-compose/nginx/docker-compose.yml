@@ -39,7 +39,7 @@ services:
       # Production examples (uncomment and set appropriate API key):
       # HINDSIGHT_API_LLM_PROVIDER: openai
       # HINDSIGHT_API_LLM_API_KEY: ${OPENAI_API_KEY}
-      # HINDSIGHT_API_LLM_MODEL: gpt-4o-mini
+      # HINDSIGHT_API_LLM_MODEL: gpt-6-luna
 
       # HINDSIGHT_API_LLM_PROVIDER: anthropic
       # HINDSIGHT_API_LLM_API_KEY: ${ANTHROPIC_API_KEY}

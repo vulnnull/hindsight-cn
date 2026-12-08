@@ -365,3 +365,27 @@ async def test_bank_utils_primitives(memory: MemoryEngine, bank_name: Callable[[
             profile = await bank_utils.get_bank_profile_if_exists_on_conn(conn, bank_id)
             assert profile is not None
             assert profile["name"] == bank_id
+
+
+def test_in_transaction_bank_create_only_goes_through_write_in_bank() -> None:
+    """A write that creates its bank inside its own transaction must apply the default template
+    after the commit and retry the deadlock-prone index DDL (#5830). Callers that did both by hand
+    forgot one (#7279), so `_write_in_bank` is the only allowed `conn=` caller."""
+    import ast
+    import inspect
+
+    from hindsight_api.engine import memory_engine
+
+    tree = ast.parse(inspect.getsource(memory_engine))
+    callers = [
+        func.name
+        for func in ast.walk(tree)
+        if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for node in ast.walk(func)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_ensure_bank_exists"
+        and any(kw.arg == "conn" for kw in node.keywords)
+    ]
+    # `_attempt` is the closure inside `_write_in_bank`.
+    assert set(callers) <= {"_write_in_bank", "_attempt"}, callers

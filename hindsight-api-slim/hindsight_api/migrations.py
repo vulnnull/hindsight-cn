@@ -36,10 +36,13 @@ from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.pool import NullPool
 
 from ._pg_extensions import (
+    VCHORD_SEARCH_SCHEMAS,
     create_extension,
     ensure_extensions_in_public,
     extension_schema,
     relocate_extension_to_public,
+    stranded_extension_schemas,
+    vchord_search_path,
 )
 from ._pg_search import normalize_pg_search_tokenizer, pg_search_bm25_columns
 from ._text_search import kb_passages_search_key, mental_models_text_document, text_search_index_name
@@ -53,7 +56,7 @@ from ._vector_index import (
     should_defer_index_creation,
     uses_per_bank_vector_indexes,
 )
-from .config import ENV_MIGRATION_DATABASE_URL, ENV_MIGRATION_ISOLATION, get_config
+from .config import ENV_MIGRATION_DATABASE_URL, ENV_MIGRATION_ISOLATION, HindsightConfig, get_config
 from .db_url import is_oracle_url, to_libpq_url
 from .utils import mask_network_location
 
@@ -843,9 +846,21 @@ def ensure_embedding_dimension(
 
 #: Appended to a refused backend switch when knowledge-bank passages are among the populated tables.
 _KB_CLEAR_HINT = (
-    "\n  Knowledge banks hold passages too: delete the knowledge banks and ingest their documents again "
-    "after the switch, or keep the current extension."
+    "\n  Knowledge banks hold passages too: with the server stopped, run "
+    "`hindsight-admin repair-knowledge-bank --all` to move them onto the configured extension "
+    "(no re-embedding), or keep the current extension."
 )
+
+
+def _kb_only_refusal(what: str, current: str, target: str, table_list: str) -> str:
+    """The refusal when only knowledge-bank tables sit on another backend — every deployment from before
+    1.3.1 on a non-default backend (#7264). The memory tables already match, so neither deleting memories
+    nor moving the whole server back to ``current`` would help: the repair is the one way through."""
+    return (
+        f"Cannot start: knowledge-bank passages are on {what} {current}, but {target} is configured: "
+        f"{table_list}. With the server stopped, run `hindsight-admin repair-knowledge-bank --all` with the "
+        f"same settings to move them onto {target} (nothing is re-embedded), then start the server."
+    )
 
 
 @dataclass(frozen=True)
@@ -853,6 +868,35 @@ class _PopulatedKbVectorTable:
     table_name: str
     row_count: int
     current_index_type: str
+
+
+@dataclass(frozen=True)
+class _KbVectorIndex:
+    table_name: str
+    index_name: str
+    indexdef: str
+
+    def is_type(self, index_type: str) -> bool:
+        return f" USING {index_type} " in self.indexdef
+
+
+def _kb_vector_indexes(conn: Connection, schema_name: str) -> list[_KbVectorIndex]:
+    """The knowledge-bank vector indexes (per bank, or ScaNN's one per table): what startup checks and
+    ``convert_knowledge_backends`` repairs, read the same way so the two never disagree."""
+    rows = conn.execute(
+        text("""
+            SELECT t.relname, i.relname, pg_get_indexdef(i.oid)
+            FROM pg_class t
+            JOIN pg_namespace n ON n.oid = t.relnamespace
+            JOIN pg_index x ON x.indrelid = t.oid
+            JOIN pg_class i ON i.oid = x.indexrelid
+            WHERE n.nspname = :schema
+              AND t.relname IN ('kb_passages', 'kb_passage_vectors')
+              AND i.relname LIKE 'idx\\_kb%emb%'
+        """),
+        {"schema": schema_name},
+    ).fetchall()
+    return [_KbVectorIndex(table_name, index_name, indexdef) for table_name, index_name, indexdef in rows]
 
 
 def _kb_vector_tables_on_other_index(
@@ -865,24 +909,11 @@ def _kb_vector_tables_on_other_index(
     the switch exactly as the memory tables do. #7108 first let the store rebuild them over stored
     passages too; that diverged from memory banks, which never convert a populated table.
     """
-    rows = conn.execute(
-        text("""
-            SELECT t.relname, pg_get_indexdef(i.oid)
-            FROM pg_class t
-            JOIN pg_namespace n ON n.oid = t.relnamespace
-            JOIN pg_index x ON x.indrelid = t.oid
-            JOIN pg_class i ON i.oid = x.indexrelid
-            WHERE n.nspname = :schema
-              AND t.relname IN ('kb_passages', 'kb_passage_vectors')
-              AND i.relname LIKE 'idx\\_kb%emb%'
-        """),
-        {"schema": schema_name},
-    ).fetchall()
     stale: dict[str, str] = {}
-    for table_name, indexdef in rows:
-        if f" USING {target_index_type} " not in indexdef:
-            match = re.search(r" USING (\w+) ", indexdef)
-            stale.setdefault(table_name, match.group(1) if match else "unknown")
+    for index in _kb_vector_indexes(conn, schema_name):
+        if not index.is_type(target_index_type):
+            match = re.search(r" USING (\w+) ", index.indexdef)
+            stale.setdefault(index.table_name, match.group(1) if match else "unknown")
     found = []
     for table_name, current_type in stale.items():
         count = conn.execute(
@@ -1076,6 +1107,8 @@ def ensure_vector_extension(
                 "scann": "scann",
             }.get(current_index_type, current_index_type)
 
+            if all(table.startswith("kb_") for table, _, _ in tables_with_data):
+                raise RuntimeError(_kb_only_refusal("vector extension", current_ext_name, target_ext, table_list))
             raise RuntimeError(
                 f"Cannot change vector extension from {current_index_type} to {target_index_type}: "
                 f"the following tables contain data: {table_list}. "
@@ -1174,12 +1207,29 @@ def _reconcile_needs_no_backfill(
     )
 
 
-def _ensure_pgroonga_extension(conn: Connection) -> None:
+#: The Postgres extension each text-search backend needs; native needs none.
+_TEXT_SEARCH_BACKEND_EXTENSION = {
+    "vchord": "vchord_bm25",
+    "pg_textsearch": "pg_textsearch",
+    "pgroonga": "pgroonga",
+    "pg_search": "pg_search",
+}
+
+
+def _ensure_text_search_backend_installed(conn: Connection, text_search_extension: str) -> None:
+    """Install the backend's extension before building on it. The initial migration installs it only
+    for a schema created on that backend: one that started on another (a backend switch, or a
+    knowledge bank from before 1.3.1 under ``hindsight-admin repair-knowledge-bank``) has none yet."""
+    name = _TEXT_SEARCH_BACKEND_EXTENSION.get(text_search_extension)
+    if name is None:
+        return
     try:
-        create_extension(conn, "pgroonga", cascade=True)
+        # In a savepoint: a failed CREATE aborts the transaction, and the check below must still run.
+        with conn.begin_nested():
+            create_extension(conn, name, cascade=True)
     except Exception:
         # Extension might already exist or user lacks permissions — verify
-        has_ext = conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'pgroonga'")).fetchone()
+        has_ext = conn.execute(text("SELECT 1 FROM pg_extension WHERE extname = :name"), {"name": name}).fetchone()
         if not has_ext:
             raise
 
@@ -1298,11 +1348,12 @@ def _create_text_search_index(
 
 
 def _add_kb_passages_search_column(conn: Connection, schema_name: str, text_search_extension: str) -> None:
-    """``kb_passages.search_vector`` for the backend, on an empty table (a populated one refuses the
-    switch, as the memory tables do). Native and vchord columns are filled by the store's writes
-    (knowledge/store.py, ``_search_vector_sql``). pg_search's column is generated: the row key the BM25
-    index needs (``kb_passages_search_key``). pg_textsearch and pgroonga index ``text`` itself and keep a
-    dummy column, as on the memory tables.
+    """``kb_passages.search_vector`` for the backend: on an empty table at startup (a populated one refuses
+    the switch, as the memory tables do), or on a populated one by ``convert_knowledge_backends``
+    (``hindsight-admin repair-knowledge-bank``). Native and vchord columns are filled by the store's
+    writes (knowledge/store.py, ``kb_search_vector_sql``), and by the repair's own pass over the rows.
+    pg_search's column is generated: the row key the BM25 index needs (``kb_passages_search_key``).
+    pg_textsearch and pgroonga index ``text`` itself and keep a dummy column, as on the memory tables.
     """
     table = f"{schema_name}.kb_passages"
     if text_search_extension == "native":
@@ -1317,9 +1368,161 @@ def _add_kb_passages_search_column(conn: Connection, schema_name: str, text_sear
             )
         )
     else:  # pg_textsearch, pgroonga
-        if text_search_extension == "pgroonga":
-            _ensure_pgroonga_extension(conn)
         conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS search_vector TEXT"))
+
+
+@dataclass(frozen=True)
+class _TextSearchShape:
+    column_type: str
+    index_type: str
+
+
+#: Each text-search backend's ``search_vector`` column type and index access method. pgroonga,
+#: pg_textsearch and pg_search index the base text columns and keep a dummy TEXT column, so the
+#: column-type check still tells them apart from native and vchord; pg_textsearch and pg_search
+#: share ``bm25`` and are told apart by pg_search's ``key_field`` reloption.
+_TEXT_SEARCH_SHAPE: dict[str, _TextSearchShape] = {
+    "native": _TextSearchShape("tsvector", "gin"),
+    "vchord": _TextSearchShape("bm25vector", "bm25"),
+    "pg_textsearch": _TextSearchShape("text", "bm25"),
+    "pgroonga": _TextSearchShape("text", "pgroonga"),
+    "pg_search": _TextSearchShape("text", "bm25"),
+}
+
+
+@dataclass(frozen=True)
+class KnowledgeBackendConversion:
+    schema: str
+    dropped_vector_indexes: list[str]
+    text_search_converted: bool
+    #: The schema has no knowledge-bank tables (migrations not run, or a mistyped --schema).
+    no_knowledge_tables: bool = False
+
+
+def convert_knowledge_backends(
+    database_url: str,
+    config: HindsightConfig,
+    schema: str | None = None,
+    dry_run: bool = False,
+) -> KnowledgeBackendConversion:
+    """Move stored knowledge-bank passages onto the configured backends: the first step of
+    ``hindsight-admin repair-knowledge-bank``. ``dry_run`` reports what would change and changes nothing.
+
+    Startup refuses a backend switch over stored passages (``ensure_vector_extension``,
+    ``ensure_text_search_extension``); this is the operator's way through it, run with the server
+    stopped. Nothing is re-embedded: the vectors stay, and every text-search shape derives from the
+    passage ``text``. Vector indexes of another type are dropped here; the command then builds the
+    configured ones (``PostgresKnowledgeStore.build_vector_indexes``). The text-search column and
+    index are rebuilt here. A schema without knowledge-bank tables (migrations not run) is skipped.
+    It is also how a deployment from before 1.3.1 boots on a
+    non-default backend: knowledge banks always used HNSW and native text search then (#7264).
+    """
+    from .knowledge.store import kb_search_vector_sql
+
+    schema_name = schema or "public"
+    vector_extension = config.vector_extension
+    text_search_extension = config.text_search_extension
+    target_index_type = index_type_keyword(vector_extension)
+    engine = create_engine(to_libpq_url(database_url), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            has_knowledge_tables = conn.execute(
+                text("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM information_schema.tables
+                        WHERE table_schema = :schema AND table_name = 'kb_passages'
+                    )
+                """),
+                {"schema": schema_name},
+            ).scalar()
+            if not has_knowledge_tables:
+                logger.info(f"No knowledge-bank tables in schema '{schema_name}' (migrations not run); skipping")
+                return KnowledgeBackendConversion(schema_name, [], False, no_knowledge_tables=True)
+            if not dry_run:
+                # The command builds the new indexes next: the extension must be there even when the
+                # server never started on this backend. In a savepoint, so a failure reports its own error.
+                with conn.begin_nested():
+                    bootstrap_extension(conn, vector_extension)
+            dropped = []
+            for index in _kb_vector_indexes(conn, schema_name):
+                if not index.is_type(target_index_type):
+                    if not dry_run:
+                        logger.info(
+                            f"Dropping {index.index_name} on {schema_name}.{index.table_name}: "
+                            f"not a {vector_extension} index"
+                        )
+                        conn.execute(text(f'DROP INDEX IF EXISTS "{schema_name}"."{index.index_name}"'))
+                    dropped.append(index.index_name)
+
+            column_type = conn.execute(
+                text("""
+                    SELECT udt_name FROM information_schema.columns
+                    WHERE table_schema = :schema AND table_name = 'kb_passages' AND column_name = 'search_vector'
+                """),
+                {"schema": schema_name},
+            ).scalar()
+            index_info = conn.execute(
+                text("""
+                    SELECT am.amname, pg_get_indexdef(i.oid)
+                    FROM pg_class i
+                    JOIN pg_namespace n ON n.oid = i.relnamespace
+                    JOIN pg_am am ON am.oid = i.relam
+                    WHERE n.nspname = :schema AND i.relname = :index_name
+                """),
+                {"schema": schema_name, "index_name": text_search_index_name("kb_passages")},
+            ).fetchone()
+            shape = _TEXT_SEARCH_SHAPE[text_search_extension]
+            text_search_matches = (
+                column_type == shape.column_type
+                and index_info is not None
+                and index_info[0] == shape.index_type
+                and ("key_field" in index_info[1]) == (text_search_extension == "pg_search")
+            )
+            if not text_search_matches and not dry_run:
+                table = f'"{schema_name}".kb_passages'
+                logger.info(f"Converting {table} text search to {text_search_extension}")
+                _ensure_text_search_backend_installed(conn, text_search_extension)
+                # Column already right and only its index gone: build the index, as startup does. Otherwise
+                # the column is rebuilt in the backend's shape.
+                if not (column_type == shape.column_type and index_info is None):
+                    conn.execute(text(f'DROP INDEX IF EXISTS "{schema_name}".{text_search_index_name("kb_passages")}'))
+                    conn.execute(text(f"ALTER TABLE {table} DROP COLUMN IF EXISTS search_vector"))
+                    _add_kb_passages_search_column(conn, schema_name, text_search_extension)
+                    # Native and vchord columns hold per-row values: fill them as the store writes them.
+                    fill = kb_search_vector_sql(config, "text")
+                    if text_search_extension == "vchord":
+                        # tokenize() lives in tokenizer_catalog, off the role's default path on most installs:
+                        # the server's own connections add it the same way (memory_engine.py).
+                        search_path = vchord_search_path(stranded_extension_schemas(conn, VCHORD_SEARCH_SCHEMAS))
+                        conn.execute(text(f"SET LOCAL search_path TO {search_path}"))
+                    if fill is not None:
+                        conn.execute(text(f"UPDATE {table} SET search_vector = {fill}"))
+                _create_text_search_index(
+                    conn,
+                    schema_name,
+                    "kb_passages",
+                    text_search_extension,
+                    normalize_pg_search_tokenizer(config.text_search_extension_pg_search_tokenizer),
+                )
+            conn.commit()
+    finally:
+        engine.dispose()
+    return KnowledgeBackendConversion(schema_name, dropped, not text_search_matches)
+
+
+def _text_search_backend_of(column_type: str | None, index_type: str | None, is_pg_search: bool) -> str:
+    """The text-search backend a table is on, from its column type, index type and (for the text/bm25
+    ambiguity) the key_field reloption. tsvector is unambiguous; text could be pg_textsearch, pgroonga,
+    or pg_search."""
+    if column_type == "tsvector":
+        return "native"
+    if column_type == "bm25vector":
+        return "vchord"
+    if column_type == "text" and index_type == "pgroonga":
+        return "pgroonga"
+    if column_type == "text":
+        return "pg_search" if is_pg_search else "pg_textsearch"
+    return "unknown"
 
 
 def ensure_text_search_extension(
@@ -1370,27 +1573,8 @@ def ensure_text_search_extension(
             conn.commit()
             tables_to_check = ["kb_passages"]
 
-        # Determine target column type and index type
-        if text_search_extension == "vchord":
-            target_column_type = "bm25vector"
-            target_index_type = "bm25"
-        elif text_search_extension == "pg_textsearch":
-            target_column_type = "text"
-            target_index_type = "bm25"
-        elif text_search_extension == "pgroonga":
-            # pgroonga indexes the base text columns directly. We keep a dummy
-            # TEXT column named search_vector for symmetry with pg_textsearch
-            # and so the column-type mismatch detection above keeps working.
-            target_column_type = "text"
-            target_index_type = "pgroonga"
-        elif text_search_extension == "pg_search":
-            # ParadeDB: same column type / access method as pg_textsearch.
-            # Disambiguated below by inspecting the index reloptions (key_field).
-            target_column_type = "text"
-            target_index_type = "bm25"
-        else:  # native
-            target_column_type = "tsvector"
-            target_index_type = "gin"
+        shape = _TEXT_SEARCH_SHAPE[text_search_extension]
+        target_column_type, target_index_type = shape.column_type, shape.index_type
 
         mismatched_tables = []
         tables_with_data = []
@@ -1501,8 +1685,8 @@ def ensure_text_search_extension(
             else:
                 logger.debug(f"Text search OK for {table_name}: {current_column_type}/{current_index_type}")
 
-        if missing_index_tables and text_search_extension == "pgroonga":
-            _ensure_pgroonga_extension(conn)
+        if missing_index_tables:
+            _ensure_text_search_backend_installed(conn, text_search_extension)
         for table_name in missing_index_tables:
             _create_text_search_index(conn, schema_name, table_name, text_search_extension, pg_search_tokenizer)
         if missing_index_tables:
@@ -1516,22 +1700,12 @@ def ensure_text_search_extension(
         # If there's data in any mismatched table, raise error
         if tables_with_data:
             table_list = ", ".join([f"{table}({count} rows)" for table, count in tables_with_data])
-            # Detect current extension from column type, index type, and (for the
-            # text/bm25 ambiguity) the key_field reloption. tsvector is
-            # unambiguous; text could be pg_textsearch, pgroonga, or pg_search.
-            current_col_type = mismatched_tables[0][1]
-            current_idx_type = mismatched_tables[0][2]
-            first_is_pg_search = mismatched_tables[0][3]
-            if current_col_type == "tsvector":
-                current_ext = "native"
-            elif current_col_type == "bm25vector":
-                current_ext = "vchord"
-            elif current_col_type == "text" and current_idx_type == "pgroonga":
-                current_ext = "pgroonga"
-            elif current_col_type == "text":
-                current_ext = "pg_search" if first_is_pg_search else "pg_textsearch"
-            else:
-                current_ext = "unknown"
+            current_ext = _text_search_backend_of(*mismatched_tables[0][1:])
+            if all(table == "kb_passages" for table, _ in tables_with_data):
+                # Named from kb_passages itself: the first mismatch may be an empty memory table.
+                kb = next(m for m in mismatched_tables if m[0] == "kb_passages")
+                kb_ext = _text_search_backend_of(*kb[1:])
+                raise RuntimeError(_kb_only_refusal("text search", kb_ext, text_search_extension, table_list))
             raise RuntimeError(
                 f"Cannot change text search extension from {current_ext} to {text_search_extension}: "
                 f"the following tables contain data: {table_list}. "
@@ -1552,6 +1726,7 @@ def ensure_text_search_extension(
         # loses the race to the first one's committed DDL.
         logger.info(f"Recreating text search columns/indexes for {text_search_extension}")
 
+        _ensure_text_search_backend_installed(conn, text_search_extension)
         for table_name, current_col_type, current_idx_type, _was_pg_search in mismatched_tables:
             # Drop existing index if it exists
             if current_idx_type:
@@ -1582,7 +1757,6 @@ def ensure_text_search_extension(
                     text(f"ALTER TABLE {schema_name}.{table_name} ADD COLUMN IF NOT EXISTS search_vector TEXT")
                 )
             elif text_search_extension == "pgroonga":
-                _ensure_pgroonga_extension(conn)
                 logger.info(f"Creating dummy TEXT search_vector on {table_name} for pgroonga")
                 # pgroonga indexes the base text columns directly, but we keep a
                 # dummy search_vector column for symmetry with pg_textsearch and

@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Input } from "@/components/ui/input";
-import { Tag } from "lucide-react";
 import { client } from "@/lib/api";
 import { TagChip } from "@/components/ui/facet-chip";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 type FetchSuggestions = (q: string) => Promise<string[]>;
 
@@ -171,7 +171,7 @@ export function TagFilterInput({
     >
       <div className="flex items-center gap-2">
         <div ref={containerRef} className="relative w-56">
-          <Tag className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <FEATURE_ICONS.tags className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
           <Input
             type="text"
             value={input}

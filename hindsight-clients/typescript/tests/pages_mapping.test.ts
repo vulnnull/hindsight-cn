@@ -206,3 +206,38 @@ describe("deprecated knowledge-page names", () => {
     );
   });
 });
+
+describe("searchMentalModels mapping", () => {
+  const mockedSearchMentalModels = sdk.searchMentalModels as jest.MockedFunction<
+    typeof sdk.searchMentalModels
+  >;
+  let client: HindsightClient;
+
+  beforeEach(() => {
+    client = new HindsightClient({ baseUrl: "http://localhost:8888" });
+    mockedSearchMentalModels.mockReset();
+    mockedSearchMentalModels.mockResolvedValue({ data: { results: [], total: 0 } } as any);
+  });
+
+  test("sends the query as q and omits limit when unset", async () => {
+    await client.searchMentalModels("bank", "refunds");
+
+    const call = mockedSearchMentalModels.mock.calls[0][0];
+    expect(call.path).toEqual({ bank_id: "bank" });
+    expect((call.query as any).q).toBe("refunds");
+    expect("limit" in (call.query as any)).toBe(false);
+  });
+
+  test("passes limit and the tag filter through", async () => {
+    await client.searchMentalModels("bank", "refunds", {
+      limit: 5,
+      tags: ["ops"],
+      tagsMatch: "any_strict",
+    });
+
+    const query = mockedSearchMentalModels.mock.calls[0][0].query as any;
+    expect(query.limit).toBe(5);
+    expect(query.tags).toEqual(["ops"]);
+    expect(query.tags_match).toBe("any_strict");
+  });
+});

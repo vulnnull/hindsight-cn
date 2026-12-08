@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pydantic import BaseModel
 
+from hindsight_api.engine.aiohttp_session import UpstreamHTTPError
 from hindsight_api.engine.llm_interface import ProviderContentPolicyError
 from hindsight_api.engine.llm_trace import (
     current_response_usage,
@@ -23,7 +24,6 @@ from hindsight_api.engine.providers.openai_compatible_llm import (
 )
 from hindsight_api.worker.stage import StageHolder, bind_holder, set_stage
 from tests.ollama_stub import OllamaStub, chat_body, ollama_stub
-
 
 # These tests assert the default json_object behaviour, not a job's JSON-mode override.
 pytestmark = pytest.mark.usefixtures("default_json_mode")
@@ -662,3 +662,21 @@ async def test_content_filter_is_a_content_policy_refusal_and_not_retried():
             )
 
     assert create.await_count == 1
+
+
+@pytest.mark.parametrize(("status", "expected_requests"), [(400, 1), (503, 3)])
+async def test_ollama_native_retries_only_what_can_succeed(status, expected_requests):
+    """A 4xx (here Ollama's context overflow) fails the same way on every resend (#7260)."""
+    error = {"error": "the prompt is longer than the context length currently available to the model"}
+    async with ollama_stub(error, status=status) as stub:
+        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
+            llm = _ollama_llm(stub)
+            with pytest.raises(UpstreamHTTPError):
+                await llm.call(
+                    messages=[{"role": "user", "content": "hi"}],
+                    response_format=SimpleJsonResponse,
+                    max_retries=2,
+                    initial_backoff=0,
+                )
+
+    assert len(stub.requests) == expected_requests

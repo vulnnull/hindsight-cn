@@ -301,6 +301,19 @@ def mock_memory():
             }
         ]
     )
+    memory.search_mental_models = AsyncMock(
+        return_value=[
+            {
+                "id": "mm-refunds",
+                "name": "Refunds",
+                "mental_model_id": "mm-refunds",
+                "source_query": "How are refunds handled?",
+                "snippet": "Refunds go out within 14 days",
+                "score": 0.9,
+                "updated_at": "2026-01-02T00:00:00+00:00",
+            }
+        ]
+    )
     memory.create_page_folder = AsyncMock(return_value=dict(_KNOWLEDGE_FOLDER))
     memory.create_page = AsyncMock(return_value=dict(_PAGE_NODE))
     memory.update_page_node = AsyncMock(return_value=dict(_PAGE_NODE))
@@ -475,7 +488,8 @@ class TestMentalModelToolRegistration:
         assert "get_page_tree" in tools
         assert "create_page" in tools
         assert "delete_page_node" in tools
-        assert len(tools) == 49
+        assert "search_mental_models" in tools
+        assert len(tools) == 50
 
     def test_all_tools_have_nonempty_descriptions(self):
         """Every registered tool must expose a non-empty description.
@@ -2899,8 +2913,27 @@ class TestRecallResponseSize:
         mock_memory.recall_async = AsyncMock(return_value=self._result())
         mcp = _make_mcp_server(mock_memory, {"recall"}, include_bank_id=True)
         out = await _tools(mcp)["recall"].fn(query="test")
-        assert json.loads(out) == json.loads(self._result().model_dump_json())
+        assert json.loads(out)["results"][0]["text"] == "fact number 0"
         assert "\n" not in out
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    async def test_recall_sends_each_context_once(self, mock_memory, include_bank_id):
+        """#5469: facts sharing a context header must not each repeat it."""
+        header = "Speaker labels are not names. " * 20
+        facts = [
+            MemoryFact(id=f"f{i}", text=f"fact {i}", fact_type="world", context=ctx)
+            for i, ctx in enumerate([header, header, header + "!", None])
+        ]
+        source = MemoryFact(id="s1", text="source", fact_type="world", context=header)
+        mock_memory.recall_async = AsyncMock(return_value=RecallResult(results=facts, source_facts={"s1": source}))
+        mcp = _make_mcp_server(mock_memory, {"recall"}, include_bank_id=include_bank_id)
+        out = await _tools(mcp)["recall"].fn(query="test")
+        data = json.loads(out) if isinstance(out, str) else out
+        assert data["contexts"] == {"c1": header, "c2": header + "!"}
+        assert [r.get("context_ref") for r in data["results"]] == ["c1", "c1", "c2", None]
+        assert all("context" not in r for r in data["results"])
+        assert data["source_facts"]["s1"]["context_ref"] == "c1"
+        assert "context" not in data["source_facts"]["s1"]
 
     @pytest.mark.parametrize("include_bank_id", [True, False])
     async def test_recall_docs_say_max_tokens_counts_fact_text_only(self, mock_memory, include_bank_id):
@@ -3003,3 +3036,31 @@ async def test_every_tool_bank_refuses_a_knowledge_bank():
     with pytest.raises(OperationValidationError):
         await _resolve_bank(config, "kb")
     assert await _resolve_bank(config, "memory-bank") == "memory-bank"
+
+
+@pytest.mark.asyncio
+class TestSearchMentalModelsTool:
+    async def test_search(self, mock_memory):
+        mcp = _make_mcp_server(mock_memory, {"search_mental_models"}, include_bank_id=True)
+        result = json.loads(await _tools(mcp)["search_mental_models"].fn(query="refunds", limit=5))
+        assert result["total"] == 1
+        assert result["results"][0]["id"] == "mm-refunds"
+        call_kwargs = mock_memory.search_mental_models.call_args.kwargs
+        assert call_kwargs["bank_id"] == "test-bank"
+        assert call_kwargs["query"] == "refunds"
+        assert call_kwargs["limit"] == 5
+
+    async def test_search_single_bank(self, mock_memory):
+        mcp = _make_mcp_server(mock_memory, {"search_mental_models"}, include_bank_id=False)
+        result = await _tools(mcp)["search_mental_models"].fn(query="refunds")
+        assert result["results"][0]["name"] == "Refunds"
+        assert mock_memory.search_mental_models.call_args.kwargs["limit"] == 10
+
+    async def test_search_clamps_limit(self, mock_memory):
+        mcp = _make_mcp_server(mock_memory, {"search_mental_models"}, include_bank_id=True)
+        await _tools(mcp)["search_mental_models"].fn(query="refunds", limit=500)
+        assert mock_memory.search_mental_models.call_args.kwargs["limit"] == 50
+
+    async def test_read_only_annotation(self, mock_memory):
+        mcp = _make_mcp_server(mock_memory, {"search_mental_models"})
+        assert _tools(mcp)["search_mental_models"].annotations.readOnlyHint is True

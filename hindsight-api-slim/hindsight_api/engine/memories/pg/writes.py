@@ -143,6 +143,22 @@ async def insert_facts(
     )
 
 
+async def lock_memories_for_delete(*, conn, fq_table: Callable[[str], str], bank_id: str, where: str, arg) -> None:
+    """Lock, in id order, the memory rows a DELETE or FK cascade is about to remove.
+
+    A bare DELETE locks its rows in scan order. A link insert locks the memories it links
+    to by id (``FOR KEY SHARE``), so a delete meeting them in any other order holds one the
+    linker needs while waiting on one the linker holds: a deadlock (#7217). ``FOR UPDATE``
+    is the lock the delete takes on each row anyway; taking it here only fixes the order.
+    ``where`` selects the rows, with ``$2`` bound to ``arg``.
+    """
+    await conn.execute(
+        f"SELECT id FROM {fq_table('memory_units')} WHERE bank_id = $1 AND {where} ORDER BY id FOR UPDATE",
+        bank_id,
+        arg,
+    )
+
+
 async def delete_document(*, conn, fq_table: Callable[[str], str], bank_id: str, document_id: str) -> None:
     """Delete every memory unit belonging to ``document_id``.
 
@@ -157,6 +173,9 @@ async def delete_document(*, conn, fq_table: Callable[[str], str], bank_id: str,
     arriving moments later — which the ``document_id``/``bank_id`` predicate
     gives for free inside the caller's transaction.
     """
+    await lock_memories_for_delete(
+        conn=conn, fq_table=fq_table, bank_id=bank_id, where="document_id = $2", arg=document_id
+    )
     await conn.execute(
         f"DELETE FROM {fq_table('memory_units')} WHERE document_id = $1 AND bank_id = $2",
         document_id,

@@ -5,18 +5,7 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import {
-  Download,
-  FilePlus2,
-  Files,
-  LayoutGrid,
-  List,
-  Plus,
-  ScatterChart,
-  Search,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { Download, FilePlus2, Files, Plus, Search, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { client } from "@/lib/api";
@@ -70,6 +59,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 const PAGE_SIZE = 25;
 
@@ -621,7 +611,11 @@ export function KnowledgeDocumentsView({
   );
 }
 
-const LAYOUT_ICON = { list: List, grid: LayoutGrid, constellation: ScatterChart } as const;
+const LAYOUT_ICON = {
+  list: FEATURE_ICONS.list,
+  grid: FEATURE_ICONS.grid,
+  constellation: FEATURE_ICONS.constellation,
+} as const;
 const LAYOUT_LABEL = {
   list: "viewList",
   grid: "viewGrid",

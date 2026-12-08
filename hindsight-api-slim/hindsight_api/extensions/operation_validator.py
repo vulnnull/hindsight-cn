@@ -519,6 +519,7 @@ class BankReadOperation(StrEnum):
     LIST_WEBHOOK_DELIVERIES = "list_webhook_deliveries"
     LIST_WEBHOOKS = "list_webhooks"
     SEARCH_KNOWLEDGE_BASE = "search_knowledge_base"
+    SEARCH_MENTAL_MODELS = "search_mental_models"
 
 
 class BankWriteOperation(StrEnum):

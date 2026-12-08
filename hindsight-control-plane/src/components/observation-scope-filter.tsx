@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { Layers, Check, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TagChip } from "@/components/ui/facet-chip";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 export interface ObservationScope {
   tags: string[];
@@ -89,7 +90,7 @@ export function ObservationScopeFilter({ scopes, value, onChange }: ObservationS
           aria-label={t("scopeLabel")}
           className="h-9 w-64 justify-start gap-1.5 px-3 font-normal"
         >
-          <Layers className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <FEATURE_ICONS.observationScopes className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
             {triggerLabel()}
             {selectedCount != null && (

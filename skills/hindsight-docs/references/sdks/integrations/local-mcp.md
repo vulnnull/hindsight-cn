@@ -63,7 +63,7 @@ claude mcp add --transport http hindsight http://localhost:8888/mcp/my-bank/
 
 ## Available Tools
 
-The local server exposes the full tool set (29 tools in multi-bank mode, 26 in single-bank mode):
+The local server exposes the full tool set (single-bank mode leaves out the bank-management tools):
 
 **Core Memory**
 
@@ -78,6 +78,7 @@ The local server exposes the full tool set (29 tools in multi-bank mode, 26 in s
 | Tool | Description |
 |------|-------------|
 | `list_mental_models` | List pinned reflections for a bank |
+| `search_mental_models` | Hybrid search over mental models |
 | `get_mental_model` | Get a specific mental model |
 | `create_mental_model` | Create a new mental model with optional auto-refresh trigger |
 | `update_mental_model` | Update a mental model's metadata |
@@ -150,7 +151,7 @@ All standard [Hindsight configuration variables](../../developer/configuration.m
 |----------|----------|---------|-------------|
 | `HINDSIGHT_API_LLM_API_KEY` | Yes* | — | API key for your LLM provider |
 | `HINDSIGHT_API_LLM_PROVIDER` | No | `openai` | LLM provider (`openai`, `anthropic`, `ollama`, etc.) |
-| `HINDSIGHT_API_LLM_MODEL` | No | `gpt-5-nano` | Model name |
+| `HINDSIGHT_API_LLM_MODEL` | No | `gpt-6-luna` | Model name |
 | `HINDSIGHT_API_DATABASE_URL` | No | `pg0://hindsight-mcp` | Override the database URL |
 | `HINDSIGHT_API_PORT` | No | `8888` | Port to listen on |
 | `HINDSIGHT_API_LOG_LEVEL` | No | `info` | Log level |

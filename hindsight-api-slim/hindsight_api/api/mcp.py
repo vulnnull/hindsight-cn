@@ -145,6 +145,7 @@ def create_mcp_server(memory: MemoryEngine, multi_bank: bool = True, knowledge_b
             "recall",
             "reflect",
             "list_mental_models",
+            "search_mental_models",
             "get_mental_model",
             "create_mental_model",
             "update_mental_model",

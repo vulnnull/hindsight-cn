@@ -5,21 +5,8 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useTranslations } from "next-intl";
 import { useBank } from "@/lib/bank-context";
 import { bankRoute } from "@/lib/bank-url";
-import {
-  Home,
-  Search,
-  Sparkles,
-  Database,
-  FileText,
-  Users,
-  Network,
-  ChevronLeft,
-  ChevronRight,
-  Settings,
-  Menu,
-  X,
-  type LucideIcon,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Menu, X, type LucideIcon } from "lucide-react";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { client } from "@/lib/api";
@@ -109,14 +96,18 @@ export function Sidebar<T extends string = NavItem>({
   }
 
   const memoryItems: SidebarItem<NavItem>[] = [
-    { id: "home" as NavItem, label: t("home"), icon: Home },
-    { id: "data" as NavItem, label: t("memories"), icon: Database },
-    { id: "pages" as NavItem, label: t("pages"), icon: Network },
-    { id: "recall" as NavItem, label: t("recall"), icon: Search },
-    { id: "reflect" as NavItem, label: t("reflect"), icon: Sparkles },
-    { id: "documents" as NavItem, label: t("documents"), icon: FileText },
-    { id: "entities" as NavItem, label: t("entities"), icon: Users },
-    { id: "profile" as NavItem, label: tBank("bankConfiguration"), icon: Settings },
+    { id: "home" as NavItem, label: t("home"), icon: FEATURE_ICONS.home },
+    { id: "data" as NavItem, label: t("memories"), icon: FEATURE_ICONS.memories },
+    { id: "pages" as NavItem, label: t("pages"), icon: FEATURE_ICONS.pages },
+    { id: "recall" as NavItem, label: t("recall"), icon: FEATURE_ICONS.recall },
+    { id: "reflect" as NavItem, label: t("reflect"), icon: FEATURE_ICONS.reflect },
+    { id: "documents" as NavItem, label: t("documents"), icon: FEATURE_ICONS.documents },
+    { id: "entities" as NavItem, label: t("entities"), icon: FEATURE_ICONS.entities },
+    {
+      id: "profile" as NavItem,
+      label: tBank("bankConfiguration"),
+      icon: FEATURE_ICONS.bankConfiguration,
+    },
   ];
   // Without `items`, T is NavItem (the default), so the memory list fits it.
   const navItems = items ?? (memoryItems as unknown as SidebarItem<T>[]);

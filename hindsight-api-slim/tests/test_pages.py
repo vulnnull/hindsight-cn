@@ -2303,3 +2303,54 @@ async def test_store_written_before_rename_still_serves_pages():
     await MemoriesExtension.list_pages(store, "b")
     assert calls == ["index", "delete", "search", "semantic", "list"]
     assert KnowledgePageMatch is PageMatch and KnowledgePageRef is PageRef
+
+
+class TestMentalModelSearch:
+    """`/mental-models/search` is page search over every mental model, standalone ones included."""
+
+    async def test_finds_standalone_and_page_backed_models(self, api_client, memory, kb_bank, request_context):
+        bank_id, ids = kb_bank
+        standalone = await memory.create_mental_model(
+            bank_id,
+            "Refunds",
+            "How are refunds handled?",
+            "# Refunds\n\nRefunds go out within 14 days.",
+            tags=["type:policy"],
+            request_context=request_context,
+        )
+        await memory.wait_for_background_tasks()
+
+        resp = await api_client.get(
+            f"/v1/default/banks/{_enc(bank_id)}/mental-models/search", params={"q": "refunds billing", "limit": 10}
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        found = {r["id"] for r in body["results"]}
+        # Keyed by mental model id, never by page id.
+        assert standalone["id"] in found
+        assert not found & {ids.orders, ids.billing, ids.loose}
+        assert body["results"][0]["id"] == standalone["id"]
+        assert body["results"][0]["source_query"] == "How are refunds handled?"
+        assert body["total"] == len(body["results"])
+        scores = [r["score"] for r in body["results"]]
+        assert scores == sorted(scores, reverse=True) and all(0.0 < s <= 1.0 for s in scores)
+
+        # Page search still leaves the standalone model out.
+        pages = await api_client.get(f"/v1/default/banks/{_enc(bank_id)}/pages/search", params={"q": "refunds"})
+        assert standalone["id"] not in {r["mental_model_id"] for r in pages.json()["results"]}
+
+        # Same tag filter as page search.
+        tagged = await api_client.get(
+            f"/v1/default/banks/{_enc(bank_id)}/mental-models/search",
+            params={"q": "orders refunds", "tags": "type:runbook", "tags_match": "any_strict"},
+        )
+        assert {r["id"] for r in tagged.json()["results"]} == {ids.orders_mm}
+
+    async def test_search_denied(self, api_client, kb_bank, memory, monkeypatch):
+        bank_id, _ = kb_bank
+        validator = _kb_validator(reject_read=BankReadOperation.SEARCH_MENTAL_MODELS)
+        monkeypatch.setattr(memory, "_operation_validator", validator)
+        resp = await api_client.get(f"/v1/default/banks/{_enc(bank_id)}/mental-models/search", params={"q": "orders"})
+        assert resp.status_code == 403, resp.text
+        assert "Orders" not in resp.text
+        assert _read_ops(validator) == [BankReadOperation.SEARCH_MENTAL_MODELS]
