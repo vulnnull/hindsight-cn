@@ -585,6 +585,7 @@ async def _run_reflect_agent_inner(
     llm_output_language: str | None = None,
     cancel_check: Callable[[], None] | None = None,
     store_document_text: bool = True,
+    observations_show_source_facts: bool = False,
     answer_as_document: bool = False,
     tool_token_limits: ReflectToolTokenLimits | None = None,
     evidence_is_sufficient_fn: EvidenceIsSufficient | None = None,
@@ -661,9 +662,13 @@ async def _run_reflect_agent_inner(
     directive_rules = _extract_directive_rules(directives) if directives else None
 
     # Get tools for this agent (with directive compliance field if directives exist).
-    # The expand tool only reads back raw source text (chunks/documents), so it is
-    # useless and excluded when document text storage is disabled (per bank).
-    include_expand = store_document_text
+    # The expand tool reads the chunk or document behind a fact. Only recall's facts and the
+    # source facts an observation search can attach have one: an observation has no chunk or
+    # document, so expanding it hands back the observation already shown (#7257). It is also
+    # useless when the bank stores no document text.
+    include_expand = store_document_text and (
+        include_recall or (include_observations and observations_show_source_facts)
+    )
     # The closing step writes the answer unless a decision model takes the free turn's done
     # as-is (see the done handling below). Then a free turn only has to say "enough", and
     # the cheap way to say it is answer_ready (one bool), not an answer that is discarded.
@@ -704,6 +709,7 @@ async def _run_reflect_agent_inner(
         has_mental_models=has_mental_models,
         include_observations=include_observations,
         include_recall=include_recall,
+        include_expand=include_expand,
         budget=budget,
         answer_as_document=answer_as_document,
         llm_output_language=llm_output_language,

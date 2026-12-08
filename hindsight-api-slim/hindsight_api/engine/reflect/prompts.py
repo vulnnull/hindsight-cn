@@ -236,6 +236,7 @@ def build_system_prompt_for_tools(
     answer_ready: bool = False,
     tz: tzinfo = timezone.utc,
     include_recall: bool = True,
+    include_expand: bool = True,
 ) -> str:
     """
     Build the system prompt for tool-calling reflect agent.
@@ -258,6 +259,7 @@ def build_system_prompt_for_tools(
         include_observations: Whether search_observations is in the tool list.
         include_recall: Whether recall is in the tool list. It is not when the fact types
             leave out world and experience facts, as a page refresh does.
+        include_expand: Whether expand is in the tool list; its prompt lines go with it (#7257).
         budget: Search depth budget - "low", "mid", or "high". Controls exploration thoroughness.
         answer_as_document: Whether done() takes the answer as a markdown document, split into
             sections by its headings (see tools_schema's markdown document tool).
@@ -572,7 +574,7 @@ def build_system_prompt_for_tools(
                     "- Search across all available knowledge levels",
                     "- Use multiple query variations to ensure coverage",
                     "- Verify information across different retrieval levels",
-                    "- Use expand() to get full context on important memories",
+                    *(["- Use expand() to get full context on important memories"] if include_expand else []),
                     "- Take time to synthesize a complete, well-researched answer",
                     "",
                 ]
@@ -608,7 +610,8 @@ def build_system_prompt_for_tools(
             )
         else:
             steps.append("Call recall() to gather raw facts")
-    steps.append("Use expand() if you need more context on specific memories")
+    if include_expand:
+        steps.append("Use expand() if you need more context on specific memories")
     steps.append(
         "When ready, call answer_ready(); you are then asked for the answer through done()"
         if answer_ready

@@ -16972,6 +16972,7 @@ class MemoryEngine(MemoryEngineInterface):
                             llm_output_language=getattr(resolved_reflect_config, "llm_output_language", None),
                             cancel_check=request_context.raise_if_cancelled,
                             store_document_text=config_dict.get("store_document_text", DEFAULT_STORE_DOCUMENT_TEXT),
+                            observations_show_source_facts=reflect_source_facts_max_tokens != -1,
                             answer_as_document=answer_as_document,
                             tool_token_limits=tool_token_limits,
                             evidence_is_sufficient_fn=decision_model.evidence_is_sufficient if decision_model else None,

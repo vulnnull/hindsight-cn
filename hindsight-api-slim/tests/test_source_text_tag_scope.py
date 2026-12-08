@@ -617,7 +617,8 @@ async def test_reflect_expand_does_not_quote_a_hidden_document(memory, shared_ba
     expanded = _expand_results(seen)
     assert expanded, "setup: the reflect loop never ran expand, so nothing was tested"
     item = expanded[-1]["results"][0]
-    assert item["memory_id"] == rule_id and item["source_withheld"]
+    # The model reads the rule under the alias recall gave it (#7257), so it is checked by text.
+    assert "nobody deploys" in item["memory"]["text"] and item["source_withheld"]
     assert PRIVATE_MARK not in _all_text(seen)
 
 

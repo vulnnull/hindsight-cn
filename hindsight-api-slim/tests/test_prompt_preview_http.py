@@ -502,6 +502,18 @@ def test_the_reflect_preview_asks_for_answer_ready_without_a_decision_model():
     assert "answer_ready" in system.text
 
 
+@pytest.mark.parametrize("store_document_text", [True, False])
+def test_the_reflect_preview_names_expand_only_when_document_text_is_stored(store_document_text):
+    """With no document text stored the engine leaves expand out, so the preview must too (#7257)."""
+    config = HindsightConfig.from_env()
+    config.store_document_text = store_document_text
+
+    preview = render_prompt_preview("reflect", config, {"name": "b"})
+
+    system = next(m for m in preview.messages if m.role == "system")
+    assert ("expand()" in system.text) is store_document_text
+
+
 def test_the_response_carries_no_display_copy():
     """Nothing identifying a block may be prose: the UI localises those names, and a
     server-side English label would be untranslatable the moment it shipped."""

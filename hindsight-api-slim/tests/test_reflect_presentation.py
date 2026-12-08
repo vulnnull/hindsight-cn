@@ -199,3 +199,48 @@ def test_drop_unseen_ids_keeps_only_uuids_the_model_read():
 
     text = f"{seen.upper()} 11111111-2222-4333-8444-555555555555 3f2a9c1e-0000-4e6f-8a1b-2c3d4e5f6a7b"
     assert presenter.drop_unseen_ids(text) == f"{seen.upper()} 11111111-2222-4333-8444-555555555555 [unverified id]"
+
+
+def test_expand_names_the_memory_by_the_alias_the_model_used():
+    """expand of o1 comes back as o1 with short dates, not under its UUID (#7257)."""
+    presenter = ToolResultPresenter()
+    presenter.present(_observations("11111111-1111-1111-1111-111111111111"))
+    expanded = presenter.present(
+        {
+            "results": [
+                {
+                    "memory_id": "11111111-1111-1111-1111-111111111111",
+                    "memory": {
+                        "id": "11111111-1111-1111-1111-111111111111",
+                        "text": "fact",
+                        "type": "observation",
+                        "mentioned_at": "2026-03-07T12:34:56.789+00:00",
+                    },
+                },
+                {
+                    "memory_id": "22222222-2222-2222-2222-222222222222",
+                    "memory": {"id": "22222222-2222-2222-2222-222222222222", "text": "raw", "type": "world"},
+                    "chunk": {
+                        "id": "bank_doc_0",
+                        "text": "chunk text",
+                        "index": 0,
+                        "mentioned_at": "2026-03-07T12:34:56Z",
+                    },
+                },
+                {"memory_id": "nope", "error": "Memory not found: nope"},
+                {"memory_id": "11111111-1111-1111-1111-111111111111", "error": "Memory not found"},
+            ]
+        }
+    )
+    first, second, missing, missing_known = expanded["results"]
+    assert first["memory_id"] == "o1"
+    assert first["memory"] == {"id": "o1", "text": "fact", "type": "observation", "mentioned_at": "2026-03-07 12:34"}
+    assert second["memory_id"] == "f2" and second["memory"]["id"] == "f2"  # f1 is o1's source fact
+    assert second["chunk"]["id"] == "c1" and second["chunk"]["mentioned_at"] == "2026-03-07 12:34"
+    assert missing == {"memory_id": "nope", "error": "Memory not found: nope"}
+    assert missing_known["memory_id"] == "o1"
+    assert presenter.resolve(["o1", "f2", "c1"]) == [
+        "11111111-1111-1111-1111-111111111111",
+        "22222222-2222-2222-2222-222222222222",
+        "bank_doc_0",
+    ]

@@ -885,6 +885,52 @@ class TestReflectAgentMocked:
         mock_functions["recall_fn"].assert_not_called()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "include_recall,source_facts,store_text,offered",
+        [
+            (False, False, True, False),  # page refresh: only observation ids, nothing behind them
+            (False, True, True, True),  # observations carry source facts, which have chunks
+            (True, False, True, True),
+            (True, False, False, False),  # no document text stored
+        ],
+    )
+    async def test_expand_offered_only_when_some_id_has_text_behind_it(
+        self, mock_llm, mock_functions, include_recall, source_facts, store_text, offered
+    ):
+        """An observation has no chunk or document: expanding one returns the observation again (#7257)."""
+        mock_llm.call_with_tools.side_effect = closing_echo(
+            [
+                LLMToolCallResult(
+                    tool_calls=[LLMToolCall(id="s", name="search_observations", arguments={"query": "q"})],
+                    finish_reason="tool_calls",
+                ),
+                LLMToolCallResult(
+                    tool_calls=[LLMToolCall(id="d", name="done", arguments={"answer": "Nothing is recorded."})],
+                    finish_reason="tool_calls",
+                ),
+            ]
+        )
+
+        await run_reflect_agent(
+            llm_config=mock_llm,
+            bank_id="test-bank",
+            query="test query",
+            bank_profile={"name": "Test", "mission": "Testing"},
+            include_observations=True,
+            include_recall=include_recall,
+            store_document_text=store_text,
+            observations_show_source_facts=source_facts,
+            budget="high",
+            max_iterations=5,
+            **mock_functions,
+        )
+
+        first_turn = mock_llm.call_with_tools.await_args_list[0].kwargs
+        declared = {t["function"]["name"] for t in first_turn["declared_tools"]}
+        assert ("expand" in declared) is offered
+        assert ("expand()" in first_turn["messages"][0]["content"]) is offered
+
+    @pytest.mark.asyncio
     async def test_short_circuited_agent_may_still_retrieve_on_a_free_turn(self, mock_llm, mock_functions):
         """After release, the agent can still choose to retrieve deeper itself (its own query)."""
         mock_functions["search_mental_models_fn"].return_value = {

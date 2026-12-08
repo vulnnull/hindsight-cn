@@ -28,6 +28,8 @@ So, per reflect:
 * ``occurred_end`` is dropped when it equals ``occurred_start``; a list's
   constant ``fact_type`` (every observation is an observation) is dropped.
 * chunk ``chunk_index`` is dropped, and ``truncated`` kept only when true.
+* an ``expand`` result names its memory by the alias the model passed in, with the
+  same short dates as everywhere else (#7257).
 * an item already shown earlier in this reflect is listed by alias under
   ``already_shown`` instead of being written out again: the model has it, and
   that a later search matched it too is still said. A list left empty that way is
@@ -190,6 +192,9 @@ class ToolResultPresenter:
                     self.alias(str(fid), "f"): self._present_item(fact, "memories", self.alias(str(fid), "f"))
                     for fid, fact in value.items()
                 }
+            elif key == "results" and isinstance(value, list):
+                # expand's answer: the memory under the alias the model used for it (#7257).
+                out[key] = [self._present_expansion(r) if isinstance(r, dict) else r for r in value]
             elif key == "count":
                 continue  # the length of the list right below it
             else:
@@ -214,6 +219,25 @@ class ToolResultPresenter:
                 out[field] = value
         if "occurred_end" in out and out.get("occurred_end") == out.get("occurred_start"):
             del out["occurred_end"]
+        return out
+
+    def _present_expansion(self, result: dict[str, Any]) -> dict[str, Any]:
+        """One expand result: the memory as recall shows it, its chunk as recall shows chunks."""
+        out = dict(result)
+        # An error item too: the model asked for o1, so it is told about o1, not a UUID.
+        if "memory_id" in result:
+            out["memory_id"] = self._alias_by_id.get(str(result["memory_id"]), result["memory_id"])
+        memory = result.get("memory")
+        if isinstance(memory, dict) and "id" in memory:
+            prefix = "o" if memory.get("type") == "observation" else "f"
+            alias = self.alias(str(memory["id"]), prefix)
+            out["memory_id"] = alias
+            out["memory"] = self._present_item(memory, "memories", alias)
+        chunk = result.get("chunk")
+        if isinstance(chunk, dict):
+            out["chunk"] = self._present_chunk(chunk)
+            if "id" in chunk:
+                out["chunk"]["id"] = self.alias(str(chunk["id"]), "c")
         return out
 
     def _present_chunk(self, chunk: Any) -> Any:

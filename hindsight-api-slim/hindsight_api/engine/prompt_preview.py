@@ -540,6 +540,9 @@ def _render_reflect(
         directives=directives,
         has_mental_models=PREVIEW_REFLECT_HAS_MENTAL_MODELS,
         include_observations=PREVIEW_REFLECT_INCLUDE_OBSERVATIONS,
+        # The preview offers recall, so expand follows the bank's document text alone, as in
+        # the engine (#7257): with none stored, the prompt does not name expand.
+        include_expand=config.store_document_text,
         budget=None,
         llm_output_language=config.llm_output_language,
         answer_ready=not decision_orchestrated,
