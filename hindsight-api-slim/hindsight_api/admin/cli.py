@@ -5,17 +5,17 @@ and TRUNCATE CASCADE — all inherently PG-specific.
 """
 
 import asyncio
-import io
 import json
 import logging
 import os
 import struct
 import uuid
 import zipfile
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import asyncpg
 import typer
@@ -127,8 +127,15 @@ _COPY_BINARY_SIGNATURE = b"PGCOPY\n\xff\r\n\x00"
 _COPY_BINARY_HEADER_LEN = len(_COPY_BINARY_SIGNATURE) + 8
 
 
-def _strip_binary_copy_fields(data: bytes, plan: TableRestorePlan) -> bytes:
-    """Drop `plan.dropped_field_indices` from every tuple of a binary COPY stream.
+def _read_exact(src: IO[bytes], n: int) -> bytes:
+    data = src.read(n)
+    if len(data) != n:
+        raise ValueError("Backup stream ends mid-tuple")
+    return data
+
+
+def _iter_stripped_copy(src: IO[bytes], plan: TableRestorePlan, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+    """Yield a binary COPY stream with `plan.dropped_field_indices` removed from every tuple.
 
     Restore used to reject a backup whose columns the target no longer had — the
     preflight raised "target is missing backup columns …", which made any backup
@@ -139,23 +146,22 @@ def _strip_binary_copy_fields(data: bytes, plan: TableRestorePlan) -> bytes:
     stream would desynchronise (or, worse, land values in the wrong columns). So the
     stream itself is rewritten here.
 
+    It reads ``src`` a field at a time and yields about ``chunk_size`` bytes at once,
+    so memory stays bounded by the largest single field, not by the table (#7209).
+
     Tuple format: int16 field count, then per field an int32 length (-1 for NULL)
     followed by that many bytes. An int16 of -1 is the end-of-data trailer.
     """
-    if not plan.dropped_field_indices:
-        return data
-    if not data.startswith(_COPY_BINARY_SIGNATURE):
+    header = _read_exact(src, _COPY_BINARY_HEADER_LEN)
+    if not header.startswith(_COPY_BINARY_SIGNATURE):
         raise ValueError("Backup stream is not in PostgreSQL binary COPY format")
-
-    (extension_len,) = struct.unpack_from("!i", data, len(_COPY_BINARY_SIGNATURE) + 4)
-    pos = _COPY_BINARY_HEADER_LEN + extension_len
-    out = bytearray(data[:pos])
+    (extension_len,) = struct.unpack_from("!i", header, len(_COPY_BINARY_SIGNATURE) + 4)
+    out = bytearray(header + _read_exact(src, extension_len))
 
     dropped = set(plan.dropped_field_indices)
     kept_count = plan.source_field_count - len(dropped)
     while True:
-        (field_count,) = struct.unpack_from("!h", data, pos)
-        pos += 2
+        (field_count,) = struct.unpack("!h", _read_exact(src, 2))
         if field_count == -1:  # end-of-data trailer
             out += struct.pack("!h", -1)
             break
@@ -165,15 +171,23 @@ def _strip_binary_copy_fields(data: bytes, plan: TableRestorePlan) -> bytes:
             )
         out += struct.pack("!h", kept_count)
         for index in range(field_count):
-            (length,) = struct.unpack_from("!i", data, pos)
-            pos += 4
-            payload = b"" if length == -1 else data[pos : pos + length]
-            pos += max(length, 0)
+            length_bytes = _read_exact(src, 4)
+            (length,) = struct.unpack("!i", length_bytes)
+            payload = b"" if length == -1 else _read_exact(src, length)
             if index in dropped:
                 continue
-            out += struct.pack("!i", length)
+            out += length_bytes
             out += payload
-    return bytes(out)
+        if len(out) >= chunk_size:
+            yield bytes(out)
+            out.clear()
+    yield bytes(out)
+
+
+async def _aiter(chunks: Iterator[bytes]) -> AsyncIterator[bytes]:
+    # ponytail: reads the zip member on the event loop; fine for this one-shot CLI.
+    for chunk in chunks:
+        yield chunk
 
 
 async def _table_columns(conn: asyncpg.Connection, schema: str, table: str) -> list[BackupColumn]:
@@ -201,7 +215,7 @@ async def _validate_restore_schema(
     A column the target no longer has is **not** an error: a migration that drops a
     column would otherwise make every backup taken before it permanently
     unrestorable. Such columns are skipped (their fields are stripped from the
-    stream by ``_strip_binary_copy_fields``) and reported, so the operator sees what
+    stream by ``_iter_stripped_copy``) and reported, so the operator sees what
     was discarded instead of the restore failing outright.
 
     Type mismatches remain fatal. Type equality is an exact ``format_type`` string
@@ -375,31 +389,32 @@ async def _backup(
                 for i, table in enumerate(backup_tables, 1):
                     typer.echo(f"  [{i}/{len(backup_tables)}] Backing up {table}...", nl=False)
 
-                    buffer = io.BytesIO()
-
                     columns = await _table_columns(conn, schema, table)
+                    member_name = f"{table}.bin"
 
                     # Pin the ordered columns into both the stream and manifest.
                     # PostgreSQL binary COPY does not encode column identities, so
                     # restore must validate this shape before truncating any data.
                     # asyncpg requires schema_name as separate parameter
-                    await conn.copy_from_table(
-                        table,
-                        schema_name=schema,
-                        columns=[column.name for column in columns],
-                        output=buffer,
-                        format="binary",
-                    )
-
-                    data = buffer.getvalue()
-                    zf.writestr(f"{table}.bin", data)
+                    # Streamed straight into the zip member: holding the table in memory
+                    # cost ~3x its size and OOM-killed hosts on large file_storage (#7209).
+                    # force_zip64: a streamed member cannot seek back to widen its header,
+                    # so without it a member over 4 GiB fails to write.
+                    with zf.open(member_name, "w", force_zip64=True) as member:
+                        await conn.copy_from_table(
+                            table,
+                            schema_name=schema,
+                            columns=[column.name for column in columns],
+                            output=member,
+                            format="binary",
+                        )
 
                     # Get row count for manifest. Through the Postgres store, which alone may
                     # name its own tables (#4969) — this walks every table of the schema.
                     row_count = await pg_store.admin_count_rows(conn=conn, schema=schema, table=table)
                     tables[table] = {
                         "rows": row_count,
-                        "size_bytes": len(data),
+                        "size_bytes": zf.getinfo(member_name).file_size,
                         "columns": [{"name": column.name, "type_name": column.type_name} for column in columns],
                     }
 
@@ -462,17 +477,18 @@ async def _restore(
                     typer.echo(f"  [{i}/{len(backup_tables)}] Restoring {table}... {expected_rows} rows")
 
                     plan = restore_plans[table]
-                    # Strips the fields of any column the target no longer has;
-                    # a no-op when the schemas still line up.
-                    buffer = io.BytesIO(_strip_binary_copy_fields(zf.read(filename), plan))
-                    # asyncpg requires schema_name as separate parameter
-                    await conn.copy_to_table(
-                        table,
-                        schema_name=schema,
-                        columns=plan.columns,
-                        source=buffer,
-                        format="binary",
-                    )
+                    with zf.open(filename) as member:
+                        # Streamed from the zip member, never read whole (#7209). The fields
+                        # of any column the target no longer has are stripped on the way.
+                        source = _aiter(_iter_stripped_copy(member, plan)) if plan.dropped_field_indices else member
+                        # asyncpg requires schema_name as separate parameter
+                        await conn.copy_to_table(
+                            table,
+                            schema_name=schema,
+                            columns=plan.columns,
+                            source=source,
+                            format="binary",
+                        )
 
                 typer.echo("  Synchronizing identity sequences...")
                 await _sync_owned_sequences(conn, schema, backup_tables)

@@ -6,10 +6,16 @@ The backup/restore operations truncate tables, which would cause deadlocks
 and race conditions if run against the shared public schema.
 """
 
+import io
+import os
+import struct
 import tempfile
+import tracemalloc
 import uuid
 import zipfile
+from collections.abc import Coroutine
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, call
 
 import asyncpg
@@ -18,7 +24,13 @@ import pytest_asyncio
 
 import hindsight_api.admin.cli as admin_cli
 from hindsight_api import migrations
-from hindsight_api.admin.cli import BACKUP_TABLES, _backup, _restore
+from hindsight_api.admin.cli import (
+    BACKUP_TABLES,
+    TableRestorePlan,
+    _backup,
+    _iter_stripped_copy,
+    _restore,
+)
 from hindsight_api.extensions import Tenant
 from hindsight_api.migrations import run_migrations
 
@@ -660,6 +672,91 @@ async def test_restore_ignores_backup_columns_the_target_dropped(backup_test_sch
     finally:
         if backup_path.exists():
             backup_path.unlink()
+
+
+def _copy_stream(rows: list[list[bytes | None]]) -> bytes:
+    """A PostgreSQL binary COPY stream holding ``rows``."""
+    out = bytearray(b"PGCOPY\n\xff\r\n\x00" + struct.pack("!ii", 0, 0))
+    for row in rows:
+        out += struct.pack("!h", len(row))
+        for field in row:
+            out += struct.pack("!i", -1) if field is None else struct.pack("!i", len(field)) + field
+    return bytes(out + struct.pack("!h", -1))
+
+
+def test_stripped_copy_is_the_same_whatever_the_chunk_size():
+    """Restore rewrites the stream in pieces; where the pieces split must not change the bytes."""
+    rows = [[b"a", b"drop-me", b"keep"], [b"b" * 1000, None, None], [b"c", b"", b"x"]]
+    plan = TableRestorePlan(columns=["id", "kept"], dropped_field_indices=(1,), source_field_count=3)
+    expected = _copy_stream([[r[0], r[2]] for r in rows])
+
+    for chunk_size in (1, 7, 1 << 20):
+        assert b"".join(_iter_stripped_copy(io.BytesIO(_copy_stream(rows)), plan, chunk_size)) == expected
+
+
+def test_stripped_copy_rejects_a_truncated_stream():
+    """A cut-off backup member fails restore loudly instead of loading half a table."""
+    plan = TableRestorePlan(columns=["id"], dropped_field_indices=(1,), source_field_count=2)
+    truncated = _copy_stream([[b"a", b"b"]])[:-5]
+
+    with pytest.raises(ValueError, match="ends mid-tuple"):
+        list(_iter_stripped_copy(io.BytesIO(truncated), plan))
+
+
+@pytest.mark.asyncio
+async def test_backup_and_restore_memory_does_not_grow_with_table_size(backup_test_schema):
+    """Backup and restore stream each table instead of holding it in memory (#7209).
+
+    Both used to buffer a whole table (about 3x its size), which OOM-killed hosts
+    with a multi-GB file_storage table. Python-side allocations must stay well
+    under the size of the table, for backup, for a plain restore, and for a restore
+    that strips a column the target dropped.
+    """
+    db_url, schema_name, _fq, _embeddings = backup_test_schema
+    bank_id = f"mem-{uuid.uuid4().hex[:8]}"
+    row_bytes, row_count = 1 << 20, 24
+    table_bytes = row_bytes * row_count
+    conn = await asyncpg.connect(db_url)
+    try:
+        await conn.execute(f"ALTER TABLE {_fq('documents')} ADD COLUMN legacy_dropped TEXT")
+        await conn.execute(f"INSERT INTO {_fq('banks')} (bank_id) VALUES ($1)", bank_id)
+        await conn.executemany(
+            f"INSERT INTO {_fq('documents')} (id, bank_id, original_text, legacy_dropped) VALUES ($1, $2, $3, 'x')",
+            [(f"doc-{i}", bank_id, os.urandom(row_bytes // 2).hex()) for i in range(row_count)],
+        )
+    finally:
+        await conn.close()
+
+    async def peak_bytes(operation: Coroutine[Any, Any, object]) -> int:
+        tracemalloc.start()
+        try:
+            await operation
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as f:
+        backup_path = Path(f.name)
+    try:
+        assert await peak_bytes(_backup(db_url, backup_path, schema=schema_name)) < table_bytes / 4
+        assert await peak_bytes(_restore(db_url, backup_path, schema=schema_name)) < table_bytes / 4
+
+        conn = await asyncpg.connect(db_url)
+        try:
+            await conn.execute(f"ALTER TABLE {_fq('documents')} DROP COLUMN legacy_dropped")
+        finally:
+            await conn.close()
+        assert await peak_bytes(_restore(db_url, backup_path, schema=schema_name)) < table_bytes / 4
+
+        conn = await asyncpg.connect(db_url)
+        try:
+            # Lengths checked in Python, not SQL: length() counts bytes on SQL_ASCII databases.
+            texts = await conn.fetch(f"SELECT original_text FROM {_fq('documents')}")
+        finally:
+            await conn.close()
+        assert [len(row["original_text"]) for row in texts] == [row_bytes] * row_count
+    finally:
+        backup_path.unlink(missing_ok=True)
 
 
 @pytest.mark.asyncio
