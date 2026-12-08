@@ -34,7 +34,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import {
   Plus,
-  Sparkles,
   Trash2,
   Download,
   Eraser,
@@ -44,11 +43,8 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  LayoutGrid,
   MoreVertical,
   Pencil,
-  FolderOpen,
-  FileText,
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -70,6 +66,7 @@ import { StalenessBadge } from "./staleness-badge";
 import { useRefreshAttempts, type RefreshAttempt } from "@/lib/use-refresh-attempts";
 import { FreshnessLine } from "./freshness-line";
 import { TagChip } from "@/components/ui/facet-chip";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 // How often the in-flight refreshes are re-read. A retry gap is 60s by default,
 // so this is fast enough to see one open and close without polling per row.
@@ -363,7 +360,7 @@ export function MentalModelsView() {
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <FolderOpen className="w-4 h-4" />
+                  <FEATURE_ICONS.list className="w-4 h-4" />
                   {t("viewList")}
                 </button>
                 <button
@@ -374,7 +371,7 @@ export function MentalModelsView() {
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <LayoutGrid className="w-4 h-4" />
+                  <FEATURE_ICONS.dashboard className="w-4 h-4" />
                   {t("viewDashboard")}
                 </button>
               </div>
@@ -552,7 +549,7 @@ export function MentalModelsView() {
             </>
           ) : (
             <div className="p-6 border border-dashed border-border rounded-lg text-center">
-              <Sparkles className="w-6 h-6 mx-auto mb-2 text-muted-foreground" />
+              <FEATURE_ICONS.mentalModels className="w-6 h-6 mx-auto mb-2 text-muted-foreground" />
               <p className="text-sm text-muted-foreground">
                 {searchQuery ? t("emptyFilterMatch") : t("emptyNoModels")}
               </p>
@@ -1141,7 +1138,7 @@ function FilesView({
                   }`}
                   title={`${m.name}\n${m.source_query}`}
                 >
-                  <FileText className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                  <FEATURE_ICONS.mentalModels className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span
@@ -1240,7 +1237,7 @@ function FilesView({
           </article>
         ) : (
           <div className="p-10 text-center text-muted-foreground">
-            <FileText className="w-8 h-8 mx-auto mb-2 opacity-50" />
+            <FEATURE_ICONS.mentalModels className="w-8 h-8 mx-auto mb-2 opacity-50" />
             <p className="text-sm">{t("selectModelPrompt")}</p>
           </div>
         )}

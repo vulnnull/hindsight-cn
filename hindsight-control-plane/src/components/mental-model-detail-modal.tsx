@@ -17,9 +17,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Zap,
-  FileText,
-  History as HistoryIcon,
-  Settings,
   FlaskConical,
   ChevronLeft,
   ChevronRight,
@@ -31,6 +28,9 @@ import {
   RotateCcw,
   Trash2,
   AlertTriangle,
+  AlignLeft,
+  FileJson,
+  IdCard,
 } from "lucide-react";
 import {
   AlertDialog,
@@ -61,6 +61,7 @@ import { formatAbsoluteDateTime as formatDateTime, formatRelativeTime } from "@/
 import { useTheme } from "@/lib/theme-context";
 import { TagChip } from "@/components/ui/facet-chip";
 import { AttachmentStrip, type RetainedAttachment } from "@/components/ui/inline-attachment-text";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 const DIFF_PALETTE = {
   light: {
@@ -1046,15 +1047,15 @@ export function MentalModelDetailModal({
               <div className="flex items-center justify-between gap-2">
                 <TabsList className="grid grid-cols-4 w-full max-w-2xl">
                   <TabsTrigger value="content" className="flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5" />
+                    <AlignLeft className="w-3.5 h-3.5" />
                     {t("tabContent")}
                   </TabsTrigger>
                   <TabsTrigger value="configuration" className="flex items-center gap-1.5">
-                    <Settings className="w-3.5 h-3.5" />
+                    <FEATURE_ICONS.configuration className="w-3.5 h-3.5" />
                     {t("tabConfiguration")}
                   </TabsTrigger>
                   <TabsTrigger value="history" className="flex items-center gap-1.5">
-                    <HistoryIcon className="w-3.5 h-3.5" />
+                    <FEATURE_ICONS.history className="w-3.5 h-3.5" />
                     {t("tabHistory")}
                   </TabsTrigger>
                   <TabsTrigger value="errors" className="flex items-center gap-1.5">
@@ -1168,7 +1169,7 @@ export function MentalModelDetailModal({
                   <div className="rounded-lg border border-border bg-muted/30 overflow-hidden">
                     <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-border bg-muted/50 text-xs text-muted-foreground">
                       <div className="flex items-center gap-1.5">
-                        <FileText className="w-3.5 h-3.5" />
+                        <AlignLeft className="w-3.5 h-3.5" />
                         <span className="font-semibold uppercase tracking-wide">
                           {t("storedContent")}
                         </span>
@@ -1353,7 +1354,7 @@ function ConfigurationTab({ mentalModel }: { mentalModel: MentalModel }) {
   const excludeIds = trigger.exclude_mental_model_ids ?? [];
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <InfoCard title={t("identityTitle")} icon={<FileText className="w-3.5 h-3.5" />}>
+      <InfoCard title={t("identityTitle")} icon={<IdCard className="w-3.5 h-3.5" />}>
         <Metadata
           label={t("labelId")}
           value={
@@ -1536,7 +1537,10 @@ function ConfigurationTab({ mentalModel }: { mentalModel: MentalModel }) {
         )}
       </InfoCard>
 
-      <InfoCard title={t("reflectParamsTitle")} icon={<Settings className="w-3.5 h-3.5" />}>
+      <InfoCard
+        title={t("reflectParamsTitle")}
+        icon={<FEATURE_ICONS.reflect className="w-3.5 h-3.5" />}
+      >
         <Metadata
           label={t("labelIncludeChunks")}
           value={
@@ -1593,7 +1597,10 @@ function ConfigurationTab({ mentalModel }: { mentalModel: MentalModel }) {
 
       {tagGroups.length > 0 && (
         <div className="md:col-span-2">
-          <InfoCard title={t("tagGroupsTitle")} icon={<Settings className="w-3.5 h-3.5" />}>
+          <InfoCard
+            title={t("tagGroupsTitle")}
+            icon={<FEATURE_ICONS.tags className="w-3.5 h-3.5" />}
+          >
             <pre className="text-xs font-mono bg-muted/40 rounded p-3 overflow-x-auto border border-border/60">
               {JSON.stringify(tagGroups, null, 2)}
             </pre>
@@ -1603,7 +1610,7 @@ function ConfigurationTab({ mentalModel }: { mentalModel: MentalModel }) {
 
       {trigger.response_schema && (
         <div className="md:col-span-2">
-          <InfoCard title={t("responseSchemaTitle")} icon={<Settings className="w-3.5 h-3.5" />}>
+          <InfoCard title={t("responseSchemaTitle")} icon={<FileJson className="w-3.5 h-3.5" />}>
             <pre className="text-xs font-mono bg-muted/40 rounded p-3 overflow-x-auto border border-border/60">
               {JSON.stringify(trigger.response_schema, null, 2)}
             </pre>

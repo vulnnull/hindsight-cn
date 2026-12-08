@@ -13,10 +13,9 @@ import { PagesView } from "@/components/pages-view";
 import { HomeView } from "@/components/home-view";
 import { ThinkView } from "@/components/think-view";
 import { SearchDebugView } from "@/components/search-debug-view";
-import { BankProfileView } from "@/components/bank-profile-view";
 import { BankConfigView } from "@/components/bank-config-view";
 import { MemoryDefenseSection } from "@/components/memory-defense-section";
-import { BankStatsView } from "@/components/bank-stats-view";
+import { BankStatsView, BankOperationsSummary } from "@/components/bank-stats-view";
 import { BankOperationsView } from "@/components/bank-operations-view";
 import { MentalModelsView } from "@/components/mental-models-view";
 import { ObservationTreeView } from "@/components/observation-tree-view";
@@ -58,16 +57,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import {
-  Brain,
-  Copy,
-  Download,
-  Trash2,
-  MoreVertical,
-  Pencil,
-  RotateCcw,
-  Activity,
-} from "lucide-react";
+import { Copy, Download, Trash2, MoreVertical, RotateCcw } from "lucide-react";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 import { Spinner } from "@/components/ui/spinner";
 import { LlmHealthDialog } from "@/components/llm-health-dialog";
 
@@ -84,6 +75,7 @@ type DataSubTab = "world" | "experience" | "observations";
 type PagesTab = "pages" | "models" | "tree";
 type BankConfigTab =
   | "general"
+  | "operations"
   | "memory-defense"
   | "configuration"
   | "webhooks"
@@ -414,7 +406,7 @@ export default function BankPage() {
                         </DropdownMenuItem>
                         {llmHealthEnabled && (
                           <DropdownMenuItem onClick={() => setShowLlmHealthDialog(true)}>
-                            <Activity className="w-4 h-4 mr-2" />
+                            <FEATURE_ICONS.health className="w-4 h-4 mr-2" />
                             {t("health")}
                           </DropdownMenuItem>
                         )}
@@ -429,7 +421,7 @@ export default function BankPage() {
                           {isConsolidating ? (
                             <Spinner size="sm" className="mr-2" />
                           ) : (
-                            <Brain className="w-4 h-4 mr-2" />
+                            <FEATURE_ICONS.consolidation className="w-4 h-4 mr-2" />
                           )}
                           {isConsolidating ? t("consolidating") : t("runConsolidation")}
                           {!observationsEnabled && (
@@ -496,16 +488,35 @@ export default function BankPage() {
                     value={bankConfigTab}
                     onChange={handleBankConfigTabChange}
                     tabs={[
-                      { id: "general", label: t("general") },
+                      { id: "general", label: t("general"), icon: FEATURE_ICONS.general },
+                      { id: "operations", label: t("operations"), icon: FEATURE_ICONS.operations },
                       ...(bankConfigEnabled
                         ? [
-                            { id: "memory-defense" as const, label: t("memoryDefense") },
-                            { id: "configuration" as const, label: t("configuration") },
+                            {
+                              id: "memory-defense" as const,
+                              label: t("memoryDefense"),
+                              icon: FEATURE_ICONS.memoryDefense,
+                            },
+                            {
+                              id: "configuration" as const,
+                              label: t("configuration"),
+                              icon: FEATURE_ICONS.configuration,
+                            },
                           ]
                         : []),
-                      { id: "webhooks", label: t("webhooks") },
-                      { id: "audit-logs", label: t("auditLogs"), off: !auditLogEnabled },
-                      { id: "llm-requests", label: t("llmRequests"), off: !llmTraceEnabled },
+                      { id: "webhooks", label: t("webhooks"), icon: FEATURE_ICONS.webhooks },
+                      {
+                        id: "audit-logs",
+                        label: t("auditLogs"),
+                        icon: FEATURE_ICONS.auditLogs,
+                        off: !auditLogEnabled,
+                      },
+                      {
+                        id: "llm-requests",
+                        label: t("llmRequests"),
+                        icon: FEATURE_ICONS.llmRequests,
+                        off: !llmTraceEnabled,
+                      },
                     ]}
                   />
 
@@ -513,14 +524,14 @@ export default function BankPage() {
                   <div>
                     {bankConfigTab === "general" && (
                       <div>
-                        <p className="text-sm text-muted-foreground mb-4">
-                          {t("overviewAndOperations")}
-                        </p>
-                        <div className="space-y-6">
-                          <BankStatsView />
-                          <BankOperationsView />
-                          <BankProfileView hideReflectFields />
-                        </div>
+                        <p className="text-sm text-muted-foreground mb-4">{t("overview")}</p>
+                        <BankStatsView />
+                      </div>
+                    )}
+                    {bankConfigTab === "operations" && bankId && (
+                      <div className="space-y-6">
+                        <BankOperationsSummary bankId={bankId} />
+                        <BankOperationsView />
                       </div>
                     )}
                     {bankConfigTab === "memory-defense" && bankConfigEnabled && bankId && (
@@ -613,9 +624,14 @@ export default function BankPage() {
                     value={subTab}
                     onChange={handleDataSubTabChange}
                     tabs={[
-                      { id: "world", label: t("worldFacts") },
-                      { id: "experience", label: t("experience") },
-                      { id: "observations", label: t("observations"), off: !observationsEnabled },
+                      { id: "world", label: t("worldFacts"), icon: FEATURE_ICONS.worldFacts },
+                      { id: "experience", label: t("experience"), icon: FEATURE_ICONS.experience },
+                      {
+                        id: "observations",
+                        label: t("observations"),
+                        icon: FEATURE_ICONS.observations,
+                        off: !observationsEnabled,
+                      },
                     ]}
                   />
 
@@ -701,9 +717,13 @@ export default function BankPage() {
                     value={pagesTab}
                     onChange={handlePagesTabChange}
                     tabs={[
-                      { id: "pages", label: t("pages") },
-                      { id: "models", label: t("mentalModels") },
-                      { id: "tree", label: t("observationTree") },
+                      { id: "pages", label: t("pages"), icon: FEATURE_ICONS.pages },
+                      { id: "models", label: t("mentalModels"), icon: FEATURE_ICONS.mentalModels },
+                      {
+                        id: "tree",
+                        label: t("observationTree"),
+                        icon: FEATURE_ICONS.observationTree,
+                      },
                     ]}
                   />
 

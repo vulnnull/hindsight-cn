@@ -10,7 +10,7 @@
 
 import * as React from "react";
 import { useTranslations } from "next-intl";
-import { AlertTriangle, Check, ChevronsUpDown, Library } from "lucide-react";
+import { AlertTriangle, Check, ChevronsUpDown } from "lucide-react";
 
 import { client } from "@/lib/api";
 import { type KnowledgeBank } from "@/lib/knowledge-banks";
@@ -25,6 +25,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 export function LinkedKnowledgeBanksPicker({
   value,
@@ -72,7 +73,7 @@ export function LinkedKnowledgeBanksPicker({
           aria-label={t("title")}
           className="h-9 w-full justify-start gap-1.5 px-3 font-normal"
         >
-          <Library className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <FEATURE_ICONS.knowledgeBanks className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate text-left">
             {value.length === 0 ? (
               <span className="text-muted-foreground">{t("noneLinked")}</span>

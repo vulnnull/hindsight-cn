@@ -13,7 +13,6 @@ import {
   ChevronUp,
   CircleAlert,
   Clapperboard,
-  FileText,
   Image as ImageIcon,
   Type,
   type LucideIcon,
@@ -33,11 +32,12 @@ import {
   type KnowledgePassage,
   type KnowledgeSearchResult,
 } from "@/lib/knowledge-banks";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 // Each kind gets its own shape AND colour, the same everywhere (lists, cards, filters,
 // the home chart and constellation), so people learn them.
 const KIND_ICON: Record<MediaType, LucideIcon> = {
-  document: FileText,
+  document: FEATURE_ICONS.documents,
   image: ImageIcon,
   audio: AudioLines,
   video: Clapperboard,
@@ -55,7 +55,7 @@ export const KIND_HEX: Record<MediaType, string> = {
 
 export function KindIcon({ kind, className }: { kind: MediaType; className?: string }) {
   const t = useTranslations("knowledgeBanks.kinds");
-  const Icon = KIND_ICON[kind] ?? FileText;
+  const Icon = KIND_ICON[kind] ?? FEATURE_ICONS.documents;
   return (
     <Icon
       className={cn("h-4 w-4 shrink-0", className)}

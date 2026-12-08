@@ -1,18 +1,19 @@
 "use client";
 
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  CalendarDays,
   ChevronDown,
   ChevronRight,
-  FileText,
   Folder,
   FolderOpen,
   Download,
   RefreshCw,
   Search,
   X,
+  Calendar,
+  File,
 } from "lucide-react";
 import {
   client,
@@ -247,7 +248,7 @@ function TreeItems({ folder, depth, open, close, selected, select, hits }: TreeP
         title={f.title}
       >
         <span className="w-3.5 flex-shrink-0" />
-        <FileText className="w-4 h-4 flex-shrink-0 text-muted-foreground" />
+        <File className="w-4 h-4 flex-shrink-0 text-muted-foreground" />
         <span className="text-sm truncate">{f.name}</span>
         {f.kind === "topic" && (
           <Count n={hits?.get(f.path) ?? f.observation_count} hit={hits !== null} />
@@ -331,7 +332,7 @@ function ObservationRow({
       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         {date && (
           <span className="inline-flex items-center gap-1">
-            <CalendarDays className="w-3 h-3" />
+            <Calendar className="w-3 h-3" />
             {date}
           </span>
         )}
@@ -515,8 +516,12 @@ export function ObservationTreeView() {
         value={mode}
         onChange={setMode}
         tabs={[
-          { id: "files", label: t("filesMode") },
-          { id: "constellation", label: t("constellationMode") },
+          { id: "files", label: t("filesMode"), icon: FEATURE_ICONS.treeFiles },
+          {
+            id: "constellation",
+            label: t("constellationMode"),
+            icon: FEATURE_ICONS.constellation,
+          },
         ]}
       />
       <button
@@ -703,7 +708,7 @@ export function ObservationTreeView() {
                             {c.folder ? (
                               <Folder className="w-4 h-4 shrink-0 text-amber-500" />
                             ) : (
-                              <FileText className="w-4 h-4 shrink-0 text-muted-foreground" />
+                              <File className="w-4 h-4 shrink-0 text-muted-foreground" />
                             )}
                             <span className="truncate">{c.label}</span>
                             <Count n={c.n} />

@@ -6,17 +6,7 @@ import { client } from "@/lib/api";
 import { useBank } from "@/lib/bank-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Calendar,
-  Users,
-  FileText,
-  Layers,
-  Tag,
-  History,
-  RotateCcw,
-  Pencil,
-  Braces,
-} from "lucide-react";
+import { Calendar, RotateCcw, Pencil } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import {
   AttachmentStrip,
@@ -31,6 +21,7 @@ import { EditMemoryForm, type EditMemoryFields } from "@/components/edit-memory-
 import { EntityChip, MetadataChip } from "@/components/ui/facet-chip";
 import { HarnessLogo } from "@/components/ui/harness-logo";
 import { documentHarness, resolveHarnessLogo } from "@/lib/harness-logo";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 interface SourceMemory {
   id: string;
@@ -290,11 +281,11 @@ export function MemoryDetailModal({
               >
                 <TabsList className="grid w-full grid-cols-2">
                   <TabsTrigger value="memory" className="flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5" />
+                    <FEATURE_ICONS.observations className="w-3.5 h-3.5" />
                     {t("tabObservation")}
                   </TabsTrigger>
                   <TabsTrigger value="history" className="flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5" />
+                    <FEATURE_ICONS.history className="w-3.5 h-3.5" />
                     {history && history.length > 0
                       ? t("tabHistoryWithCount", { count: history.length })
                       : t("tabHistory")}
@@ -357,7 +348,7 @@ export function MemoryDetailModal({
                     {memory.entities && memory.entities.length > 0 && (
                       <div>
                         <div className="text-xs font-bold text-muted-foreground uppercase mb-2 flex items-center gap-1">
-                          <Users className="w-3 h-3" />
+                          <FEATURE_ICONS.entities className="w-3 h-3" />
                           {t("sectionEntities")}
                         </div>
                         <div className="flex flex-wrap gap-1.5">
@@ -375,7 +366,7 @@ export function MemoryDetailModal({
                     {memory.observation_scopes && (
                       <div>
                         <div className="text-xs font-bold text-muted-foreground uppercase mb-2 flex items-center gap-1">
-                          <Tag className="w-3 h-3" />
+                          <FEATURE_ICONS.observationScopes className="w-3 h-3" />
                           {t("sectionObservationScopes")}
                         </div>
                         {typeof memory.observation_scopes === "string" ? (
@@ -499,7 +490,11 @@ export function MemoryDetailModal({
               >
                 <TabsList className="grid w-full grid-cols-3">
                   <TabsTrigger value="memory" className="flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5" />
+                    {memory.type === "world" ? (
+                      <FEATURE_ICONS.worldFacts className="w-3.5 h-3.5" />
+                    ) : (
+                      <FEATURE_ICONS.experience className="w-3.5 h-3.5" />
+                    )}
                     {memory.type === "world" ? t("tabWorldFact") : t("tabExperience")}
                   </TabsTrigger>
                   <TabsTrigger
@@ -507,7 +502,7 @@ export function MemoryDetailModal({
                     disabled={!memory.chunk_id}
                     className="flex items-center gap-1.5"
                   >
-                    <Layers className="w-3.5 h-3.5" />
+                    <FEATURE_ICONS.chunks className="w-3.5 h-3.5" />
                     {t("tabChunk")}
                   </TabsTrigger>
                   <TabsTrigger
@@ -515,7 +510,7 @@ export function MemoryDetailModal({
                     disabled={!memory.document_id}
                     className="flex items-center gap-1.5"
                   >
-                    <FileText className="w-3.5 h-3.5" />
+                    <FEATURE_ICONS.documents className="w-3.5 h-3.5" />
                     {t("tabDocument")}
                   </TabsTrigger>
                 </TabsList>
@@ -668,7 +663,7 @@ export function MemoryDetailModal({
                         {memory.entities && memory.entities.length > 0 && (
                           <div>
                             <div className="text-xs font-bold text-muted-foreground uppercase mb-2 flex items-center gap-1">
-                              <Users className="w-3 h-3" />
+                              <FEATURE_ICONS.entities className="w-3 h-3" />
                               {t("sectionEntities")}
                             </div>
                             <div className="flex flex-wrap gap-1.5">
@@ -686,7 +681,7 @@ export function MemoryDetailModal({
                         {memory.observation_scopes && (
                           <div>
                             <div className="text-xs font-bold text-muted-foreground uppercase mb-2 flex items-center gap-1">
-                              <Tag className="w-3 h-3" />
+                              <FEATURE_ICONS.observationScopes className="w-3 h-3" />
                               {t("sectionObservationScopes")}
                             </div>
                             {typeof memory.observation_scopes === "string" ? (
@@ -843,7 +838,7 @@ export function MemoryDetailModal({
                         {documentMetadata.length > 0 && (
                           <div className="p-3 bg-muted rounded-lg">
                             <div className="text-xs font-bold text-muted-foreground uppercase mb-2 flex items-center gap-1">
-                              <Braces className="w-3 h-3" />
+                              <FEATURE_ICONS.metadata className="w-3 h-3" />
                               {t("sectionMetadata")}
                             </div>
                             <div className="flex flex-wrap gap-1.5">

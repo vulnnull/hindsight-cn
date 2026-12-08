@@ -8,6 +8,7 @@ import { LinkedKnowledgeBanksPicker } from "@/components/linked-knowledge-banks"
 import { client, type BankAliasEntry } from "@/lib/api";
 import { PreviewPromptButton } from "@/components/prompt-preview-dialog";
 import { TagFilterInput } from "@/components/tag-filter-input";
+import { DirectivesRows } from "@/components/directives-rows";
 import type {
   ConsolidationStrategiesPreview,
   StrategyRulePreview,
@@ -85,7 +86,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { AlertCircle, Plus, Trash2, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { AlertCircle, Plus, Trash2, ChevronLeft, ChevronRight } from "lucide-react";
 import { IdChip } from "@/components/ui/facet-chip";
 import { Spinner } from "@/components/ui/spinner";
 import { Card } from "@/components/ui/card";
@@ -1261,6 +1262,7 @@ export function BankConfigView() {
             value={reflectEdits.disposition_empathy}
             onChange={(v) => setReflectEdits((prev) => ({ ...prev, disposition_empathy: v }))}
           />
+          {bankId && <DirectivesRows bankId={bankId} />}
         </ConfigSection>
 
         {/* Mental Models & Pages Section */}

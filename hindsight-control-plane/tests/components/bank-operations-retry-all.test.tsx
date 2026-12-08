@@ -68,9 +68,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+// Radix Select calls these, and jsdom has neither.
+Element.prototype.scrollIntoView ??= () => {};
+Element.prototype.hasPointerCapture ??= () => false;
+
 async function openFailedFilter() {
   render(<BankOperationsView />);
-  fireEvent.click(await screen.findByText("status.failed"));
+  fireEvent.keyDown(await screen.findByRole("combobox", { name: "table.status" }), {
+    key: "Enter",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: "status.failed" }));
   return screen.findByText(/action\.retryAll/);
 }
 

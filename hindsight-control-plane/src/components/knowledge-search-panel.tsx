@@ -47,6 +47,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 const DEFAULT_MAX_TOKENS = 4096; // the API's default
 const MAX_MAX_TOKENS = 1_000_000; // the API's limit
@@ -501,7 +502,7 @@ export function KnowledgeSearchPanel({ bankId }: { bankId: string }) {
 
       {!response && !searching && !error && (
         <div className="flex flex-col items-center px-6 py-12 text-center text-sm text-muted-foreground">
-          <Search className="mb-3 h-8 w-8" />
+          <FEATURE_ICONS.knowledgeSearch className="mb-3 h-8 w-8" />
           {t("idle")}
         </div>
       )}

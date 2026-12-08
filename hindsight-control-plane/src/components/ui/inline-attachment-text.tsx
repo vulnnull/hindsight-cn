@@ -18,7 +18,8 @@
  */
 
 import { useState } from "react";
-import { FileText, ImageOff } from "lucide-react";
+import { ImageOff } from "lucide-react";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 /** Matches an attachment placeholder and captures its short id. */
 const PLACEHOLDER_RE = /⟦hs-att:([0-9a-f]{12})⟧/g;
@@ -82,7 +83,7 @@ function FileCard({ bankId, attachment }: { bankId: string; attachment: Retained
       rel="noreferrer"
       className="inline-flex items-center gap-1.5 my-1.5 px-2 py-1 rounded border border-border bg-muted/40 hover:bg-muted transition-colors no-underline max-w-[280px] align-middle"
     >
-      <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <FEATURE_ICONS.documents className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0">
         <span className="block text-[11px] font-medium text-foreground truncate">{name}</span>
         {detail && (

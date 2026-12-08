@@ -8,12 +8,13 @@ import { bankRoute } from "@/lib/bank-url";
 import { Constellation } from "./constellation";
 import type { GraphData, GraphNode, GraphLink } from "./graph-data";
 import { Button } from "@/components/ui/button";
-import { Network, FileText, Layers, FilePlus, ArrowRight } from "lucide-react";
+import { FilePlus, ArrowRight } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { formatRelativeTime, formatAbsoluteDateTime } from "@/lib/relative-time";
 import { MemoryStoreCard, MemoriesActivityChart, type BankStats } from "./bank-stats-view";
 import { TreeRow } from "./pages-view";
 import { useFeatures } from "@/lib/features-context";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 const FALLBACK_COLOR = "#0074d9";
 // The dashboard constellation is a glanceable memory map, not the full graph
@@ -192,7 +193,7 @@ export function HomeView({
         <div className="lg:col-span-2 bg-card border border-border border-solid rounded-[16px] overflow-hidden flex flex-col lg:h-full">
           <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
             <div className="flex items-center gap-2">
-              <Network className="w-4 h-4 text-muted-foreground" />
+              <FEATURE_ICONS.constellation className="w-4 h-4 text-muted-foreground" />
               <h2 className="text-sm font-semibold text-foreground">{t("constellationTitle")}</h2>
             </div>
             <button
@@ -259,7 +260,7 @@ export function HomeView({
               </ul>
             ) : (
               <div className="px-4 py-8 text-center">
-                <Layers className="w-7 h-7 mx-auto mb-2 text-muted-foreground opacity-60" />
+                <FEATURE_ICONS.pages className="w-7 h-7 mx-auto mb-2 text-muted-foreground opacity-60" />
                 <p className="text-sm text-muted-foreground mb-3">{t("pagesEmpty")}</p>
                 <Button size="sm" onClick={() => onNavigate("pages")}>
                   <FilePlus className="w-4 h-4 mr-2" />
@@ -290,7 +291,7 @@ export function HomeView({
                       className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-muted text-left"
                     >
                       <span className="inline-flex items-center gap-1.5 min-w-0">
-                        <FileText className="w-3 h-3 text-muted-foreground flex-shrink-0" />
+                        <FEATURE_ICONS.documents className="w-3 h-3 text-muted-foreground flex-shrink-0" />
                         <span className="text-xs font-mono truncate" title={d.id}>
                           {d.id}
                         </span>

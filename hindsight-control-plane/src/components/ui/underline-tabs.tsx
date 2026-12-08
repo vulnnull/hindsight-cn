@@ -1,11 +1,14 @@
 "use client";
 
 import * as React from "react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface UnderlineTab<T extends string> {
   id: T;
   label: React.ReactNode;
+  /** Drawn before the label. */
+  icon?: LucideIcon;
   /** Shows a muted "Off" pill next to the label (feature disabled on this server). */
   off?: boolean;
 }
@@ -50,10 +53,11 @@ export function UnderlineTabs<T extends string>({
               aria-selected={active}
               onClick={() => onChange(tab.id)}
               className={cn(
-                "relative shrink-0 whitespace-nowrap px-3 py-3 text-sm font-semibold transition-all sm:px-6",
+                "relative inline-flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-3 text-sm font-semibold transition-all sm:px-6",
                 active ? "text-primary" : "text-muted-foreground hover:text-foreground"
               )}
             >
+              {tab.icon && <tab.icon className="h-4 w-4" />}
               {tab.label}
               {tab.off && (
                 <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">

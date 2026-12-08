@@ -20,21 +20,14 @@ import {
 import { FactType, FactTypeFilter } from "@/components/fact-type-filter";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Search,
-  Clock,
-  ChevronRight,
-  ChevronDown,
-  Database,
-  ArrowDown,
-  Calendar,
-} from "lucide-react";
+import { Search, Clock, ChevronRight, ChevronDown, ArrowDown, Calendar } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import JsonView from "react18-json-view";
 import "react18-json-view/src/style.css";
 import { MemoryDetailModal } from "./memory-detail-modal";
 import { AttachmentStrip, RetainedAttachment } from "@/components/ui/inline-attachment-text";
 import { EntityChip, TagChip } from "@/components/ui/facet-chip";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 type Budget = "low" | "mid" | "high";
 type TagsMatch = "any" | "all" | "any_strict" | "all_strict" | "exact";
@@ -290,7 +283,7 @@ export function SearchDebugView() {
     return (
       <Card className="border-dashed">
         <CardContent className="flex flex-col items-center justify-center py-16">
-          <Database className="h-12 w-12 text-muted-foreground mb-4" />
+          <FEATURE_ICONS.memoryBanks className="h-12 w-12 text-muted-foreground mb-4" />
           <h3 className="text-xl font-semibold mb-2">{t("noBankSelected")}</h3>
           <p className="text-muted-foreground">{t("noBankSelectedDescription")}</p>
         </CardContent>
@@ -557,7 +550,7 @@ export function SearchDebugView() {
                 <Card className="border-orange-500/30 bg-orange-500/5">
                   <CardHeader className="py-3">
                     <CardTitle className="text-base flex items-center gap-2">
-                      <Database className="h-4 w-4 text-orange-500" />
+                      <FEATURE_ICONS.observations className="h-4 w-4 text-orange-500" />
                       <span>Observations</span>
                       <span className="text-xs text-muted-foreground">({observations.length})</span>
                     </CardTitle>
@@ -587,7 +580,7 @@ export function SearchDebugView() {
                 {results.length === 0 && (!observations || observations.length === 0) ? (
                   <Card>
                     <CardContent className="flex flex-col items-center justify-center py-12">
-                      <Search className="h-12 w-12 text-muted-foreground mb-4" />
+                      <FEATURE_ICONS.memories className="h-12 w-12 text-muted-foreground mb-4" />
                       <p className="text-muted-foreground">{t("noMemoriesFound")}</p>
                     </CardContent>
                   </Card>
@@ -1317,7 +1310,7 @@ export function SearchDebugView() {
       {!loading && !results && (
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16">
-            <Search className="h-12 w-12 text-muted-foreground mb-4" />
+            <FEATURE_ICONS.recall className="h-12 w-12 text-muted-foreground mb-4" />
             <h3 className="text-lg font-semibold mb-2">{t("readyToRecall")}</h3>
             <p className="text-muted-foreground text-center max-w-md">
               {t("readyToRecallDescription")}

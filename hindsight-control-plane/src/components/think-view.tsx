@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/select";
 import { FactType, FactTypeFilter } from "@/components/fact-type-filter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Sparkles, Info, Tag, Clock, Database, Brain, MessageSquare, X, Play } from "lucide-react";
+import { Info, Clock, X, Play } from "lucide-react";
 import { AttachmentStrip } from "@/components/ui/inline-attachment-text";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -30,6 +30,7 @@ import { ResponseSchemaField } from "./response-schema-field";
 import { buildReflectTimeline, traceIterations, traceWallMs } from "@/lib/reflect-timeline";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 type TagsMatch = "any" | "all" | "any_strict" | "all_strict" | "exact";
 type ViewMode = "answer" | "trace" | "json";
@@ -212,7 +213,7 @@ export function ThinkView() {
     return (
       <Card className="border-dashed">
         <CardContent className="flex flex-col items-center justify-center py-16">
-          <Database className="h-12 w-12 text-muted-foreground mb-4" />
+          <FEATURE_ICONS.memoryBanks className="h-12 w-12 text-muted-foreground mb-4" />
           <h3 className="text-xl font-semibold mb-2">{t("noBankSelected")}</h3>
           <p className="text-muted-foreground">{t("noBankSelectedDescription")}</p>
         </CardContent>
@@ -227,7 +228,7 @@ export function ThinkView() {
         <CardContent className="pt-6">
           <div className="flex gap-3">
             <div className="flex-1 relative">
-              <Sparkles className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <FEATURE_ICONS.reflect className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 type="text"
                 value={query}
@@ -494,7 +495,7 @@ export function ThinkView() {
               <Card className="border-blue-200 dark:border-blue-800">
                 <CardHeader className="py-4">
                   <CardTitle className="flex items-center gap-2 text-base">
-                    <MessageSquare className="w-4 h-4" />
+                    <FEATURE_ICONS.directives className="w-4 h-4" />
                     {t("addDirectiveTitle")}
                   </CardTitle>
                   <CardDescription className="text-xs">
@@ -544,7 +545,7 @@ export function ThinkView() {
                 <Card className="border-emerald-200 dark:border-emerald-800">
                   <CardHeader className="bg-emerald-50 dark:bg-emerald-950 py-3">
                     <CardTitle className="flex items-center gap-2 text-base">
-                      <Brain className="w-4 h-4 text-emerald-600" />
+                      <FEATURE_ICONS.observations className="w-4 h-4 text-emerald-600" />
                       {t("observationsCreatedTitle", { count: result.observations_created.length })}
                     </CardTitle>
                     <CardDescription className="text-xs">
@@ -953,7 +954,7 @@ export function ThinkView() {
       {!loading && !result && (
         <Card className="border-dashed">
           <CardContent className="flex flex-col items-center justify-center py-16">
-            <Sparkles className="h-12 w-12 text-muted-foreground mb-4" />
+            <FEATURE_ICONS.reflect className="h-12 w-12 text-muted-foreground mb-4" />
             <h3 className="text-lg font-semibold mb-2">{t("readyToReflect")}</h3>
             <p className="text-muted-foreground text-center max-w-md">
               {t("readyToReflectDescription")}
@@ -971,7 +972,7 @@ export function ThinkView() {
           <div className="p-6">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-2">
-                <Brain className="w-5 h-5" />
+                <FEATURE_ICONS.observations className="w-5 h-5" />
                 <h2 className="text-lg font-semibold">{t("observationPanelTitle")}</h2>
               </div>
               <Button
@@ -1012,7 +1013,7 @@ export function ThinkView() {
                           key={tag}
                           className="text-xs px-2 py-0.5 rounded bg-muted text-muted-foreground flex items-center gap-1"
                         >
-                          <Tag className="w-2.5 h-2.5" />
+                          <FEATURE_ICONS.tags className="w-2.5 h-2.5" />
                           {tag}
                         </span>
                       ))}

@@ -1,8 +1,9 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { Brain, Check, Clock, X } from "lucide-react";
+import { Check, Clock, X } from "lucide-react";
 import type { LLMStep } from "@/lib/reflect-timeline";
+import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 const TONE_CLASS: Record<LLMStep["tone"], string> = {
   answer: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
@@ -30,7 +31,7 @@ export function ReflectLLMStep({
         {step.tone === "answer" ? (
           <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
         ) : step.tone === "check" ? (
-          <Brain className="w-3.5 h-3.5" />
+          <FEATURE_ICONS.llmRequests className="w-3.5 h-3.5" />
         ) : step.tone === "error" ? (
           <X className="w-3.5 h-3.5" strokeWidth={2.5} />
         ) : (
