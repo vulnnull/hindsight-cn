@@ -2114,7 +2114,9 @@ jobs:
             model: openai/gpt-oss-20b
             api_key_secret: GROQ_API_KEY
           - provider: bedrock
-            model: us.amazon.nova-2-lite-v1:0
+            # Was us.amazon.nova-2-lite-v1:0; swapped for Claude so Claude-only reply paths
+            # (#6671 reflect cache shape) run in CI — #6956 shipped because none did (#7076).
+            model: us.anthropic.claude-haiku-5-5
           - provider: litellmrouter
             model: gpt-6-luna
             # Single-deployment chain over OpenAI — verifies the Router-backed
