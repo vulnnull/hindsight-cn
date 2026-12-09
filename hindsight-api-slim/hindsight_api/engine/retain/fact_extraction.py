@@ -1912,7 +1912,7 @@ def build_chunk_prompt_parts(
     *,
     chunk: str,
     chunk_index: int = 0,
-    total_chunks: int = 1,
+    total_chunks: int | None = 1,
     event_date: datetime | None = None,
     context: str = "",
     metadata: dict[str, str] | None = None,
@@ -2052,10 +2052,39 @@ def _chunk_neighbours(limit: int, chunks: list[str], before: str, after: str) ->
     ]
 
 
+@dataclass(frozen=True)
+class _ChunkLabel:
+    index: int
+    total: int | None  # None: the document's chunk count is not known here
+
+
+def _chunk_labels(count: int, document_index: int | None, document_count: int | None) -> list[_ChunkLabel]:
+    """Each chunk's place in its document, as the prompt's "Chunk: i/n" line shows it.
+
+    A text that is one chunk already cut from a longer document (``document_index`` set) is
+    labelled with that place, not as a whole document (#7305). Should it be cut again here,
+    its pieces share the label: the extra cut does not move it within the document.
+    """
+    if document_index is None:
+        return [_ChunkLabel(i, count) for i in range(count)]
+    return [_ChunkLabel(document_index, document_count)] * count
+
+
+def _chunk_place(chunk_index: int, total_chunks: int | None) -> str:
+    """The chunk's place as the prompt shows it: "3/5", or "3 of a longer document".
+
+    The second is for a slice of an oversized document, whose total is not counted: its slices
+    are cut and retained one at a time, so none sees the whole (#7305).
+    """
+    if total_chunks is None:
+        return f"{chunk_index + 1} of a longer document"
+    return f"{chunk_index + 1}/{total_chunks}"
+
+
 def _build_user_message(
     chunk: str,
     chunk_index: int,
-    total_chunks: int,
+    total_chunks: int | None,
     event_date: datetime | None,
     context: str,
     metadata: dict[str, str] | None = None,
@@ -2153,7 +2182,7 @@ def _build_user_message(
 
     return f"""{mission_preamble}Extract facts from the following chunk.
 
-Chunk: {chunk_index + 1}/{total_chunks}
+Chunk: {_chunk_place(chunk_index, total_chunks)}
 Event Date: {event_date_str}
 Context: {sanitized_context}{metadata_section}{narrator_section}{attachment_section}{before_section}
 
@@ -2286,7 +2315,7 @@ def _coerce_fact_response(response: Any) -> dict[str, Any] | None:
 async def _extract_facts_from_chunk(
     chunk: str,
     chunk_index: int,
-    total_chunks: int,
+    total_chunks: int | None,
     event_date: datetime | None,
     context: str,
     llm_config: "AnyLLMProvider",
@@ -2747,7 +2776,7 @@ async def _extract_facts_from_chunk(
                 )
                 logger.error(
                     f"Fact extraction kept {len(chunk_facts)}/{len(raw_facts)} facts for chunk "
-                    f"{chunk_index + 1}/{total_chunks} after {outer_attempts} attempts{cause}"
+                    f"{_chunk_place(chunk_index, total_chunks)} after {outer_attempts} attempts{cause}"
                 )
 
             return chunk_facts, usage
@@ -2791,7 +2820,7 @@ async def _extract_facts_from_chunk(
 async def _extract_facts_with_auto_split(
     chunk: str,
     chunk_index: int,
-    total_chunks: int,
+    total_chunks: int | None,
     event_date: datetime | None,
     context: str,
     llm_config: AnyLLMProvider,
@@ -2856,7 +2885,7 @@ async def _extract_facts_with_auto_split(
         # Output exceeded token limits - split the chunk and retry. Conversation
         # chunks are JSON arrays, so preserve array/turn boundaries when possible.
         logger.warning(
-            f"Output too long for chunk {chunk_index + 1}/{total_chunks} "
+            f"Output too long for chunk {_chunk_place(chunk_index, total_chunks)} "
             f"({len(chunk)} chars). Splitting and retrying..."
         )
 
@@ -2866,7 +2895,7 @@ async def _extract_facts_with_auto_split(
             # no facts and reports success, losing the content silently (#6129, same
             # rule as #1833). The floor still stops the recursion (#3172).
             raise RuntimeError(
-                f"Fact extraction failed: the LLM reply for chunk {chunk_index + 1}/{total_chunks} "
+                f"Fact extraction failed: the LLM reply for chunk {_chunk_place(chunk_index, total_chunks)} "
                 f"({len(chunk)} chars) exceeded the output token limit and the chunk is too small "
                 f"to split further. The model may be producing a runaway reply."
             )
@@ -2940,6 +2969,8 @@ async def extract_facts_from_text(
     extraction_prompt: ExtractionPrompt | None = None,
     context_before: str = "",
     context_after: str = "",
+    document_chunk_index: int | None = None,
+    document_chunk_count: int | None = None,
 ) -> tuple[list[Fact], list[tuple[str, int]], TokenUsage]:
     """
     Extract semantic facts from conversational or narrative text using LLM.
@@ -3009,6 +3040,7 @@ async def extract_facts_from_text(
     # A chunk's neighbours are the text's own chunks; at the ends, what the caller says
     # surrounds this text (the streaming path hands each chunk in alone, with its neighbours).
     neighbours = _chunk_neighbours(config.retain_chunk_context_tokens, chunks, context_before, context_after)
+    labels = _chunk_labels(len(chunks), document_chunk_index, document_chunk_count)
 
     # Transient LLM failures (timeouts, rate limits) are already retried inside
     # the provider's inner loop.  Content-quality retries (malformed facts) are
@@ -3018,8 +3050,8 @@ async def extract_facts_from_text(
     tasks = [
         _extract_facts_with_auto_split(
             chunk=chunk,
-            chunk_index=i,
-            total_chunks=len(chunks),
+            chunk_index=labels[i].index,
+            total_chunks=labels[i].total,
             event_date=event_date,
             context=context,
             llm_config=llm_config,
@@ -3282,6 +3314,7 @@ async def extract_facts_from_contents_batch_api(
         neighbours = _chunk_neighbours(
             config.retain_chunk_context_tokens, chunks, item.context_before, item.context_after
         )
+        labels = _chunk_labels(len(chunks), item.document_chunk_index, item.document_chunk_count)
         for chunk_index_in_content, chunk in enumerate(chunks):
             all_chunks_info.append((chunk, content_index, chunk_index_in_content, item.event_date, item.context))
 
@@ -3291,8 +3324,8 @@ async def extract_facts_from_contents_batch_api(
             # Build user message using helper function
             user_message = _build_user_message(
                 chunk,
-                chunk_index_in_content,
-                len(chunks),
+                labels[chunk_index_in_content].index,
+                labels[chunk_index_in_content].total,
                 item.event_date,
                 item.context,
                 item.metadata or None,
@@ -3875,6 +3908,8 @@ async def extract_facts_from_contents(
             extraction_prompt=extraction_prompt,
             context_before=item.context_before,
             context_after=item.context_after,
+            document_chunk_index=item.document_chunk_index,
+            document_chunk_count=item.document_chunk_count,
         )
         fact_extraction_tasks.append(task)
 

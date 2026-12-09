@@ -11,6 +11,7 @@ import json
 import logging
 import time
 import uuid
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
@@ -3042,6 +3043,17 @@ async def _streaming_retain_batch(
     # attribution, so texts from different banks must not share a request.
     coalescing_embedder = CoalescingEmbedder(embeddings_model)
 
+    # Each chunk's place in its own content item, for the prompt's "Chunk: i/n" line (#7305).
+    # A slice of an oversized document (`full_document_body` set) continues the document's numbering
+    # from `chunk_index_offset`, but its total is unknown: the slices are cut one at a time.
+    is_slice = full_document_body is not None
+    content_chunk_count: Counter[int] = Counter(chunk_to_content)
+    seen_per_content: Counter[int] = Counter()
+    chunk_position: list[int] = []
+    for content_idx in chunk_to_content:
+        chunk_position.append(seen_per_content[content_idx] + (chunk_index_offset if is_slice else 0))
+        seen_per_content[content_idx] += 1
+
     # ---- LLM Producer ----
     # Fires all chunk extractions as concurrent tasks (bounded by the LLM
     # semaphore inside fact_extraction to 32 concurrent).  As each completes
@@ -3066,6 +3078,8 @@ async def _streaming_retain_batch(
                 observation_scopes=source.observation_scopes,
                 context_before=before,
                 context_after=after,
+                document_chunk_index=chunk_position[global_idx],
+                document_chunk_count=None if is_slice else content_chunk_count[chunk_to_content[global_idx]],
             )
             # Attribute this chunk's extraction LLM call to its document, so the
             # trace row carries document_id (a document accrues one such trace
@@ -5205,6 +5219,10 @@ def _build_delta_contents(
             # Unchanged neighbours too: an appended reply must see the turn it answers (#6645).
             context_before=new_chunks_with_contents.get(original_chunk_idx - 1, ""),
             context_after=new_chunks_with_contents.get(original_chunk_idx + 1, ""),
+            document_chunk_index=original_chunk_idx,
+            # The highest index, not the map's size: a frozen append reads only the document's last
+            # stored chunks, so the map can hold fewer entries than the document has chunks.
+            document_chunk_count=max(new_chunks_with_contents) + 1,
         )
         delta_contents.append(delta_content)
         delta_chunk_map[len(delta_contents) - 1] = original_chunk_idx
