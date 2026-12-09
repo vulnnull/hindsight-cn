@@ -76,6 +76,7 @@ The 45 bundled patterns cover the categories below.
 | `google_oauth_token` | `ya29.<token>` |
 | `xai_key` | `xai-...` |
 | `groq_key` | `gsk_...` |
+| `hindsight_key` | `hsk_...` (Hindsight API keys) |
 | `huggingface_token` | `hf_...` |
 | `replicate_token` | `r8_...` |
 | `perplexity_key` | `pplx-...` |
