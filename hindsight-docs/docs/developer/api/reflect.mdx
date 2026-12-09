@@ -72,7 +72,7 @@ Controls how thoroughly the agent explores the memory bank before answering. Acc
 
 ### max_tokens
 
-Limits the length of the final generated response. Defaults to `4096`. This does not affect how much the agent can retrieve during the agentic loop — only the final answer length.
+Limits the length of the final generated response. Defaults to `4096`. An answer that runs over is shortened by one more LLM call, which is given the question so it keeps what was asked. This does not affect how much the agent can retrieve during the agentic loop — only the final answer length.
 
 ### response_schema
 

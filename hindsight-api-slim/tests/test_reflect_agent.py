@@ -604,6 +604,8 @@ class TestReflectAgentMocked:
         assert all(call.kwargs["temperature"] == 0.17 for call in mock_llm.call_with_tools.await_args_list)
         rewrite_user_msg = mock_llm.call.await_args.kwargs["messages"][1]["content"]
         assert "Target budget: 8 tokens" in rewrite_user_msg
+        # What to keep depends on what was asked, so the rewrite sees the question (#7247).
+        assert "Question:\ntest query\n\nText to rewrite:" in rewrite_user_msg
         assert result.usage.total_tokens == 150
         assert result.llm_trace[-1].scope == "final_rewrite"
 
@@ -661,6 +663,8 @@ class TestReflectAgentMocked:
         assert mock_llm.call.await_count == 2
         rewrite_user_msg = mock_llm.call.await_args.kwargs["messages"][1]["content"]
         assert "Target budget: 8 tokens" in rewrite_user_msg
+        # What to keep depends on what was asked, so the rewrite sees the question (#7247).
+        assert "Question:\ntest query\n\nText to rewrite:" in rewrite_user_msg
         # Uncapped transport on the rewrite as well -- the budget is a prompt target (#3365).
         assert mock_llm.call.await_args.kwargs["max_completion_tokens"] is None
         assert mock_llm.call.await_args.kwargs["temperature"] == 0.17
@@ -2215,6 +2219,8 @@ class TestOverBudgetDocumentTrim:
 
         assert result.text == "## Ops\n\nShort."
         assert mock_llm.call.await_count == 1
+        # A page's trim sees the question too (#7247).
+        assert "Question:\nq\n\nDocument to shorten:" in mock_llm.call.await_args.kwargs["messages"][1]["content"]
 
 
 class TestContextOverflowHelpers:
@@ -3745,6 +3751,7 @@ async def test_done_with_malformed_id_fields_keeps_the_answer():
         reflect_id="r",
         directives_applied=[],
         presenter=ToolResultPresenter(),
+        query="q",
     )
 
     assert result.text == "The answer."
