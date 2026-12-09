@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useTranslations } from "next-intl";
 import { client } from "@/lib/api";
+import { formatLocalDate } from "@/lib/relative-time";
 import { useBank } from "@/lib/bank-context";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
@@ -314,10 +315,7 @@ export function EntitiesView() {
               heatLegendLabel={recencyLookup ? t("heatLegendLabel") : undefined}
               heatLegendEndpoints={
                 recencyLookup
-                  ? [
-                      new Date(recencyLookup.minT).toISOString().slice(0, 10),
-                      new Date(recencyLookup.maxT).toISOString().slice(0, 10),
-                    ]
+                  ? [formatLocalDate(recencyLookup.minT), formatLocalDate(recencyLookup.maxT)]
                   : undefined
               }
               sizeLegendLabel={t("sizeLegendLabel")}

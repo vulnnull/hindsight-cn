@@ -13,6 +13,7 @@ import {
   storeGraph,
 } from "@/lib/graph-cache";
 import { useBank } from "@/lib/bank-context";
+import { formatLocalDate } from "@/lib/relative-time";
 import {
   AppliedMemoryFilters,
   hasActiveMemoryFilters,
@@ -947,10 +948,7 @@ export function DataView({
                   }
                   heatLegendEndpoints={
                     !(factType === "observation" && groupByScope) && recencyLookup
-                      ? [
-                          new Date(recencyLookup.minT).toISOString().slice(0, 10),
-                          new Date(recencyLookup.maxT).toISOString().slice(0, 10),
-                        ]
+                      ? [formatLocalDate(recencyLookup.minT), formatLocalDate(recencyLookup.maxT)]
                       : undefined
                   }
                 />

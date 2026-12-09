@@ -5,6 +5,7 @@
  */
 import type { StatsSummary } from "./api";
 import type { MemoryMap } from "./memory-map";
+import { formatLocalDate } from "./relative-time";
 
 /** One bank's year: its display name and its stats summary for the year. */
 export interface BankYear {
@@ -123,10 +124,6 @@ export function yearRange(year: number): { start: Date; end: Date } {
   return { start: new Date(year, 0, 1), end: new Date(year + 1, 0, 1) };
 }
 
-function dayKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 function rank(counts: Map<string, number>, n: number): Ranked[] {
   return [...counts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -223,7 +220,7 @@ export function computeWrapped(year: number, banks: BankYear[]): WrappedStats {
       observations += h.observation;
       add(bankTotals, summary.bank_id, n);
       bankNames.set(summary.bank_id, name);
-      add(days, dayKey(d), n);
+      add(days, formatLocalDate(d), n);
       hours[d.getHours()] += n;
       bars[d.getMonth()] += n;
     }
@@ -250,7 +247,7 @@ export function computeWrapped(year: number, banks: BankYear[]): WrappedStats {
   let longestStreak = 0;
   let run = 0;
   for (const d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
-    run = days.has(dayKey(d)) ? run + 1 : 0;
+    run = days.has(formatLocalDate(d)) ? run + 1 : 0;
     longestStreak = Math.max(longestStreak, run);
   }
 
