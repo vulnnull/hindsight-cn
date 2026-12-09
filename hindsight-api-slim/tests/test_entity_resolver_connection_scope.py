@@ -72,6 +72,8 @@ async def test_resolution_computes_with_no_connection_held(monkeypatch, entity_l
     async def fetch(sql, *args):
         if "entity_cooccurrences" in sql:
             return [{"entity_id_1": "00000000-0000-0000-0000-000000000000", "entity_id_2": "x"}]
+        if "= LOWER(q.query_text)" in sql:
+            return []  # no exact-name hit, so both names go on to the fuzzy probe
         # Only "Acme Corporation" has look-alikes in the bank, so it is scored and the other
         # name takes the INSERT path. "full" passes no texts: it loads the whole bank.
         texts = args[1] if len(args) > 1 else ["Acme Corporation"]
