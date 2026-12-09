@@ -21,7 +21,12 @@ vi.mock("@/lib/api", () => ({ client: api }));
 
 const { DirectivesRows } = await import("@/components/directives-rows");
 
-const POLICY = { id: "d1", name: "Competitor policy", content: "Never name rivals.", tags: ["sales"] };
+const POLICY = {
+  id: "d1",
+  name: "Competitor policy",
+  content: "Never name rivals.",
+  tags: ["sales"],
+};
 
 beforeEach(() => {
   api.listAllDirectives.mockResolvedValue([POLICY]);
@@ -43,7 +48,12 @@ describe("DirectivesRows", () => {
   });
 
   it("creates a directive and shows it without a reload", async () => {
-    api.createDirective.mockResolvedValue({ id: "d2", name: "Cite", content: "Say the source.", tags: [] });
+    api.createDirective.mockResolvedValue({
+      id: "d2",
+      name: "Cite",
+      content: "Say the source.",
+      tags: [],
+    });
     render(<DirectivesRows bankId="agents" />);
     await screen.findByText("Competitor policy");
 

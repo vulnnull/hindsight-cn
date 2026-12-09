@@ -88,7 +88,11 @@ describe("KnowledgeAddDocumentDialog upload", () => {
   it("sends the picked files in one request, so they become one operation", async () => {
     const upload = vi
       .spyOn(knowledgeBanks, "uploadKnowledgeFiles")
-      .mockResolvedValue({ document_ids: ["a", "b", "c"], operation_ids: ["op"], unchanged_document_ids: [] });
+      .mockResolvedValue({
+        document_ids: ["a", "b", "c"],
+        operation_ids: ["op"],
+        unchanged_document_ids: [],
+      });
     const files = ["a.pdf", "b.png", "c.txt"].map((n) => new File(["x"], n));
     render(
       <KnowledgeAddDocumentDialog
@@ -103,7 +107,11 @@ describe("KnowledgeAddDocumentDialog upload", () => {
     fireEvent.click(screen.getByText("uploadFiles"));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("uploaded"));
     expect(upload).toHaveBeenCalledTimes(1);
-    expect((upload.mock.calls[0][1] as File[]).map((f) => f.name)).toEqual(["a.pdf", "b.png", "c.txt"]);
+    expect((upload.mock.calls[0][1] as File[]).map((f) => f.name)).toEqual([
+      "a.pdf",
+      "b.png",
+      "c.txt",
+    ]);
   });
 
   it("labels the button without a count until a file is picked", () => {
@@ -117,7 +125,9 @@ describe("KnowledgeAddDocumentDialog upload", () => {
         onWritten={() => {}}
       />
     );
-    expect((screen.getByRole("button", { name: "tabUploadFiles" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "tabUploadFiles" }) as HTMLButtonElement).disabled
+    ).toBe(true);
     expect(screen.queryByText("uploadFiles")).toBeNull();
   });
 });

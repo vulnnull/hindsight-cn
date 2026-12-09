@@ -1238,26 +1238,29 @@ export function TimelineView({
   // Newest first by default, like `memories/list?order=desc`: the timeline used to be
   // oldest-first only, which put today's memories on the last page (#5475).
   const [newestFirst, setNewestFirst] = useState(true);
+  // Which date places a row. `mentioned_at` is set on almost every memory; `occurred_start`
+  // only when the content names an event time, so plotting by it alone hid most rows (#7248).
+  const [basis, setBasis] = useState<"mentioned_at" | "occurred_start">("mentioned_at");
   const [currentIndex, setCurrentIndex] = useState(0);
   const timelineRef = useRef<HTMLDivElement>(null);
 
-  // Filter and sort items that have occurred_start dates (using filtered data)
+  // Filter and sort items that have a date on the chosen basis (using filtered data)
   const { sortedItems, itemsWithoutDates } = useMemo(() => {
     if (!filteredRows || filteredRows.length === 0)
       return { sortedItems: [], itemsWithoutDates: [] };
 
     const withDates = filteredRows
-      .filter((row: any) => row.occurred_start)
+      .filter((row: any) => row[basis])
       .sort((a: any, b: any) => {
-        const dateA = new Date(a.occurred_start).getTime();
-        const dateB = new Date(b.occurred_start).getTime();
+        const dateA = new Date(a[basis]).getTime();
+        const dateB = new Date(b[basis]).getTime();
         return newestFirst ? dateB - dateA : dateA - dateB;
       });
 
-    const withoutDates = filteredRows.filter((row: any) => !row.occurred_start);
+    const withoutDates = filteredRows.filter((row: any) => !row[basis]);
 
     return { sortedItems: withDates, itemsWithoutDates: withoutDates };
-  }, [filteredRows, newestFirst]);
+  }, [filteredRows, newestFirst, basis]);
 
   // Group items by granularity
   const timelineGroups = useMemo(() => {
@@ -1304,7 +1307,7 @@ export function TimelineView({
 
     const groups: { [key: string]: { items: any[]; date: Date } } = {};
     sortedItems.forEach((row: any) => {
-      const date = new Date(row.occurred_start);
+      const date = new Date(row[basis]);
       const key = getGroupKey(date);
       if (!groups[key]) {
         // For week, parse the start date from key
@@ -1328,15 +1331,15 @@ export function TimelineView({
         items,
         date,
       }));
-  }, [sortedItems, granularity]);
+  }, [sortedItems, granularity, basis]);
 
   // Get date range info
   const dateRange = useMemo(() => {
     if (sortedItems.length === 0) return null;
-    const first = new Date(sortedItems[0].occurred_start);
-    const last = new Date(sortedItems[sortedItems.length - 1].occurred_start);
+    const first = new Date(sortedItems[0][basis]);
+    const last = new Date(sortedItems[sortedItems.length - 1][basis]);
     return { first, last };
-  }, [sortedItems]);
+  }, [sortedItems, basis]);
 
   // Navigation
   const scrollToGroup = (index: number) => {
@@ -1362,19 +1365,40 @@ export function TimelineView({
     }
   };
 
+  const basisSelect = (
+    <Select
+      value={basis}
+      onValueChange={(v) => {
+        setBasis(v as typeof basis);
+        setCurrentIndex(0);
+      }}
+    >
+      <SelectTrigger className="h-7 w-36 mr-2 text-[10px]" aria-label={t("timelineDateBasis")}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="mentioned_at">{t("mentioned")}</SelectItem>
+        <SelectItem value="occurred_start">{t("occurredStart")}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+  const basisLabel =
+    basis === "mentioned_at" ? t("recencyBasisMentioned") : t("recencyBasisOccurredStart");
+
   if (sortedItems.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12">
         <FEATURE_ICONS.timeline className="w-12 h-12 text-muted-foreground mb-3" />
         <div className="text-base font-medium text-foreground mb-1">{t("noTimelineData")}</div>
-        <div className="text-xs text-muted-foreground text-center max-w-md">
-          {t("noTimelineDataDescription")}
+        <div className="text-xs text-muted-foreground text-center max-w-md mb-3">
+          {t("noTimelineDataDescription", { basis: basisLabel })}
           {itemsWithoutDates.length > 0 && (
             <span className="block mt-1">
               {t("memoriesWithoutDatesInTable", { count: itemsWithoutDates.length })}
             </span>
           )}
         </div>
+        {basisSelect}
       </div>
     );
   }
@@ -1402,7 +1426,7 @@ export function TimelineView({
       {/* Timeline */}
       <div>
         {/* Controls */}
-        <div className="flex items-center justify-between mb-3 gap-4">
+        <div className="flex items-center justify-between flex-wrap mb-3 gap-x-4 gap-y-2">
           <div className="text-xs text-muted-foreground">
             <span>{t("timelineMemoriesCount", { count: sortedItems.length })}</span>
             {dateRange && (
@@ -1415,7 +1439,8 @@ export function TimelineView({
               ` ${t("timelineWithoutDates", { count: itemsWithoutDates.length })}`}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
+            {basisSelect}
             {/* Sort order */}
             <Button
               variant="secondary"
@@ -1543,10 +1568,10 @@ export function TimelineView({
                     {/* Date & Time */}
                     <div className="w-[60px] text-right pr-3 pt-1 flex-shrink-0">
                       <div className="text-[10px] text-muted-foreground">
-                        {formatDateTime(item.occurred_start).date}
+                        {formatDateTime(item[basis]).date}
                       </div>
                       <div className="text-[9px] text-muted-foreground/70">
-                        {formatDateTime(item.occurred_start).time}
+                        {formatDateTime(item[basis]).time}
                       </div>
                     </div>
 

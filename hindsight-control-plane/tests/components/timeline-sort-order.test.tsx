@@ -19,15 +19,31 @@ import { TimelineView } from "@/components/data-view";
 afterEach(cleanup);
 
 const rows = [
-  { id: "a", text: "january memory", occurred_start: "2026-01-12T09:00:00Z" },
-  { id: "c", text: "october memory", occurred_start: "2026-10-14T15:00:00Z" },
-  { id: "b", text: "may memory", occurred_start: "2026-05-21T18:00:00Z" },
-  { id: "b2", text: "late may memory", occurred_start: "2026-05-28T18:00:00Z" },
+  { id: "a", text: "january memory", mentioned_at: "2026-01-12T09:00:00Z" },
+  { id: "c", text: "october memory", mentioned_at: "2026-10-14T15:00:00Z" },
+  { id: "b", text: "may memory", mentioned_at: "2026-05-21T18:00:00Z" },
+  { id: "b2", text: "late may memory", mentioned_at: "2026-05-28T18:00:00Z" },
 ];
 
 function shownOrder(): string[] {
   return screen.getAllByText(/memory$/).map((el) => el.textContent ?? "");
 }
+
+describe("TimelineView date basis (#7248)", () => {
+  it("places rows by mentioned_at by default and counts rows without one", () => {
+    const onlyOccurred = {
+      id: "x",
+      text: "undated memory",
+      occurred_start: "2026-03-01T00:00:00Z",
+    };
+    render(
+      <TimelineView data={null} filteredRows={[...rows, onlyOccurred]} onMemoryClick={() => {}} />
+    );
+    expect(shownOrder()).not.toContain("undated memory");
+    expect(shownOrder()).toHaveLength(4);
+    expect(screen.getByText(/timelineWithoutDates/)).toBeTruthy();
+  });
+});
 
 describe("TimelineView sort order", () => {
   it("opens newest first, then flips to oldest first", () => {

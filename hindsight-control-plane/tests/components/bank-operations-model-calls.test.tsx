@@ -34,7 +34,13 @@ const getOperationStatus = vi.fn(async () => ({
   error_message: null,
   result_metadata: { is_parent: true },
   child_operations: [
-    { operation_id: "op-child", status: "completed", sub_batch_index: 0, items_count: 1, error_message: null },
+    {
+      operation_id: "op-child",
+      status: "completed",
+      sub_batch_index: 0,
+      items_count: 1,
+      error_message: null,
+    },
   ],
 }));
 

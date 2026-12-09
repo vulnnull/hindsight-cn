@@ -20,13 +20,41 @@ const past = "2020-01-01T00:00:00Z";
 
 describe("NextRefresh with a refresh in flight", () => {
   it.each([
-    ["scheduled, never failed", { running: false, retry: false, nextAttemptAt: future() }, "nextRefreshQueued:in 1 hour"],
-    ["waiting for a worker", { running: false, retry: false, nextAttemptAt: null }, "nextRefreshQueuedSoon"],
-    ["past its time, never failed", { running: false, retry: false, nextAttemptAt: past }, "nextRefreshQueuedSoon"],
-    ["first attempt running", { running: true, retry: false, nextAttemptAt: null }, "nextRefreshRunning"],
-    ["waiting to retry", { running: false, retry: true, nextAttemptAt: future() }, "nextRefreshRetrying:in 1 hour"],
-    ["retry due now", { running: false, retry: true, nextAttemptAt: null }, "nextRefreshRetryingSoon"],
-    ["retry running", { running: true, retry: true, nextAttemptAt: null }, "nextRefreshRetryingNow"],
+    [
+      "scheduled, never failed",
+      { running: false, retry: false, nextAttemptAt: future() },
+      "nextRefreshQueued:in 1 hour",
+    ],
+    [
+      "waiting for a worker",
+      { running: false, retry: false, nextAttemptAt: null },
+      "nextRefreshQueuedSoon",
+    ],
+    [
+      "past its time, never failed",
+      { running: false, retry: false, nextAttemptAt: past },
+      "nextRefreshQueuedSoon",
+    ],
+    [
+      "first attempt running",
+      { running: true, retry: false, nextAttemptAt: null },
+      "nextRefreshRunning",
+    ],
+    [
+      "waiting to retry",
+      { running: false, retry: true, nextAttemptAt: future() },
+      "nextRefreshRetrying:in 1 hour",
+    ],
+    [
+      "retry due now",
+      { running: false, retry: true, nextAttemptAt: null },
+      "nextRefreshRetryingSoon",
+    ],
+    [
+      "retry running",
+      { running: true, retry: true, nextAttemptAt: null },
+      "nextRefreshRetryingNow",
+    ],
   ])("%s", (_name, attempt, text) => {
     render(<NextRefresh trigger={{ refresh_after_consolidation: true }} attempt={attempt} />);
     expect(screen.getByText(text)).toBeTruthy();

@@ -29,7 +29,7 @@ import { MentalModelDetailModal } from "./mental-model-detail-modal";
 import { ResponseSchemaField } from "./response-schema-field";
 import { buildReflectTimeline, traceIterations, traceWallMs } from "@/lib/reflect-timeline";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { REMARK_PLUGINS } from "@/components/compact-markdown";
 import { FEATURE_ICONS } from "@/lib/feature-icons";
 
 type TagsMatch = "any" | "all" | "any_strict" | "all_strict" | "exact";
@@ -468,7 +468,7 @@ export function ThinkView() {
                 <CardContent>
                   <div className="reflect-answer prose prose-base max-w-none dark:prose-invert prose-headings:font-semibold prose-h1:text-2xl prose-h2:text-xl prose-h3:text-lg">
                     <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
+                      remarkPlugins={REMARK_PLUGINS}
                       components={{ table: ReflectMarkdownTable }}
                     >
                       {result.text}
@@ -997,7 +997,7 @@ export function ThinkView() {
                     {t("observationTextField")}
                   </h3>
                   <div className="mt-1 prose prose-sm max-w-none dark:prose-invert">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>
                       {fullObservation?.text || selectedObservation.text}
                     </ReactMarkdown>
                   </div>

@@ -19,7 +19,10 @@ vi.mock("@/lib/bank-context", () => ({
 const toastSuccess = vi.fn();
 const toastError = vi.fn();
 vi.mock("sonner", () => ({
-  toast: { success: (...a: unknown[]) => toastSuccess(...a), error: (...a: unknown[]) => toastError(...a) },
+  toast: {
+    success: (...a: unknown[]) => toastSuccess(...a),
+    error: (...a: unknown[]) => toastError(...a),
+  },
 }));
 
 const listOperations = vi.fn();
@@ -59,7 +62,9 @@ const FAILED = [
 
 beforeEach(() => {
   listOperations.mockImplementation(async (_bank: string, opts: { status?: string }) =>
-    opts.status === "failed" ? { operations: FAILED, total: FAILED.length } : { operations: [], total: 0 }
+    opts.status === "failed"
+      ? { operations: FAILED, total: FAILED.length }
+      : { operations: [], total: 0 }
   );
 });
 
