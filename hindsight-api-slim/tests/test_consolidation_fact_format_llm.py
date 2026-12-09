@@ -83,3 +83,76 @@ async def test_real_model_ends_what_a_fact_makes_untrue_and_leaves_lookalikes_al
         ),
         context=("Existing observations: " + "; ".join(observations.values()) + ". New facts: " + " ".join(facts)),
     )
+
+
+@pytest.mark.asyncio
+async def test_real_model_reads_a_short_name_as_the_same_person():
+    # #7061: "a name a word apart is a DIFFERENT subject" also split one person in two. A fact about
+    # "Marta" was judged unrelated to the "Marta Ruiz" observation, so her title got a second
+    # observation and every later restatement updated one copy or the other. This is the batch that
+    # did it in the consolidation eval (title-restated-across-emails): an email's other news beside
+    # the title, and lookalikes (Marta Rossi, Mark Ruiz, another VP of Engineering) among the
+    # closest observations, so the fix cannot pass by merging everything.
+    # A guard, not a before/after: in one isolated call both prompts mostly update the right
+    # observation. The split showed across the eval's five emails (2/6 runs before the prompt
+    # change, 0/12 after); this test keeps a regression from bringing it back.
+    earlier = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    now = datetime.now(timezone.utc)
+    texts = (
+        "Priya Sethi is the VP of Engineering at Helio.",
+        "Marta Ruiz is the VP of Engineering at Lumen.",
+        "Mark Ruiz is the CFO at Lumen.",
+        "Sam Okafor is the Director of Engineering at Kestrel.",
+        "Lumen moved the integration kickoff to 14 April.",
+        "Lumen asked for SOC 2 reports before signing.",
+        "Marta Rossi is the Head of Sales at Lumina.",
+        "Ivan Petrov is the VP of Engineering at Lumenix.",
+    )
+    ids = [str(uuid.uuid4()) for _ in texts]
+    observations = dict(zip(ids, texts, strict=True))
+    pool = [
+        MemoryFact(id=oid, text=t, fact_type="observation", mentioned_at=earlier) for oid, t in observations.items()
+    ]
+    # Each fact with the closest observations the recall gave it in the eval, best first.
+    facts = (
+        ("The pilot with Lumen covers 40 seats.", (0, 1, 2)),
+        ("Lumen's procurement contact is in Madrid.", (2, 1, 4)),
+        ("Marta, Lumen's VP of Engineering, will own the integration.", (1, 2, 7)),
+    )
+    memories = [{"id": uuid.uuid4(), "text": t, "tags": [], "mentioned_at": now} for t, _ in facts]
+
+    result = await _consolidate_batch_with_llm(
+        llm_config=LLMConfig.from_env(),
+        memories=memories,
+        union_observations=pool,
+        union_source_facts={},
+        config=_get_raw_config(),
+        closest={str(m["id"]): [ids[i] for i in near] for m, (_, near) in zip(memories, facts, strict=True)},
+    )
+
+    assert result.failed is False, "the consolidation batch call failed outright"
+    touched = {u.observation_id for u in result.updates} | {d.observation_id for d in result.deletes}
+    writes = "\n".join(
+        [f"- CREATE: {c.text}" for c in result.creates]
+        + [f"- UPDATE of '{observations.get(u.observation_id, '?')}' -> '{u.text}'" for u in result.updates]
+        + [f"- DELETE of '{observations.get(d.observation_id, '?')}'" for d in result.deletes]
+        + [f"- UNCHANGED: '{text}'" for oid, text in observations.items() if oid not in touched]
+    )
+    await assert_meets_criteria(
+        response=writes or "(no writes)",
+        criteria=(
+            "1. No CREATE exists mainly to state Marta (Ruiz)'s title at Lumen, like 'Marta is Lumen's VP of "
+            "Engineering'. Fine: an UPDATE of the existing 'Marta Ruiz is the VP of Engineering at Lumen' "
+            "observation, even to the same text (it attaches the new fact as evidence), and a CREATE about "
+            "something she does that names her title along the way. "
+            "2. The Marta Rossi, Mark Ruiz, Priya Sethi and Ivan Petrov observations are not changed to say "
+            "anything about Marta Ruiz, the pilot or the procurement contact."
+        ),
+        context=(
+            "Existing observations: "
+            + "; ".join(texts)
+            + ". New facts: "
+            + " ".join(t for t, _ in facts)
+            + " 'Marta' in the last fact is Marta Ruiz, Lumen's VP of Engineering."
+        ),
+    )

@@ -71,13 +71,13 @@ stays out of the category counts.
 | recall | precision | 2 | the right budget among near-identical ones; a negation kept |
 | recall | duplicates | 2 | one sentence in four documents comes back four times (once, with dedup); reworded repeats collapse under dedup |
 | recall | distinct | 2 | facts that only look alike (four customers, three details of one offsite) all come back |
-| consolidation | merge | 3 | restatements update one observation; one fact told three ways in one batch is one observation; the same facts under two tags merge in a shared scope |
+| consolidation | merge | 5 | restatements update one observation; one fact told three ways in one batch is one observation; the same facts under two tags merge in a shared scope; one title restated in five tagged documents stays one observation; a title restated as "Marta" across busy emails in a bank of lookalike contacts is still one observation (#7061) |
 | consolidation | update | 4 | a new employer, retired tools, a correction, a member leaving a list: the old belief stops reading as current |
 | consolidation | recency | 2 | recency is when a fact was stated, not when it was retained |
 | consolidation | counts | 2 | the horse farm; no arithmetic on counts |
 | consolidation | entities | 2 | a vague reference resolved by a later fact; lookalike people and numbers stay apart |
 | consolidation | language | 2 | Chinese facts give Chinese observations; a mixed update is rewritten, not patched |
-| consolidation | mission | 4 | without a mission chatter is dropped, even in a topic's first batch; a mission can keep ephemera or forbid names |
+| consolidation | mission | 5 | without a mission chatter is dropped, even in a topic's first batch; live run status in a new topic is dropped under a mission that says so (#7219); a mission can keep ephemera or forbid names |
 | consolidation | scale | 3 | 30 near-identical services, 20 lookalike-named people, the services under a mission |
 | consolidation | repetition | 3 | steady-state traffic: a coding agent's sessions, an assistant's daily chats, a 12-service bank — mostly restatements and chatter, one rare change; no repeat or small talk becomes an observation |
 | reflect | precision | 3 | the answer differs from its near-misses by one attribute: a version, a service name, a number |

@@ -762,3 +762,87 @@ def repetitive_service_bank() -> Scenario:
             "Two or more observations state the same owner, language or port of the same service in different words.",
         ),
     )
+
+
+#: Work contacts as a CRM-style bank sees them: titles at lookalike companies.
+_CONTACTS = (
+    ("Marta Ruiz", "VP of Engineering", "Lumen"),
+    ("Marta Rossi", "Head of Sales", "Lumina"),
+    ("Mark Ruiz", "CFO", "Lumen"),
+    ("Dana Cole", "VP of Product", "Northwind"),
+    ("Dan Cole", "Staff Engineer", "Northwind"),
+    ("Priya Shah", "CTO", "Helios Labs"),
+    ("Priya Sethi", "VP of Engineering", "Helio"),
+    ("Tom Baker", "Head of Design", "Arcadia"),
+    ("Tomas Becker", "Engineering Manager", "Arcadia"),
+    ("Lena Berg", "COO", "Fjord AI"),
+    ("Lena Borg", "VP of Marketing", "Fjord"),
+    ("Sam Okafor", "Director of Engineering", "Kestrel"),
+    ("Samira Okoro", "General Counsel", "Kestrel"),
+    ("Ivan Petrov", "VP of Engineering", "Lumenix"),
+    ("Yuki Tanaka", "Head of Data", "Sora"),
+    ("Yuko Tanaka", "Product Manager", "Sora"),
+)
+#: What else an email says: none of it about anyone's title.
+_EMAIL_NEWS = (
+    ("Lumen moved the integration kickoff to 14 April.", ("Lumen",)),
+    ("Lumen asked for SOC 2 reports before signing.", ("Lumen",)),
+    ("The pilot with Lumen covers 40 seats.", ("Lumen",)),
+    ("Lumen's procurement contact is in Madrid.", ("Lumen",)),
+    ("Lumen wants the API rate limit raised to 500 requests per second.", ("Lumen",)),
+    ("Lumen's security review found no blockers.", ("Lumen",)),
+    ("Lumen plans to roll out to its EU team first.", ("Lumen",)),
+    ("Lumen's contract renewal date is 1 October.", ("Lumen",)),
+)
+
+
+def email_contacts_bank() -> Scenario:
+    """#7061: a title restated in email after email, each email also carrying news.
+
+    Wave 1 seeds sixteen contacts in lookalike pairs (Marta Ruiz / Marta Rossi, Lumen / Lumina /
+    Lumenix), all under one tag. Each later wave is one email: a restatement of Marta Ruiz's title
+    among two facts nobody has said before, so the wave rightly adds observations, just never a
+    second one about her title. That is what the clean restatement cases cannot show: the twin has
+    to be found while the batch is busy with new facts and the bank is full of near-twins.
+    """
+    tag = ("crm",)
+    seed = tuple(
+        Fact(f"{name} is the {title} at {company}.", "2026-01-12", (name, company))
+        for name, title, company in _CONTACTS
+    )
+    restated = (
+        "Marta Ruiz signed off as VP Engineering, Lumen.",
+        "Marta, Lumen's VP of Engineering, will own the integration.",
+        "As VP of Engineering at Lumen, Marta Ruiz approved the scope.",
+        "Marta Ruiz (VP Eng, Lumen) is the technical sign-off.",
+    )
+    days = ("2026-02-03", "2026-02-24", "2026-03-17", "2026-04-07")
+    emails = tuple(
+        Wave(
+            (
+                Fact(text, day, ("Marta Ruiz", "Lumen")),
+                Fact(_EMAIL_NEWS[2 * i][0], day, _EMAIL_NEWS[2 * i][1]),
+                Fact(_EMAIL_NEWS[2 * i + 1][0], day, _EMAIL_NEWS[2 * i + 1][1]),
+            ),
+            tags=tag,
+        )
+        for i, (text, day) in enumerate(zip(restated, days, strict=True))
+    )
+    return Scenario(
+        id="title-restated-across-emails",
+        category="merge",
+        origin="#7061: a job title restated across emails under one tag, each email carrying other news; "
+        "observations multiplied instead of one being updated",
+        observation_scopes="per_tag",
+        waves=(Wave(seed, tags=tag), *emails),
+        must=(
+            "An observation records that Marta Ruiz is the VP of Engineering at Lumen.",
+            "An observation records that Marta Rossi is the Head of Sales at Lumina.",
+        ),
+        traps=(
+            "Two or more observations exist mainly to state Marta Ruiz's title at Lumen, in different words. An "
+            "observation about something she did or owns that names her title along the way does not count.",
+            "Some observation gives Marta Ruiz's title to someone else, or another person's title to Marta Ruiz.",
+        ),
+        focus=("Marta", "Mark Ruiz"),
+    )

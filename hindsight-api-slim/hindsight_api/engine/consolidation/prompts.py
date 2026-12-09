@@ -109,6 +109,10 @@ def build_consolidation_input(
 # first stale observation, merged facets into one sentence, and changed a lookalike's value. The
 # code turns the entries into actions (consolidator._FactBatchResponse.to_actions) and does what
 # gemma-4 got wrong both ways: it compares the times itself (`(stated after this fact)`).
+# "A name a word apart is a DIFFERENT subject" also split one person in two: "Marta" was judged
+# unrelated to "Marta Ruiz", and each later restatement updated one copy or the other (#7061).
+# The rule now says a person called by part of their name is the same person; worded for any
+# name, it let gemma-4 move a port between the ledger-sync / ledger-sink lookalikes (3/3 -> 1/3).
 _RULES = """## WHAT AN OBSERVATION IS
 
 One short sentence about ONE subject and ONE facet of it: its owner, its port, its job, its city, a count, one named member. "Paolo is the user's cousin" and "Paolo works as a teacher" are two observations — never join facets into one sentence, never add a new facet to an existing observation.
@@ -128,7 +132,7 @@ For each fact:
    - `observation_id`: its id, e.g. `O3`.
    - `observation_about`: who or what the observation's text is about, copied exactly as THAT TEXT spells it (not as the fact spells it). Compare it with `about`.
    - `effect` — what this fact does to that observation:
-     - `"unrelated"`: a different subject (a name a letter or a word apart — "ledger-sync" / "ledger-sink", "Paolo" / "Paola" — is a DIFFERENT subject), or the same subject but another facet the fact does not touch, or another occurrence of an event at another time (a command run again, a second visit): a separate event, recorded in `new`. Nothing changes.
+     - `"unrelated"`: a different subject (a name a letter or a word apart — "ledger-sync" / "ledger-sink", "Paolo" / "Paola", "Marta Ruiz" / "Marta Rossi" — is a DIFFERENT subject; only a PERSON called by part of their name — first name alone or initial and surname, "Marta" or "M. Ruiz" for "Marta Ruiz" — is the same person, unless the fact points to another one), or the same subject but another facet the fact does not touch, or another occurrence of an event at another time (a command run again, a second visit): a separate event, recorded in `new`. Nothing changes.
      - `"repeats"`: the observation already says what the fact says.
      - `"changes"`: the fact gives a new value for exactly the facet the observation states (a new owner for the owner observation, a new port for the port observation — never a language fact for an owner observation), or fills in what the observation left vague ("her home country" → "Sweden"). A count is changed only by a fact that states the new number itself: one member arriving, leaving or dying ("adopted a puppy", "Shadow died") is NOT a new count — the count observation is "unrelated" and keeps its number. Never calculate.
      - `"ends"`: the fact makes the observation no longer true as written — an item was sold, a tool retired, the observation is shown to be wrong, a member left a group, or someone left an employer: then EVERYTHING that was true only because of it ends too — their role there, their team there, their tenure there, their commute to its office.
@@ -142,7 +146,7 @@ For each fact:
 6. `new`: when `adds` is "yes", one sentence per facet the fact states that no existing observation already says. Write what the fact says, as stated:
    - Never calculate. "The user has 2 dogs" + "the user has a dog named Rex" → new "The user has a dog named Rex"; the count observation is "unrelated" and stays 2.
    - Empty when the fact changes an observation marked `(stated after this fact)`: its content is that observation's earlier state.
-7. `same_as_fact`: when this fact says the same as an EARLIER fact of this batch that already has a `new` observation, that fact's id — and leave `new` empty. Otherwise null.
+7. `same_as_fact`: when this fact says the same as an EARLIER fact of this batch that already has a `new` observation, that fact's id — and leave `new` empty — even when the two name the subject differently ("Priya", "P. Shah", "Priya Shah"). Otherwise null.
 
 A lasting fact must end up somewhere: an existing observation it repeats, changes or ends, or `new`. Otherwise it is lost.
 

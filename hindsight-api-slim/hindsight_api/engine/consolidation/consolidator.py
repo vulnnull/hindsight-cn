@@ -2250,21 +2250,16 @@ async def _run_consolidation_job(
                                     # re-asked is what the stamping (final) pass decided (#7026).
                                     sub_results[i] = new
                                 elif new.get("action") != "skipped":
-                                    existing_created = existing.get(
-                                        "created", 1 if existing.get("action") == "created" else 0
-                                    )
-                                    existing_updated = existing.get(
-                                        "updated", 1 if existing.get("action") == "updated" else 0
-                                    )
-                                    new_created = new.get("created", 1 if new.get("action") == "created" else 0)
-                                    new_updated = new.get("updated", 1 if new.get("action") == "updated" else 0)
-                                    total = existing_created + existing_updated + new_created + new_updated
+                                    # One fact acted on at several scopes: add up what each scope did.
+                                    counts = {
+                                        kind: existing.get(kind, int(existing.get("action") == kind))
+                                        + new.get(kind, int(new.get("action") == kind))
+                                        for kind in ("created", "updated", "merged")
+                                    }
                                     sub_results[i] = {
                                         "action": "multiple",
-                                        "created": existing_created + new_created,
-                                        "updated": existing_updated + new_updated,
-                                        "merged": 0,
-                                        "total_actions": total,
+                                        **counts,
+                                        "total_actions": sum(counts.values()),
                                     }
                 else:
                     sub_results, sub_deleted, sub_llm_failed = await _process_memory_batch(
@@ -3037,6 +3032,9 @@ async def _process_memory_batch(
     # verdict adjudicated) with no connection held, and only then written.
     per_memory_created: set[str] = set()
     per_memory_updated: set[str] = set()
+    # Facts whose observation was folded into an existing twin (dedup), counted as merges:
+    # counting them as creates hid every merge from the stats (#7061).
+    per_memory_merged: set[str] = set()
 
     mem_by_id = {str(m["id"]): m for m in memories}
 
@@ -3349,16 +3347,17 @@ async def _process_memory_batch(
                             continue
                         for m in prepared.source_mems:
                             per_memory_updated.add(str(m["id"]))
-                        if prepared.dedup is not None:
-                            await _apply_dedup_update_fold(
-                                conn,
-                                memory_engine,
-                                bank_id,
-                                config,
-                                prepared.dedup,
-                                prepared.update.observation_id,
-                                prepared.update.text,
-                            )
+                        if prepared.dedup is not None and await _apply_dedup_update_fold(
+                            conn,
+                            memory_engine,
+                            bank_id,
+                            config,
+                            prepared.dedup,
+                            prepared.update.observation_id,
+                            prepared.update.text,
+                        ):
+                            for m in prepared.source_mems:
+                                per_memory_merged.add(str(m["id"]))
 
                     for prepared_create in prepared_creates:
                         if prepared_create.dedup is not None:
@@ -3377,7 +3376,7 @@ async def _process_memory_batch(
                                     config.consolidation_dedup_threshold,
                                 )
                                 for m in prepared_create.source_mems:
-                                    per_memory_created.add(str(m["id"]))
+                                    per_memory_merged.add(str(m["id"]))
                                 continue
 
                         action = await _apply_create_action(
@@ -3405,7 +3404,8 @@ async def _process_memory_batch(
                     if reaskable_ids:
                         # The complement of the ``no_durable_knowledge`` result below: exactly the
                         # facts the caller re-asks, so none is re-asked already stamped (#7026).
-                        addressed = per_memory_created | per_memory_updated | set(triage.chatter) | set(honored_skips)
+                        addressed = per_memory_created | per_memory_updated | per_memory_merged
+                        addressed |= set(triage.chatter) | set(honored_skips)
                         stamp_ids = [i for i in stamp_ids if str(i) not in reaskable_ids or str(i) in addressed]
                     if stamp_ids:
                         await get_memories().mark_consolidated(
@@ -3425,14 +3425,16 @@ async def _process_memory_batch(
     results: list[dict[str, Any]] = []
     for m in memories:
         mid = str(m["id"])
-        created = mid in per_memory_created
-        updated = mid in per_memory_updated
-        if created and updated:
-            results.append({"action": "multiple", "created": 1, "updated": 1, "merged": 0, "total_actions": 2})
-        elif created:
-            results.append({"action": "created"})
-        elif updated:
-            results.append({"action": "updated"})
+        counts = {
+            "created": int(mid in per_memory_created),
+            "updated": int(mid in per_memory_updated),
+            "merged": int(mid in per_memory_merged),
+        }
+        total = sum(counts.values())
+        if total > 1:
+            results.append({"action": "multiple", **counts, "total_actions": total})
+        elif total == 1:
+            results.append({"action": next(k for k, v in counts.items() if v)})
         elif mid in triage.chatter:
             results.append({"action": "skipped", "reason": "triage_chatter"})
         elif mid in honored_skips:

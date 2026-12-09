@@ -719,7 +719,7 @@ def _batch_engine():
     )
 
 
-async def _run_create_batch(create_action_result: str):
+async def _run_create_batch(create_action_result: str, twin_id: str | None = None):
     from hindsight_api.engine.consolidation import consolidator as C
 
     mem_id = str(uuid.uuid4())
@@ -747,13 +747,18 @@ async def _run_create_batch(create_action_result: str):
             "_embed_observation_texts",
             new=AsyncMock(side_effect=lambda _engine, texts, _perf: {t: "[0.1, 0.2, 0.3]" for t in texts}),
         ),
-        # No twin above threshold: the adjudicator's no-merge verdict is what makes the
-        # batch fall through to the CREATE.
+        # No twin by default: the adjudicator's no-merge verdict is what makes the batch fall
+        # through to the CREATE. With ``twin_id`` it calls a merge, and the fold succeeds.
         patch.object(
             C,
             "_dedup_adjudicate",
-            new=AsyncMock(return_value=_DedupOutcome(best_id=None, merged_text="", should_merge=False)),
+            new=AsyncMock(
+                return_value=_DedupOutcome(best_id=twin_id, merged_text="twin", should_merge=twin_id is not None)
+            ),
         ),
+        patch.object(C, "_apply_dedup_create_fold", new=AsyncMock(return_value=twin_id)),
+        # The twin joins the write set; locking it reads rows this fake connection does not model.
+        patch("hindsight_api.engine.memories.pg.consolidation.lock_consolidation_write_set", new=AsyncMock()),
         patch.object(C, "_apply_create_action", new=AsyncMock(return_value=create_action_result)) as create_action,
     ):
         result = await C._process_memory_batch(
@@ -763,7 +768,8 @@ async def _run_create_batch(create_action_result: str):
             bank_id="bank1",
             memories=memories,
             request_context=object(),
-            config=object(),
+            # The fold logs the threshold it merged at.
+            config=types.SimpleNamespace(consolidation_dedup_threshold=0.97),
         )
     return result, create_action, mem_id
 
@@ -780,6 +786,17 @@ async def test_process_batch_creates_when_dedup_target_vanished() -> None:
     assert prepared.text == "Uzbek YouTube content is very rich."
     assert prepared.source_memory_ids == [mem_id]
     assert result == ([{"action": "created"}], 0, False)
+
+
+# Seeds source liveness through a mocked `conn`, which a store-owned bank never reads: the
+# preflight asks the store, finds nothing, and short-circuits before the behaviour under test.
+@pytest.mark.memory_backend_incompatible
+async def test_process_batch_reports_merged_when_create_folds_into_twin() -> None:
+    # #7061: a CREATE folded into its existing twin wrote no observation. Reported as
+    # "created", it hid every merge from the stats (observations_merged was always 0).
+    result, create_action, _mem_id = await _run_create_batch("created", twin_id=str(uuid.uuid4()))
+    create_action.assert_not_awaited()
+    assert result == ([{"action": "merged"}], 0, False)
 
 
 # Seeds source liveness through a mocked `conn`, which a store-owned bank never reads: the
