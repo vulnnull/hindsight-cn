@@ -1728,6 +1728,32 @@ class TestReflectAgentMocked:
         assert f"under {cap} tokens" in final_prompt
 
     @pytest.mark.asyncio
+    async def test_wall_timeout_logs_the_trace_so_far(self, mock_llm, mock_functions, caplog):
+        """A run cut off mid-call still logs the calls it made (#7310)."""
+
+        async def recall_then_hang(*args, **kwargs):
+            if mock_llm.call_with_tools.await_count > 1:
+                await asyncio.Event().wait()
+            return LLMToolCallResult(
+                tool_calls=[LLMToolCall(id="1", name="recall", arguments={"query": "q"})],
+                finish_reason="tool_calls",
+            )
+
+        mock_llm.call_with_tools.side_effect = recall_then_hang
+        with caplog.at_level(logging.INFO), pytest.raises(TimeoutError):
+            async with asyncio.timeout(3):
+                await run_reflect_agent(
+                    llm_config=mock_llm,
+                    bank_id="test-bank",
+                    query="test query",
+                    bank_profile={"name": "Test", "mission": "Testing"},
+                    reflect_id="rid",
+                    **mock_functions,
+                )
+        line = next(r.getMessage() for r in caplog.records if "[REFLECT rid] interrupted" in r.getMessage())
+        assert "iterations=1 |" in line and "tools=[recall(" in line
+
+    @pytest.mark.asyncio
     async def test_max_iterations_reached(self, mock_llm, mock_functions):
         """Test that agent stops after max iterations even with errors."""
         # LLM keeps calling unknown tools

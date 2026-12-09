@@ -547,19 +547,26 @@ async def run_reflect_agent(
     best-effort and never allowed to fail a reflect.
     """
     reflect_id = reflect_id or f"{bank_id[:8]}-{int(time.time() * 1000) % 100000}"  # noqa: TID251
-    return await _run_reflect_agent_inner(
-        llm_config,
-        bank_id,
-        query,
-        bank_profile,
-        search_mental_models_fn,
-        read_mental_models_fn,
-        search_observations_fn,
-        recall_fn,
-        expand_fn,
-        reflect_id=reflect_id,
-        **kwargs,
-    )
+    on_interrupt: list[Callable[[], None]] = []
+    try:
+        return await _run_reflect_agent_inner(
+            llm_config,
+            bank_id,
+            query,
+            bank_profile,
+            search_mental_models_fn,
+            read_mental_models_fn,
+            search_observations_fn,
+            recall_fn,
+            expand_fn,
+            reflect_id=reflect_id,
+            on_interrupt=on_interrupt,
+            **kwargs,
+        )
+    except (asyncio.CancelledError, OperationCancelledError):
+        for log in on_interrupt:
+            log()
+        raise
 
 
 async def _run_reflect_agent_inner(
@@ -593,6 +600,7 @@ async def _run_reflect_agent_inner(
     *,
     reflect_id: str,
     tz: tzinfo = timezone.utc,
+    on_interrupt: list[Callable[[], None]] | None = None,
 ) -> ReflectAgentResult:
     """
     Execute the reflect agent loop.
@@ -782,7 +790,7 @@ async def _run_reflect_agent_inner(
             thoughts_tokens=total_thoughts_tokens,
         )
 
-    def _log_completion(answer: str, iterations: int, forced: bool = False):
+    def _log_completion(answer: str, iterations: int, mode: str = "done"):
         elapsed_ms = int((time.perf_counter() - start_time) * 1000)
         tools_summary = (
             ", ".join(
@@ -805,7 +813,6 @@ async def _run_reflect_agent_inner(
         other_ms = elapsed_ms - total_llm_ms - total_tools_ms
 
         answer_preview = answer[:100] + "..." if len(answer) > 100 else answer
-        mode = "forced" if forced else "done"
         logger.info(
             f"[REFLECT {reflect_id}] {mode} | "
             f"query='{query[:50]}...' | "
@@ -816,6 +823,17 @@ async def _run_reflect_agent_inner(
             f"tokens=in:{total_input_tokens},out:{total_output_tokens} | "
             f"answer='{answer_preview}' | "
             f"total={elapsed_ms}ms"
+        )
+
+    if on_interrupt is not None:
+        # A wall-clock timeout or a cancel ends the run at whatever await it is in; the
+        # trace so far is what says where the time went (#7310).
+        on_interrupt.append(
+            lambda: _log_completion(
+                "",
+                sum(c["scope"].startswith("agent_") and not c["scope"].endswith("_err") for c in llm_trace),
+                mode="interrupted",
+            )
         )
 
     async def _tracked_llm_call(
@@ -1167,7 +1185,7 @@ async def _run_reflect_agent_inner(
             total_cached_tokens += struct.cached_tokens
             total_thoughts_tokens += struct.thoughts_tokens
 
-        _log_completion(answer, iterations_completed, forced=True)
+        _log_completion(answer, iterations_completed, mode="forced")
         return ReflectAgentResult(
             text=answer,
             structured_output=structured_output,
