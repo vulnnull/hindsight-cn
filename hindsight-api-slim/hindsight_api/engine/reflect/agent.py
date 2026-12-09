@@ -949,6 +949,9 @@ async def _run_reflect_agent_inner(
                 temperature=get_config().llm_temperature_reflect,
                 strict_schema=get_config().llm_strict_schema_reflect_tool_turns,
                 max_completion_tokens=synthesis_max_completion_tokens,
+                # On a fallback chain, a closing reply that holds no readable answer goes
+                # to the next member before the re-asks below spend this one again (#7313).
+                accept_reply=lambda reply: _closing_done_usable(reply, answer_as_document),
             )
         except OperationCancelledError:
             raise
@@ -2521,6 +2524,22 @@ def _missing_done_answer(done_call: "LLMToolCall", finish_reason: str | None, as
         return None
     field = "markdown" if as_document else "answer"
     return f"the call has no `{field}`: write the full answer in `{field}`, not only `answer_found`"
+
+
+def _closing_done_usable(reply: "LLMToolCallResult", as_document: bool) -> bool:
+    """Whether the closing step's reply names a ``done`` whose payload decodes and holds an answer.
+
+    The same tests ``_finish`` applies before it re-asks; a fallback chain uses it
+    to try its next member first.
+    """
+    done_call = next((tc for tc in reply.tool_calls if _is_done_tool(tc.name)), None)
+    if done_call is None:
+        return False
+    try:
+        _done_arguments(done_call, reply.finish_reason)
+    except DocumentSectionsInvalidError:
+        return False
+    return _missing_done_answer(done_call, reply.finish_reason, as_document) is None
 
 
 #: Upper bound on how many ids one of done's id fields may cite. Grammar-compiling

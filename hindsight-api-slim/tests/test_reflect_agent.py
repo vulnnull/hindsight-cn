@@ -3590,6 +3590,26 @@ class TestFreeTurnsSignalReady:
         assert [c.scope for c in result.llm_trace] == ["agent_1", "agent_2", "closing_done"]
 
     @pytest.mark.asyncio
+    async def test_the_closing_request_lets_a_chain_pass_over_an_unusable_done(self):
+        """A fallback chain asks its next member when this check refuses the closing reply (#7313)."""
+        llm = MagicMock()
+        llm.call_with_tools = AsyncMock(
+            side_effect=[
+                self._call("recall", "r", query="q"),
+                self._call("answer_ready", "ready"),
+                self._call("done", "d", answer="the answer", memory_ids=["mem-1"]),
+            ]
+        )
+
+        await self._reflect(llm, self._functions())
+
+        accept = llm.call_with_tools.await_args_list[-1].kwargs["accept_reply"]
+        assert accept(self._call("done", "d", answer="the answer"))
+        assert not accept(self._call("done", "d", _raw="not json"))
+        assert not accept(self._call("done", "d", answer_found=True))
+        assert not accept(LLMToolCallResult(content="prose only"))
+
+    @pytest.mark.asyncio
     async def test_retrieval_called_with_answer_ready_still_runs(self):
         recall = AsyncMock(return_value={"memories": [{"id": "mem-1", "content": "m"}]})
         llm = MagicMock()

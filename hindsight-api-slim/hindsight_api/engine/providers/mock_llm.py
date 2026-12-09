@@ -225,6 +225,7 @@ class MockLLM(LLMInterface):
         attempt_context: Callable[[], AbstractAsyncContextManager[None]] | None = None,
         declared_tools: list[dict[str, Any]] | None = None,
         strict_schema: bool = True,
+        accept_reply: Callable[[LLMToolCallResult], bool] | None = None,
     ) -> LLMToolCallResult:
         """
         Make a mock LLM API call with tool/function calling support.
@@ -237,6 +238,7 @@ class MockLLM(LLMInterface):
             max_completion_tokens: Not used in mock.
             declared_tools: Not used in mock (the prompt it would shape is never rendered).
             strict_schema: Not used in mock (no schema is sent anywhere).
+            accept_reply: Not used in mock (one provider, no next member to ask).
             temperature: Recorded on the call record for test assertions.
             scope: Scope identifier for tracking.
             max_retries: Not used in mock.
