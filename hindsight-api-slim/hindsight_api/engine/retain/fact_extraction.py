@@ -1260,6 +1260,12 @@ Use "Event Date" from input as reference for relative dates.
 - Coarse dates (only a year, or only a month, is stated): span the WHOLE period —
   "in 2015" → 2015-01-01 to 2015-12-31, "in March 2026" → 2026-03-01 to 2026-03-31.
   Never collapse to the period's first day or to the Event Date, current year included.
+- One date per fact: occurred_start/end belong to the one event the fact describes. Two events
+  with different dates — or one dated and one not — are SEPARATE facts, never one.
+- Order is not a date: an event the text places only before/after another one ("then",
+  "later", "sometime after", "eventually") has NO date of its own, so occurred_start/end
+  stay null. Never borrow the other event's date or invent a day right after it. If "when"
+  reads "after X, exact date unknown", occurred_start/end must be null.
 - For conversation facts: NO occurred dates
 
 ══════════════════════════════════════════════════════════════════════════
@@ -1462,6 +1468,12 @@ For EVENTS (fact_kind="event") - MUST SET BOTH occurred_start AND occurred_end:
   Do NOT collapse a coarse date to the first day of the period, and do NOT resolve it to the
   Event Date — even when the period is the current year. A year-only date is not a precise
   date; recording it as one makes the memory claim a day it never stated.
+- ONE DATE PER FACT: occurred_start/end belong to the one event the fact describes. Two
+  events with different dates — or one dated and one not — are SEPARATE facts, never one.
+- ORDER IS NOT A DATE: an event the text places only before/after another one ("then",
+  "later", "sometime after", "eventually") has NO date of its own, so occurred_start/end
+  stay null. Never borrow the other event's date or invent a day right after it. If "when"
+  reads "after X, exact date unknown", occurred_start/end must be null.
 - OPEN-ENDED events (still ongoing, "since forever", no stated end): set only the bound the
   text gives. NEVER write a placeholder year such as 0001 or 9999 for an unknown bound.
 
