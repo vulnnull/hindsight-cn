@@ -9,6 +9,7 @@ call on one batch holding all three, and judges the writes it turns into.
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -24,7 +25,9 @@ pytestmark = pytest.mark.hs_llm_core
 
 
 @pytest.mark.asyncio
-async def test_real_model_ends_what_a_fact_makes_untrue_and_leaves_lookalikes_alone():
+# Strict schema answers in one shape per verdict (#7125), a different grammar than the flat one.
+@pytest.mark.parametrize("strict_schema", [False, True], ids=["flat", "strict"])
+async def test_real_model_ends_what_a_fact_makes_untrue_and_leaves_lookalikes_alone(strict_schema: bool):
     earlier = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
     now = datetime.now(timezone.utc)
     observations = {
@@ -51,7 +54,7 @@ async def test_real_model_ends_what_a_fact_makes_untrue_and_leaves_lookalikes_al
         memories=memories,
         union_observations=pool,
         union_source_facts={},
-        config=_get_raw_config(),
+        config=dataclasses.replace(_get_raw_config(), llm_strict_schema_consolidation=strict_schema),
         closest={str(m["id"]): list(observations) for m in memories},
     )
 

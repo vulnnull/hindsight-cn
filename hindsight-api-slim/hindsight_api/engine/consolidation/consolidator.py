@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from itertools import combinations
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import asyncpg
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -935,6 +935,50 @@ class _ObservationChange(BaseModel):
         return sanitize_llm_output(v) or ""
 
 
+# The same entry with one shape per verdict, for strict schema only (#7125). Strict mode requires
+# every field, so the flat shape made the model write both texts, empty, on every "unrelated" entry
+# — 9 in 10 of them; here a verdict carries only the fields it uses. Not used without strict
+# schema: there the schema goes into the prompt as text, where three shapes cost more input
+# tokens than the optional fields they replace, and the model already leaves those out (a provider
+# that refuses strict schema, like DeepSeek, also falls back to the prompt and pays for the three).
+# No docstrings: a docstring becomes the schema's description.
+class _UnrelatedChange(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_advertise_required("observation_about", "effect"))
+
+    observation_id: str
+    observation_about: str = ""
+    effect: Literal["unrelated"]
+
+    @property
+    def observation_text(self) -> str:
+        return ""
+
+    @property
+    def text(self) -> str:
+        return ""
+
+
+class _RepeatChange(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_advertise_required("observation_about", "effect", "observation_text"))
+
+    observation_id: str
+    observation_about: str = ""
+    effect: Literal["repeats"]
+    observation_text: str = ""
+
+    @property
+    def text(self) -> str:
+        return ""
+
+
+class _RewriteChange(_ObservationChange):
+    model_config = ConfigDict(
+        json_schema_extra=_advertise_required("observation_about", "effect", "observation_text", "text")
+    )
+
+    effect: Literal["changes", "ends"]  # type: ignore[assignment]
+
+
 class _FactDecision(BaseModel):
     """One answer entry: everything one new fact does."""
 
@@ -1515,8 +1559,9 @@ def _with_earlier_states(text: str, new_notes: list[str]) -> str:
     return " ".join([_end_sentence(head), *kept])
 
 
-def _build_fact_response_model(fact_ids: list[str]) -> type[_FactBatchResponse]:
-    """:class:`_FactBatchResponse` with this batch's fact ids and the verdicts pinned to enums.
+def _build_fact_response_model(fact_ids: list[str], *, strict_schema: bool = False) -> type[_FactBatchResponse]:
+    """:class:`_FactBatchResponse` with this batch's fact ids and the verdicts pinned to enums;
+    with ``strict_schema``, one entry shape per verdict (see :class:`_UnrelatedChange`).
 
     ``observation_id`` is left free on purpose: gemma-4 names an observation this same answer
     creates with an id of its own, which :meth:`_FactBatchResponse.to_actions` matches by its
@@ -1526,11 +1571,14 @@ def _build_fact_response_model(fact_ids: list[str]) -> type[_FactBatchResponse]:
     class _Change(_ObservationChange):
         effect: str = Field(default="", json_schema_extra={"enum": ["unrelated", "repeats", "changes", "ends"]})
 
+    per_verdict = Annotated[_UnrelatedChange | _RepeatChange | _RewriteChange, Field(discriminator="effect")]
+    change_list = list[per_verdict] if strict_schema else list[_Change]  # type: ignore[valid-type]
+
     class _Fact(_FactDecision):
         fact_id: str = Field(default="", json_schema_extra={"enum": list(fact_ids)})
         adds: str = Field(default="", json_schema_extra={"enum": ["yes", "no"]})
         kind: str = Field(default="", json_schema_extra={"enum": ["lasting", "momentary"]})
-        existing: list[_Change] = []
+        existing: change_list = []  # type: ignore[valid-type]
 
     class _Constrained(_FactBatchResponse):
         facts: list[_Fact] = []
@@ -4221,7 +4269,9 @@ async def _consolidate_batch_with_llm(
     prompt_cache = PromptCachePrefix(system_instruction=system_prompt)
 
     # Constrain the schema: fact_id to this batch's ids, and the verdicts to their enums.
-    response_model = _build_fact_response_model([_short(str(m["id"])) for m in ordered])
+    response_model = _build_fact_response_model(
+        [_short(str(m["id"])) for m in ordered], strict_schema=bool(config.llm_strict_schema_consolidation)
+    )
 
     max_attempts = config.consolidation_max_attempts
     inner_max_retries = config.consolidation_llm_max_retries

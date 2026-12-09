@@ -23,7 +23,7 @@ from hindsight_api.engine.consolidation.consolidator import (
 )
 from hindsight_api.engine.consolidation.prompts import build_consolidation_system_prompt
 from hindsight_api.engine.response_models import LLMCallResult
-from hindsight_api.engine.structured_output import strict_json_schema
+from hindsight_api.engine.structured_output import provider_json_schema, strict_json_schema
 
 POOL = {"o-port": "ledger-sink listens on port 8444.", "o-fav": "The user's favorite framework is Svelte."}
 
@@ -317,17 +317,80 @@ def _missing_required(node: Any, schema: dict[str, Any], defs: dict[str, Any], p
         return [m for i, v in enumerate(node) for m in _missing_required(v, item, defs, f"{path}[{i}]")]
     if not isinstance(node, dict):
         return []
-    missing = [f"{path}.{key}" for key in schema.get("required", []) if key not in node]
+    if "anyOf" in schema:  # a tagged union: the variant whose tag the node carries
+        variants = [defs[v["$ref"].rsplit("/", 1)[-1]] if "$ref" in v else v for v in schema["anyOf"]]
+        tag = node.get("effect")
+        schema = next(
+            v
+            for v in variants
+            if tag in (v["properties"]["effect"].get("enum") or [v["properties"]["effect"].get("const")])
+        )
+        missing = [f"{path}.{key}" for key in node if key not in schema["properties"]]  # strict: no extra keys
+    else:
+        missing = []
+    missing += [f"{path}.{key}" for key in schema.get("required", []) if key not in node]
     for key, value in node.items():
         if key in schema.get("properties", {}):
             missing += _missing_required(value, schema["properties"][key], defs, f"{path}.{key}")
     return missing
 
 
+def test_strict_schema_asks_each_verdict_only_for_the_fields_it_uses() -> None:
+    # #7125: strict mode requires every field, so the flat shape made the model write two empty
+    # texts on every "unrelated" entry — 9 in 10 of them.
+    defs = strict_json_schema(_build_fact_response_model(["F1"], strict_schema=True))["$defs"]
+    required = {name: set(d["required"]) for name, d in defs.items() if name.endswith("Change")}
+    assert required == {
+        "_UnrelatedChange": {"observation_id", "observation_about", "effect"},
+        "_RepeatChange": {"observation_id", "observation_about", "effect", "observation_text"},
+        "_RewriteChange": {"observation_id", "observation_about", "effect", "observation_text", "text"},
+    }
+
+
+def test_without_strict_schema_the_prompt_keeps_the_flat_shape() -> None:
+    # Without strict schema the schema is pasted into the prompt, where three shapes cost more
+    # input tokens than the optional fields they would replace.
+    existing = provider_json_schema(_build_fact_response_model(["F1"]))["$defs"]["_Fact"]["properties"]["existing"]
+    assert "anyOf" not in existing["items"]
+
+
+def test_both_shapes_turn_one_answer_into_the_same_writes() -> None:
+    created = "Companies are moving to open-weight models."
+    facts = [
+        {
+            "fact_id": "f1",
+            "kind": "lasting",
+            "existing": [_change("o-fav", "unrelated")],
+            "adds": "yes",
+            "new": [created],
+        },
+        {
+            "fact_id": "f2",
+            "kind": "lasting",
+            "existing": [
+                _change("o-port", "changes", "ledger-sink listens on port 9443."),
+                {"observation_id": "made-up", "observation_text": created, "effect": "repeats"},
+            ],
+            "adds": "no",
+        },
+        {"fact_id": "f3", "kind": "lasting", "existing": [_change("o-fav", "repeats")], "adds": "no"},
+    ]
+    flat, per_verdict = (
+        _actions(_build_fact_response_model(["f1", "f2", "f3"], strict_schema=strict).model_validate({"facts": facts}))
+        for strict in (False, True)
+    )
+    assert per_verdict == flat
+    assert [(u.observation_id, u.text, u.source_fact_ids) for u in flat.updates] == [
+        ("o-port", "ledger-sink listens on port 9443.", ["f2"]),
+        ("o-fav", POOL["o-fav"], ["f3"]),
+    ]
+    assert [c.source_fact_ids for c in flat.creates] == [["f1", "f2"]]
+
+
 def test_the_prompt_example_is_a_valid_strict_answer() -> None:
     # Under strict mode every field is required; an example (or a rule) that leaves one out tells a
     # small model to do what the grammar forbids, and it pads whitespace up to the token cap (#6752).
-    schema = strict_json_schema(_build_fact_response_model(["F1", "F2", "F3", "F4", "F5", "F6"]))
+    schema = strict_json_schema(_build_fact_response_model(["F1", "F2", "F3", "F4", "F5", "F6"], strict_schema=True))
     prompt = build_consolidation_system_prompt()
     match = re.search(r"Output:\n\n(\{.*?\n\"deletes\": \[\]\})", prompt, re.S)
     assert match is not None
