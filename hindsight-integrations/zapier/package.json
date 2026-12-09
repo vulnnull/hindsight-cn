@@ -76,7 +76,8 @@
       "minimatch": ">=11.0.1 <12.0.0"
     },
     "archiver-utils": {
-      "minimatch": ">=11.0.1 <12.0.0"
+      "minimatch": ">=11.0.1 <12.0.0",
+      "glob": ">=14.0.7 <15.0.0"
     },
     "cacache": {
       "glob": ">=14.0.7 <15.0.0",
@@ -87,6 +88,9 @@
     },
     "mem-fs-editor": {
       "minimatch": ">=11.0.1 <12.0.0"
+    },
+    "mocha": {
+      "glob": ">=14.0.7 <15.0.0"
     }
   },
   "engines": {
