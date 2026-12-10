@@ -2694,6 +2694,22 @@ class MemoriesExtension(Extension, ABC):
         Carries ``"attachment_ids"`` on the same terms as :meth:`list_memory_units`.
         """
 
+    async def get_memory_units(
+        self, *, conn, ops, fq_table, bank_id: str, unit_ids: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """Several memories rendered as :meth:`get_memory_unit` renders one, keyed by id. An id
+        with no memory is left out.
+
+        This default reads them one at a time. A store whose reads are round trips should override
+        it to read the whole set at once.
+        """
+        found: dict[str, dict[str, Any]] = {}
+        for unit_id in unit_ids:
+            unit = await self.get_memory_unit(conn=conn, ops=ops, fq_table=fq_table, bank_id=bank_id, unit_id=unit_id)
+            if unit is not None:
+                found[unit_id] = unit
+        return found
+
     # ------------------------------------------------------------------ curation archive
     #
     # Invalidation is *structural*, not a flag: a memory the curator rejects is

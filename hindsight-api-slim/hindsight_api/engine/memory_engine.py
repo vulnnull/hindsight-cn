@@ -14512,23 +14512,22 @@ class MemoryEngine(MemoryEngineInterface):
         missing: list[str] = []
         backend = await self._get_backend()
         async with acquire_with_retry(backend) as conn:
-            # Reuses the store's single-unit read so the rendering (and any store that owns
-            # its rows) stays exactly the one GET /memories/{id} serves.
-            # ponytail: a few queries per id on one connection, ids are capped at the API;
-            # a batched store read if a caller needs much larger sets.
-            for unit_id in unit_ids:
-                unit = await get_memories().get_memory_unit(
-                    conn=conn,
-                    ops=self._backend.ops,
-                    fq_table=fq_table,
-                    bank_id=bank_id,
-                    unit_id=unit_id,
-                )
-                # Out of tag scope reads like missing, as in get_memory_unit.
-                if unit is None or (tag_scope and not tags_satisfy_groups(unit.get("tags"), tag_scope)):
-                    missing.append(unit_id)
-                else:
-                    items[unit_id] = unit
+            # The store renders each unit exactly as GET /memories/{id} does, and reads the set in
+            # one go where its reads are round trips.
+            found = await get_memories().get_memory_units(
+                conn=conn,
+                ops=self._backend.ops,
+                fq_table=fq_table,
+                bank_id=bank_id,
+                unit_ids=unit_ids,
+            )
+        for unit_id in unit_ids:
+            unit = found.get(unit_id)
+            # Out of tag scope reads like missing, as in get_memory_unit.
+            if unit is None or (tag_scope and not tags_satisfy_groups(unit.get("tags"), tag_scope)):
+                missing.append(unit_id)
+            else:
+                items[unit_id] = unit
         return MemoryUnitsLookup(items=items, missing=missing)
 
     async def list_documents(
