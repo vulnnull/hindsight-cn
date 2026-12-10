@@ -73,6 +73,8 @@ from hindsight_client_api.models import (
 from hindsight_client_api.models.bank_profile_response import BankProfileResponse
 from hindsight_client_api.models.create_knowledge_bank_request import CreateKnowledgeBankRequest
 from hindsight_client_api.models.file_retain_response import FileRetainResponse
+from hindsight_client_api.models.get_memory_units_request import GetMemoryUnitsRequest
+from hindsight_client_api.models.get_memory_units_response import GetMemoryUnitsResponse
 from hindsight_client_api.models.knowledge_bank_config_response import KnowledgeBankConfigResponse
 from hindsight_client_api.models.knowledge_bank_config_update import KnowledgeBankConfigUpdate
 from hindsight_client_api.models.knowledge_bank_list_response import KnowledgeBankListResponse
@@ -86,7 +88,9 @@ from hindsight_client_api.models.knowledge_ingest_text_item import KnowledgeInge
 from hindsight_client_api.models.knowledge_search_request import KnowledgeSearchRequest
 from hindsight_client_api.models.knowledge_search_response import KnowledgeSearchResponse
 from hindsight_client_api.models.knowledge_tags_response import KnowledgeTagsResponse
+from hindsight_client_api.models.list_documents_response import ListDocumentsResponse
 from hindsight_client_api.models.list_memory_units_response import ListMemoryUnitsResponse
+from hindsight_client_api.models.memory_unit_response import MemoryUnitResponse
 from hindsight_client_api.models.recall_response import RecallResponse
 from hindsight_client_api.models.reflect_include_options import ReflectIncludeOptions
 from hindsight_client_api.models.reflect_response import ReflectResponse
@@ -978,6 +982,127 @@ class Hindsight:
             document_id=document_id,
             state=state,
             consolidation_state=consolidation_state,
+            _request_timeout=self._timeout,
+        )
+
+    def get_memory(self, bank_id: str, memory_id: str) -> MemoryUnitResponse:
+        """
+        Fetch a single memory unit (sync wrapper — prefer :meth:`aget_memory` in async code).
+
+        See :meth:`aget_memory` for the full argument and return documentation.
+        """
+        return _run_async(self.aget_memory(bank_id=bank_id, memory_id=memory_id))
+
+    async def aget_memory(self, bank_id: str, memory_id: str) -> MemoryUnitResponse:
+        """Fetch a single memory unit: text, metadata, entities, dates and state
+        (async — preferred over :meth:`get_memory`)."""
+        return await self._memory_api.get_memory(
+            bank_id=bank_id,
+            memory_id=memory_id,
+            _request_timeout=self._timeout,
+        )
+
+    def get_memories(self, bank_id: str, ids: list[str]) -> GetMemoryUnitsResponse:
+        """
+        Fetch several memory units by ID (sync wrapper — prefer :meth:`aget_memories` in async code).
+
+        See :meth:`aget_memories` for the full argument and return documentation.
+        """
+        return _run_async(self.aget_memories(bank_id=bank_id, ids=ids))
+
+    async def aget_memories(self, bank_id: str, ids: list[str]) -> GetMemoryUnitsResponse:
+        """Fetch up to 100 memory units by ID in one request (async — preferred over :meth:`get_memories`).
+
+        Returns a response whose ``items`` maps each found ID to its unit (same fields as a
+        single fetch) and whose ``missing`` lists the IDs that do not exist in the bank or
+        that the caller cannot read. A malformed ID fails the whole request.
+        """
+        return await self._memory_api.get_memories(
+            bank_id=bank_id,
+            get_memory_units_request=GetMemoryUnitsRequest(ids=ids),
+            _request_timeout=self._timeout,
+        )
+
+    def list_documents(
+        self,
+        bank_id: str,
+        q: str | None = None,
+        tags: list[str] | None = None,
+        tags_match: str | None = None,
+        tag_groups: list[dict[str, Any]] | None = None,
+        time_field: Literal["created_at", "updated_at"] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+        cursor: str | None = None,
+    ) -> ListDocumentsResponse:
+        """
+        List documents (sync wrapper — prefer :meth:`alist_documents` in async code).
+
+        See :meth:`alist_documents` for the full argument and return documentation.
+        """
+        return _run_async(
+            self.alist_documents(
+                bank_id=bank_id,
+                q=q,
+                tags=tags,
+                tags_match=tags_match,
+                tag_groups=tag_groups,
+                time_field=time_field,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset,
+                cursor=cursor,
+            )
+        )
+
+    async def alist_documents(
+        self,
+        bank_id: str,
+        q: str | None = None,
+        tags: list[str] | None = None,
+        tags_match: str | None = None,
+        tag_groups: list[dict[str, Any]] | None = None,
+        time_field: Literal["created_at", "updated_at"] | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+        cursor: str | None = None,
+    ) -> ListDocumentsResponse:
+        """List documents in a bank (async — preferred over :meth:`list_documents`).
+
+        Args:
+            bank_id: The memory bank ID
+            q: Case-insensitive substring match on document ID or text (unindexed; for browsing)
+            tags: Only documents carrying these tags, matched per ``tags_match``
+            tags_match: 'any', 'all', 'any_strict' (server default), 'all_strict' or 'exact'
+            tag_groups: Compound boolean tag filter, same shape as recall's ``tag_groups``.
+                Not combined with ``tags``.
+            time_field: Axis to filter and order by, 'created_at' or 'updated_at' (default)
+            start_date: ISO-8601, inclusive
+            end_date: ISO-8601, exclusive
+            limit: Maximum documents to return (server default 100)
+            offset: Rows to skip; not combined with ``cursor``
+            cursor: The previous page's ``next_cursor``, to resume right after it
+
+        Returns:
+            ListDocumentsResponse with ``items``, ``total`` and ``next_cursor``
+        """
+        return await self._documents_api.list_documents(
+            bank_id=bank_id,
+            q=q,
+            tags=tags,
+            tags_match=tags_match,
+            tag_groups=json.dumps(tag_groups) if tag_groups else None,
+            time_field=time_field,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
             _request_timeout=self._timeout,
         )
 

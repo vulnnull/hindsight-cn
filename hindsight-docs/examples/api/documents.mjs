@@ -45,44 +45,37 @@ await client.retain('my-bank', 'Project deadline: April 15 (extended)', {
 
 
 // [docs:document-list]
-const apiClient = createClient(createConfig({ baseUrl: 'http://localhost:8888' }));
-
 // List all documents
-const { data: allDocs } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' }
-});
+const allDocs = await client.listDocuments('my-bank');
 console.log(`Total documents: ${allDocs.total}`);
 
 // Filter by document ID substring
-const { data: reportDocs } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { q: 'report' }
-});
+const reportDocs = await client.listDocuments('my-bank', { q: 'report' });
 
 // Filter by tags — only docs tagged with "team-a" (untagged excluded)
-const { data: taggedDocs } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { tags: ['team-a'], tags_match: 'any_strict' }
-});
+const taggedDocs = await client.listDocuments('my-bank', { tags: ['team-a'], tagsMatch: 'any_strict' });
 
 // Combine ID search and tags
-const { data: filtered } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { q: 'meeting', tags: ['team-a', 'team-b'], tags_match: 'all_strict' }
+const filtered = await client.listDocuments('my-bank', {
+    q: 'meeting',
+    tags: ['team-a', 'team-b'],
+    tagsMatch: 'all_strict', // must have both tags
+});
+
+// Compound filter: tagged "team-a" OR "team-b", and NOT "archived"
+const grouped = await client.listDocuments('my-bank', {
+    tagGroups: [
+        { or: [{ tags: ['team-a'] }, { tags: ['team-b'] }] },
+        { not: { tags: ['archived'] } },
+    ],
 });
 
 // Paginate
-const { data: page } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { limit: 20, offset: 40 }
-});
+const page = await client.listDocuments('my-bank', { limit: 20, offset: 40 });
 console.log(`Page items: ${page.items.length}`);
 // [/docs:document-list]
+
+const apiClient = createClient(createConfig({ baseUrl: HINDSIGHT_URL }));
 
 
 // [docs:document-get]

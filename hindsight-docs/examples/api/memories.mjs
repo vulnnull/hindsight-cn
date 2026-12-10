@@ -3,7 +3,7 @@
  * Memories API examples for Hindsight (Node.js) — read, list, and curate memory units.
  * Run: node examples/api/memories.mjs
  */
-import { HindsightClient, sdk, createClient, createConfig } from '@vectorize-io/hindsight-client';
+import { HindsightClient } from '@vectorize-io/hindsight-client';
 
 const HINDSIGHT_URL = process.env.HINDSIGHT_API_URL || 'http://localhost:8888';
 const BANK_ID = 'memories-demo-bank';
@@ -52,9 +52,7 @@ const memoryId = fact.id;
 
 // [docs:get-memory]
 // Fetch a single memory unit (metadata, entities, dates, state).
-const memory = await (
-    await fetch(`${HINDSIGHT_URL}/v1/default/banks/${BANK_ID}/memories/${memoryId}`)
-).json();
+const memory = await client.getMemory(BANK_ID, memoryId);
 console.log(`Text: ${memory.text}`);
 console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 // [/docs:get-memory]
@@ -62,12 +60,7 @@ console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 // [docs:get-memories]
 // Fetch several memory units by ID in one request (up to 100), keyed by ID.
 // IDs that do not exist or that you cannot read come back in `missing`.
-const apiClient = createClient(createConfig({ baseUrl: HINDSIGHT_URL }));
-const { data: found } = await sdk.getMemories({
-    client: apiClient,
-    path: { bank_id: BANK_ID },
-    body: { ids: [memoryId] },
-});
+const found = await client.getMemories(BANK_ID, [memoryId]);
 console.log(`Found: ${Object.keys(found.items)}  Missing: ${found.missing}`);
 // [/docs:get-memories]
 

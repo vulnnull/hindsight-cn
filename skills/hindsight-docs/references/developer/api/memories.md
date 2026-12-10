@@ -96,7 +96,7 @@ Fetch a memory unit by ID, including its content, metadata, entities, timestamps
 
 ```python
 # Fetch a single memory unit (includes metadata, entities, dates, and state).
-memory = await client.memory.get_memory(bank_id=BANK_ID, memory_id=memory_id)
+memory = await client.aget_memory(bank_id=BANK_ID, memory_id=memory_id)
 
 print(f"Text: {memory.text}")
 print(f"Type: {memory.type}  Entities: {memory.entities}  State: {memory.state}")
@@ -106,9 +106,7 @@ print(f"Type: {memory.type}  Entities: {memory.entities}  State: {memory.state}"
 
 ```javascript
 // Fetch a single memory unit (metadata, entities, dates, state).
-const memory = await (
-    await fetch(`${HINDSIGHT_URL}/v1/default/banks/${BANK_ID}/memories/${memoryId}`)
-).json();
+const memory = await client.getMemory(BANK_ID, memoryId);
 console.log(`Text: ${memory.text}`);
 console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 ```
@@ -117,7 +115,7 @@ console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 
 ```bash
 # Fetch a single memory unit (metadata, entities, dates, state)
-curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$MEMORY_ID"
+hindsight memory get "$BANK_ID" "$MEMORY_ID"
 ```
 
 ### Go
@@ -137,10 +135,7 @@ Fetch up to 100 memory units in one request, for example the evidence a saved an
 ```python
 # Fetch several memory units by ID in one request (up to 100), keyed by ID.
 # IDs that do not exist or that you cannot read come back in `missing`.
-found = await client.memory.get_memories(
-    bank_id=BANK_ID,
-    get_memory_units_request=GetMemoryUnitsRequest(ids=[memory_id]),
-)
+found = await client.aget_memories(bank_id=BANK_ID, ids=[memory_id])
 for unit_id, unit in found.items.items():
     print(f"{unit_id}: {unit.text}")
 print(f"Missing: {found.missing}")
@@ -151,12 +146,7 @@ print(f"Missing: {found.missing}")
 ```javascript
 // Fetch several memory units by ID in one request (up to 100), keyed by ID.
 // IDs that do not exist or that you cannot read come back in `missing`.
-const apiClient = createClient(createConfig({ baseUrl: HINDSIGHT_URL }));
-const { data: found } = await sdk.getMemories({
-    client: apiClient,
-    path: { bank_id: BANK_ID },
-    body: { ids: [memoryId] },
-});
+const found = await client.getMemories(BANK_ID, [memoryId]);
 console.log(`Found: ${Object.keys(found.items)}  Missing: ${found.missing}`);
 ```
 
@@ -204,7 +194,7 @@ console.log(`Observation history entries: ${history.length}`);
 
 ```bash
 # Get the refresh history of a derived observation
-curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$OBSERVATION_ID/history"
+hindsight memory history "$BANK_ID" "$OBSERVATION_ID"
 ```
 
 ### Go

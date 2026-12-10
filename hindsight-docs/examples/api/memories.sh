@@ -33,7 +33,7 @@ MEMORY_ID=$(hindsight memory list "$BANK_ID" -o json | python3 -c "import sys,js
 if [ -n "$MEMORY_ID" ]; then
   # [docs:get-memory]
   # Fetch a single memory unit (metadata, entities, dates, state)
-  curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$MEMORY_ID"
+  hindsight memory get "$BANK_ID" "$MEMORY_ID"
   # [/docs:get-memory]
 
   # [docs:get-memories]
@@ -81,7 +81,7 @@ OBSERVATION_ID=$(hindsight memory list "$BANK_ID" -o json | python3 -c "import s
 if [ -n "$OBSERVATION_ID" ]; then
   # [docs:observation-history]
   # Get the refresh history of a derived observation
-  curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$OBSERVATION_ID/history"
+  hindsight memory history "$BANK_ID" "$OBSERVATION_ID"
   # [/docs:observation-history]
 fi
 

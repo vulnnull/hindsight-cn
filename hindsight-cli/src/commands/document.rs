@@ -1,4 +1,4 @@
-use crate::api::{ApiClient, TagChange};
+use crate::api::{ApiClient, PageTagFilter, TagChange};
 use crate::output::{self, OutputFormat};
 use crate::ui;
 use anyhow::Result;
@@ -12,12 +12,13 @@ pub fn list(
     date: Option<String>,
     limit: i32,
     offset: i32,
+    filter: &PageTagFilter,
     verbose: bool,
     output_format: OutputFormat,
 ) -> Result<()> {
     // If date filter is provided, use the date-aware listing
     if date.is_some() {
-        return list_with_date(client, agent_id, date.as_deref(), verbose, output_format);
+        return list_with_date(client, agent_id, date.as_deref(), filter, verbose, output_format);
     }
 
     let spinner = if output_format == OutputFormat::Pretty {
@@ -32,6 +33,7 @@ pub fn list(
         Some(limit),
         Some(offset),
         None,
+        filter,
         verbose,
     );
 
@@ -67,6 +69,7 @@ fn list_with_date(
     client: &ApiClient,
     bank_id: &str,
     date_filter: Option<&str>,
+    filter: &PageTagFilter,
     verbose: bool,
     output_format: OutputFormat,
 ) -> Result<()> {
@@ -77,7 +80,7 @@ fn list_with_date(
     };
 
     // Fetch all documents with pagination
-    let all_docs = fetch_all_documents(client, bank_id, verbose)?;
+    let all_docs = fetch_all_documents(client, bank_id, filter, verbose)?;
 
     if let Some(mut sp) = spinner {
         sp.finish();
@@ -153,6 +156,7 @@ fn list_with_date(
 fn fetch_all_documents(
     client: &ApiClient,
     bank_id: &str,
+    filter: &PageTagFilter,
     verbose: bool,
 ) -> Result<Vec<serde_json::Value>> {
     const LIMIT: i32 = 500;
@@ -171,6 +175,7 @@ fn fetch_all_documents(
             Some(LIMIT),
             page_offset,
             page_cursor,
+            filter,
             verbose,
         )?;
 

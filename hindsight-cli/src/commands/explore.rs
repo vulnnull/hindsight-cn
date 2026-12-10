@@ -286,7 +286,7 @@ impl App {
     fn load_documents(&mut self, bank_id: &str) -> Result<()> {
         let response =
             self.client
-                .list_documents(bank_id, None, Some(100), Some(0), None, false)?;
+                .list_documents(bank_id, None, Some(100), Some(0), None, &Default::default(), false)?;
         self.documents = rows_as_maps(&response.items)?;
 
         normalize_headered_selection(&mut self.documents_state, self.documents.len());

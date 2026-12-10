@@ -452,83 +452,68 @@ Because filtering and ordering follow the same column, `total` counts only the d
 ### Python
 
 ```python
-from hindsight_client_api import ApiClient, Configuration
-from hindsight_client_api.api import DocumentsApi
+# List all documents
+result = client.list_documents(bank_id="my-bank")
+print(f"Total documents: {result.total}")
 
-async def list_documents_example():
-    config = Configuration(host="http://localhost:8888")
-    api_client = ApiClient(config)
-    api = DocumentsApi(api_client)
+# Filter by document ID substring
+result = client.list_documents(bank_id="my-bank", q="report")
 
-    # List all documents
-    result = await api.list_documents(bank_id="my-bank")
-    print(f"Total documents: {result.total}")
+# Filter by tags — only docs tagged with "team-a" (untagged excluded)
+result = client.list_documents(bank_id="my-bank", tags=["team-a"], tags_match="any_strict")
 
-    # Filter by document ID substring
-    result = await api.list_documents(bank_id="my-bank", q="report")
+# Combine ID search and tags
+result = client.list_documents(
+    bank_id="my-bank",
+    q="meeting",
+    tags=["team-a", "team-b"],
+    tags_match="all_strict",  # must have both tags
+)
 
-    # Filter by tags — only docs tagged with "team-a" (untagged excluded)
-    result = await api.list_documents(
-        bank_id="my-bank",
-        tags=["team-a"],
-        tags_match="any_strict",
-    )
+# Compound filter: tagged "team-a" OR "team-b", and NOT "archived"
+result = client.list_documents(
+    bank_id="my-bank",
+    tag_groups=[
+        {"or": [{"tags": ["team-a"]}, {"tags": ["team-b"]}]},
+        {"not": {"tags": ["archived"]}},
+    ],
+)
 
-    # Combine ID search and tags
-    result = await api.list_documents(
-        bank_id="my-bank",
-        q="meeting",
-        tags=["team-a", "team-b"],
-        tags_match="all_strict",  # must have both tags
-    )
-
-    # Paginate
-    result = await api.list_documents(bank_id="my-bank", limit=20, offset=40)
-    print(f"Page items: {len(result.items)}")
-
-import asyncio
-asyncio.run(list_documents_example())
+# Paginate
+result = client.list_documents(bank_id="my-bank", limit=20, offset=40)
+print(f"Page items: {len(result.items)}")
 ```
 
 ### Node.js
 
 ```javascript
-const apiClient = createClient(createConfig({ baseUrl: 'http://localhost:8888' }));
-
 // List all documents
-const { data: allDocs } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' }
-});
+const allDocs = await client.listDocuments('my-bank');
 console.log(`Total documents: ${allDocs.total}`);
 
 // Filter by document ID substring
-const { data: reportDocs } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { q: 'report' }
-});
+const reportDocs = await client.listDocuments('my-bank', { q: 'report' });
 
 // Filter by tags — only docs tagged with "team-a" (untagged excluded)
-const { data: taggedDocs } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { tags: ['team-a'], tags_match: 'any_strict' }
-});
+const taggedDocs = await client.listDocuments('my-bank', { tags: ['team-a'], tagsMatch: 'any_strict' });
 
 // Combine ID search and tags
-const { data: filtered } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { q: 'meeting', tags: ['team-a', 'team-b'], tags_match: 'all_strict' }
+const filtered = await client.listDocuments('my-bank', {
+    q: 'meeting',
+    tags: ['team-a', 'team-b'],
+    tagsMatch: 'all_strict', // must have both tags
+});
+
+// Compound filter: tagged "team-a" OR "team-b", and NOT "archived"
+const grouped = await client.listDocuments('my-bank', {
+    tagGroups: [
+        { or: [{ tags: ['team-a'] }, { tags: ['team-b'] }] },
+        { not: { tags: ['archived'] } },
+    ],
 });
 
 // Paginate
-const { data: page } = await sdk.listDocuments({
-    client: apiClient,
-    path: { bank_id: 'my-bank' },
-    query: { limit: 20, offset: 40 }
-});
+const page = await client.listDocuments('my-bank', { limit: 20, offset: 40 });
 console.log(`Page items: ${page.items.length}`);
 ```
 
@@ -540,6 +525,13 @@ hindsight document list "$BANK_ID"
 
 # Filter by ID substring
 hindsight document list "$BANK_ID" --query notes
+
+# Filter by tags (untagged documents are left out)
+hindsight document list "$BANK_ID" --tags team-a
+
+# Compound filter: tagged team-a OR team-b, and NOT archived
+hindsight document list "$BANK_ID" \
+  --tag-groups '[{"or":[{"tags":["team-a"]},{"tags":["team-b"]}]},{"not":{"tags":["archived"]}}]'
 ```
 
 ### Go
@@ -553,6 +545,15 @@ if err != nil {
 for _, d := range docs.Items {
 	fmt.Printf("%s: %d memories\n", d.Id, d.GetMemoryUnitCount())
 }
+
+// Compound tag filter: tagged team-a OR team-b, and NOT archived (JSON-encoded)
+grouped, _, err := client.DocumentsAPI.ListDocuments(ctx, "my-bank").
+	TagGroups(`[{"or":[{"tags":["team-a"]},{"tags":["team-b"]}]},{"not":{"tags":["archived"]}}]`).
+	Execute()
+if err != nil {
+	log.Fatalf("Failed to list documents: %v", err)
+}
+fmt.Printf("Grouped: %d documents\n", grouped.Total)
 ```
 
 ### Filtering Options

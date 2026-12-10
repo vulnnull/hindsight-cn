@@ -1,5 +1,5 @@
 /**
- * The list time window's request mapping (#4349).
+ * The list filters' and by-id fetches' request mapping (#4349).
  *
  * Like the other *_mapping tests these do NOT require a running server: the
  * generated sdk layer is mocked so we can assert the camelCase options land on
@@ -81,6 +81,37 @@ describe("list time window mapping", () => {
 
     const query = mockedListDocuments.mock.calls[0][0].query as any;
     expect(query.cursor).toBe("abc");
+  });
+
+  test("listDocuments maps the tag filter onto the query", async () => {
+    const tagGroups = [{ or: [{ tags: ["user:kate"] }, { tags: ["team"] }] }];
+    await client.listDocuments("bank", { tags: ["a"], tagsMatch: "all", tagGroups });
+
+    const query = mockedListDocuments.mock.calls[0][0].query as any;
+    expect(query.tags).toEqual(["a"]);
+    expect(query.tags_match).toBe("all");
+    // A GET carries the boolean tree as one JSON-encoded query param.
+    expect(JSON.parse(query.tag_groups)).toEqual(tagGroups);
+  });
+
+  test("getMemories sends the ids in the body", async () => {
+    const mocked = sdk.getMemories as jest.MockedFunction<typeof sdk.getMemories>;
+    mocked.mockResolvedValue({ data: { items: {}, missing: ["x"] } } as any);
+
+    const res = await client.getMemories("bank", ["x"]);
+
+    expect(mocked.mock.calls[0][0].body).toEqual({ ids: ["x"] });
+    expect(mocked.mock.calls[0][0].path).toEqual({ bank_id: "bank" });
+    expect(res.missing).toEqual(["x"]);
+  });
+
+  test("getMemory puts the id in the path", async () => {
+    const mocked = sdk.getMemory as jest.MockedFunction<typeof sdk.getMemory>;
+    mocked.mockResolvedValue({ data: { id: "m1" } } as any);
+
+    await client.getMemory("bank", "m1");
+
+    expect(mocked.mock.calls[0][0].path).toEqual({ bank_id: "bank", memory_id: "m1" });
   });
 
   test("the window is absent unless asked for", async () => {

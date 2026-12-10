@@ -802,6 +802,19 @@ enum DocumentCommands {
         /// Offset for pagination
         #[arg(short = 's', long, default_value = "0")]
         offset: i32,
+
+        /// Only documents carrying these tags (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        tags: Vec<String>,
+
+        /// Tag matching mode: any, all, any_strict, all_strict, exact (default: any_strict,
+        /// which leaves untagged documents out)
+        #[arg(long)]
+        tags_match: Option<String>,
+
+        /// Compound tag filter as JSON, same shape as recall's tag_groups (not combined with --tags)
+        #[arg(long)]
+        tag_groups: Option<String>,
     },
 
     /// Get a specific document by ID
@@ -2258,6 +2271,9 @@ fn run() -> Result<()> {
                 date,
                 limit,
                 offset,
+                tags,
+                tags_match,
+                tag_groups,
             } => commands::document::list(
                 &client,
                 &bank_id,
@@ -2265,6 +2281,7 @@ fn run() -> Result<()> {
                 date,
                 limit,
                 offset,
+                &commands::pages::tag_filter(tags, tags_match, tag_groups)?,
                 verbose,
                 output_format,
             ),
