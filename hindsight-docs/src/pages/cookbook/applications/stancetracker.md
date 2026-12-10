@@ -81,7 +81,7 @@ TAVILY_API_KEY=your_tavily_api_key_here
 # LLM Provider
 LLM_PROVIDER=openai  # or anthropic, groq
 LLM_API_KEY=your_llm_api_key_here
-LLM_MODEL=gpt-4-turbo-preview
+LLM_MODEL=gpt-6-luna
 ```
 
 ### 3. Start Hindsight

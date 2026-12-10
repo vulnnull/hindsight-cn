@@ -44,7 +44,7 @@ With Hindsight memory:
 docker run -d -p 8888:8888 -p 9999:9999 \
   -e HINDSIGHT_API_LLM_PROVIDER=openai \
   -e HINDSIGHT_API_LLM_API_KEY=$OPENAI_API_KEY \
-  -e HINDSIGHT_API_LLM_MODEL=gpt-4o-mini \
+  -e HINDSIGHT_API_LLM_MODEL=gpt-6-luna \
   images.hindsight.ai/hindsight:latest
 ```
 
@@ -111,7 +111,7 @@ This is especially valuable for:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| Model | gpt-4o-mini | LLM model for routing decisions |
+| Model | gpt-6-luna | LLM model for routing decisions |
 | Temperature (No Memory) | 0.7 | Randomness for baseline tests |
 | Hindsight API URL | http://localhost:8888 | Hindsight server URL |
 

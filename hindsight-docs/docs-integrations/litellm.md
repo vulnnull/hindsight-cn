@@ -49,7 +49,7 @@ hindsight_litellm.enable()
 
 # Step 4: Use completion with memory
 response = hindsight_litellm.completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "What did we discuss about AI?"}],
     hindsight_query="What do I know about AI discussions?",
 )
@@ -130,7 +130,7 @@ Override any default on individual calls using `hindsight_*` kwargs:
 
 ```python
 response = hindsight_litellm.completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[...],
     hindsight_query="Where is Alice located?",      # Custom query for memory lookup
     hindsight_reflect_context="Currently on floor 3",  # Per-call reflect context override
@@ -193,7 +193,7 @@ hindsight_litellm.completion(model="gpt-4o", messages=messages, hindsight_query=
 hindsight_litellm.completion(model="claude-sonnet-4-20250514", messages=messages, hindsight_query="greeting")
 
 # Groq
-hindsight_litellm.completion(model="groq/llama-3.1-70b-versatile", messages=messages, hindsight_query="greeting")
+hindsight_litellm.completion(model="groq/openai/gpt-oss-120b", messages=messages, hindsight_query="greeting")
 
 # Azure OpenAI
 hindsight_litellm.completion(model="azure/gpt-4", messages=messages, hindsight_query="greeting")
@@ -332,7 +332,7 @@ set_defaults(bank_id="my-agent", use_reflect=True)
 enable()
 
 response = completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "What's my favorite color?"}],
     hindsight_query="What is the user's favorite color?",
 )

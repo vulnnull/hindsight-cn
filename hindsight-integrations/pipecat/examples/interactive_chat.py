@@ -81,7 +81,7 @@ def get_openai_response(messages: list[dict]) -> str | None:
 
     client = OpenAI(api_key=api_key)
     resp = client.chat.completions.create(
-        model=os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+        model=os.environ.get("OPENAI_MODEL", "gpt-6-luna"),
         messages=messages,  # type: ignore[arg-type]
         max_tokens=200,
     )

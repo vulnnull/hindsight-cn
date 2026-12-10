@@ -84,7 +84,7 @@ Enable the integration, then call `completion()` exactly as you would with LiteL
 hindsight_litellm.enable()
 
 response = hindsight_litellm.completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "What did we discuss about AI?"}],
     hindsight_query="What do I know about AI discussions?",
 )
@@ -99,7 +99,7 @@ messages = [{"role": "user", "content": "Hello!"}]
 
 hindsight_litellm.completion(model="gpt-4o", messages=messages, hindsight_query="greeting")
 hindsight_litellm.completion(model="claude-sonnet-4-20250514", messages=messages, hindsight_query="greeting")
-hindsight_litellm.completion(model="groq/llama-3.1-70b-versatile", messages=messages, hindsight_query="greeting")
+hindsight_litellm.completion(model="groq/openai/gpt-oss-120b", messages=messages, hindsight_query="greeting")
 ```
 
 ## How the integration uses memory

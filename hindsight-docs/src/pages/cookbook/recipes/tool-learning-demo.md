@@ -191,7 +191,7 @@ def make_routing_request(user_request: str, use_hindsight: bool, bank_id: Option
 
     if use_hindsight and bank_id:
         response = hindsight_litellm.completion(
-            model="gpt-4o-mini",
+            model="gpt-6-luna",
             messages=messages,
             tools=TOOLS,
             tool_choice="required",
@@ -199,7 +199,7 @@ def make_routing_request(user_request: str, use_hindsight: bool, bank_id: Option
         )
     else:
         response = litellm.completion(
-            model="gpt-4o-mini",
+            model="gpt-6-luna",
             messages=messages,
             tools=TOOLS,
             tool_choice="required",

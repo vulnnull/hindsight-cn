@@ -335,7 +335,7 @@ pip install hindsight-api
 
 set HINDSIGHT_API_LLM_PROVIDER=openai
 set HINDSIGHT_API_LLM_API_KEY=sk-xxx
-set HINDSIGHT_API_LLM_MODEL=gpt-4o-mini
+set HINDSIGHT_API_LLM_MODEL=gpt-6-luna
 
 hindsight-api
 ```
@@ -370,7 +370,7 @@ pip install hindsight-api
 set HINDSIGHT_API_DATABASE_URL=postgresql://postgres@localhost:5432/hindsight
 set HINDSIGHT_API_LLM_PROVIDER=openai
 set HINDSIGHT_API_LLM_API_KEY=sk-xxx
-set HINDSIGHT_API_LLM_MODEL=gpt-4o-mini
+set HINDSIGHT_API_LLM_MODEL=gpt-6-luna
 
 hindsight-api
 ```

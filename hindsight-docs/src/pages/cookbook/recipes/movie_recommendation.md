@@ -31,7 +31,7 @@ export OPENAI_API_KEY="your-openai-api-key"
 
 docker run --rm -it --pull always -p 8888:8888 -p 9999:9999 \
   -e HINDSIGHT_API_LLM_API_KEY=$OPENAI_API_KEY \
-  -e HINDSIGHT_API_LLM_MODEL=gpt-4o-mini \
+  -e HINDSIGHT_API_LLM_MODEL=gpt-6-luna \
   -v $HOME/.hindsight-docker:/home/hindsight/.pg0 \
   images.hindsight.ai/hindsight:latest
 ```
@@ -121,7 +121,7 @@ Give thoughtful, personalized recommendations based on their tastes.
 If they mention new preferences, acknowledge them."""
 
     response = openai_client.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_query},

@@ -21,7 +21,7 @@ pip install hindsight-ag2
 from autogen import AssistantAgent, UserProxyAgent, LLMConfig
 from hindsight_ag2 import register_hindsight_tools
 
-llm_config = LLMConfig(api_type="openai", model="gpt-4o-mini")
+llm_config = LLMConfig(api_type="openai", model="gpt-6-luna")
 
 with llm_config:
     assistant = AssistantAgent(
@@ -116,7 +116,7 @@ for tool_fn in tools:
 from autogen import AssistantAgent, UserProxyAgent, GroupChat, GroupChatManager, LLMConfig
 from hindsight_ag2 import register_hindsight_tools
 
-llm_config = LLMConfig(api_type="openai", model="gpt-4o-mini")
+llm_config = LLMConfig(api_type="openai", model="gpt-6-luna")
 
 with llm_config:
     researcher = AssistantAgent(name="researcher", system_message="You research topics.")

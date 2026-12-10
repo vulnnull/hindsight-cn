@@ -42,7 +42,7 @@ hindsight_litellm.enable()
 
 # Step 4: Use with explicit hindsight_query (required when inject_memories=True)
 response = hindsight_litellm.completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "What did we discuss about AI?"}],
     hindsight_query="What do I know about AI discussions?",  # Required!
 )
@@ -59,7 +59,7 @@ Here's what happens under the hood when you call `completion()`:
 │  1. YOUR CODE                                                               │
 │  ───────────────────────────────────────────────────────────────────────── │
 │  response = hindsight_litellm.completion(                                   │
-│      model="gpt-4o-mini",                                                   │
+│      model="gpt-6-luna",                                                   │
 │      messages=[{"role": "user", "content": "Help me with my Python project"}]│
 │  )                                                                          │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -101,7 +101,7 @@ Here's what happens under the hood when you call `completion()`:
 │  4. LLM CALL                                                                │
 │  ───────────────────────────────────────────────────────────────────────── │
 │  # The enriched prompt is sent to the LLM                                   │
-│  response = litellm.completion(model="gpt-4o-mini", messages=messages)      │
+│  response = litellm.completion(model="gpt-6-luna", messages=messages)      │
 │                                                                             │
 │  # LLM now has context and can give personalized responses like:            │
 │  # "Since you're working on your FastAPI app, here's how to add tests       │
@@ -194,7 +194,7 @@ Override any default on individual calls using `hindsight_*` kwargs:
 
 ```python
 response = hindsight_litellm.completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[...],
     hindsight_query="Where is Alice located?",      # REQUIRED when inject_memories=True
     hindsight_reflect_context="Currently on floor 3",  # Per-call reflect context override
@@ -258,7 +258,7 @@ hindsight_litellm.completion(model="gpt-4o", messages=messages, hindsight_query=
 hindsight_litellm.completion(model="claude-sonnet-4-20250514", messages=messages, hindsight_query="greeting")
 
 # Groq
-hindsight_litellm.completion(model="groq/llama-3.1-70b-versatile", messages=messages, hindsight_query="greeting")
+hindsight_litellm.completion(model="groq/openai/gpt-oss-120b", messages=messages, hindsight_query="greeting")
 
 # Azure OpenAI
 hindsight_litellm.completion(model="azure/gpt-4", messages=messages, hindsight_query="greeting")
@@ -408,7 +408,7 @@ set_defaults(bank_id="my-agent", use_reflect=True)
 enable()
 
 response = completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[{"role": "user", "content": "What's my favorite color?"}],
     hindsight_query="What is the user's favorite color?",
 )

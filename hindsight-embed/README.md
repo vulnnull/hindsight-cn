@@ -202,7 +202,7 @@ When you run `hindsight-embed configure` without specifying a profile, it config
 hindsight-embed configure --profile my-app \
   --env HINDSIGHT_API_LLM_PROVIDER=openai \
   --env HINDSIGHT_API_LLM_API_KEY=sk-xxx \
-  --env HINDSIGHT_API_LLM_MODEL=gpt-4o-mini
+  --env HINDSIGHT_API_LLM_MODEL=gpt-6-luna
 
 # Create a profile interactively
 hindsight-embed configure --profile staging

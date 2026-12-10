@@ -38,7 +38,7 @@ export LLM_API_KEY="your-llm-api-key"
 
 docker run --rm -it --pull always -p 8888:8888 -p 9999:9999 \
   -e HINDSIGHT_API_LLM_API_KEY=$LLM_API_KEY \
-  -e HINDSIGHT_API_LLM_MODEL=gpt-4o-mini \
+  -e HINDSIGHT_API_LLM_MODEL=gpt-6-luna \
   -v $HOME/.hindsight-docker:/home/hindsight/.pg0 \
   images.hindsight.ai/hindsight:latest
 ```

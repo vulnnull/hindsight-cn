@@ -39,7 +39,7 @@ from hindsight import HindsightServer, HindsightClient
 
 with HindsightServer(
     llm_provider="openai",
-    llm_model="gpt-4o-mini",
+    llm_model="gpt-6-luna",
     llm_api_key=os.environ["OPENAI_API_KEY"],
 ) as server:
     client = HindsightClient(base_url=server.url)
@@ -66,7 +66,7 @@ import os
 client = HindsightEmbedded(
     profile="myapp",                        # Profile for data isolation
     llm_provider="openai",
-    llm_model="gpt-4o-mini",
+    llm_model="gpt-6-luna",
     llm_api_key=os.environ["OPENAI_API_KEY"],
 )
 

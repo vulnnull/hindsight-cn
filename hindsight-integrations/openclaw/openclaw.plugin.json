@@ -101,7 +101,7 @@
       },
       "llmModel": {
         "type": "string",
-        "description": "LLM model to use (e.g. 'gpt-4o-mini', 'claude-3-5-haiku-20241022'). Used with llmProvider."
+        "description": "LLM model to use (e.g. 'gpt-6-luna', 'claude-haiku-5-5'). Used with llmProvider."
       },
       "llmApiKey": {
         "type": ["string", "object"],
@@ -454,7 +454,7 @@
     },
     "llmModel": {
       "label": "LLM Model",
-      "placeholder": "e.g. gpt-4o-mini, claude-3-5-haiku-20241022"
+      "placeholder": "e.g. gpt-6-luna, claude-haiku-5-5"
     },
     "llmApiKey": {
       "label": "LLM API Key",

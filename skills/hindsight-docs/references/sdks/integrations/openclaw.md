@@ -306,7 +306,7 @@ openclaw config set plugins.entries.hindsight-openclaw.config.llmApiKey \
 **Override the model (optional — Hindsight picks a sensible default per provider):**
 
 ```bash
-openclaw config set plugins.entries.hindsight-openclaw.config.llmModel gpt-4o-mini
+openclaw config set plugins.entries.hindsight-openclaw.config.llmModel gpt-6-luna
 ```
 
 **OpenAI-compatible providers (OpenRouter, Azure OpenAI, vLLM, ...):**
@@ -598,7 +598,7 @@ Check gateway logs for memory operations:
 tail -f /tmp/openclaw/openclaw-*.log | grep Hindsight
 
 # Should see on startup:
-# [Hindsight] ✓ Using provider: openai, model: gpt-4o-mini
+# [Hindsight] ✓ Using provider: openai, model: gpt-6-luna
 # or
 # [Hindsight] ✓ Using provider: claude-code, model: claude-sonnet-4-20250514
 

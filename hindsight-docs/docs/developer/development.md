@@ -51,7 +51,7 @@ HINDSIGHT_API_DATABASE_URL=postgresql://hindsight:hindsight_dev@localhost:5432/h
 # LLM Provider (choose one)
 HINDSIGHT_API_LLM_PROVIDER=groq
 HINDSIGHT_API_LLM_API_KEY=gsk_xxxxxxxxxxxx
-HINDSIGHT_API_LLM_MODEL=llama-3.1-70b-versatile
+HINDSIGHT_API_LLM_MODEL=openai/gpt-oss-120b
 ```
 
 ### 5. Start the API Server

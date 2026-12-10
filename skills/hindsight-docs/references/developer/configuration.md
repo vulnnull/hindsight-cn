@@ -390,7 +390,7 @@ export HINDSIGHT_API_LLM_MODEL=gpt-5.6
 # Gemini
 export HINDSIGHT_API_LLM_PROVIDER=gemini
 export HINDSIGHT_API_LLM_API_KEY=xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=gemini-2.0-flash
+export HINDSIGHT_API_LLM_MODEL=gemini-3.8-flash
 # Optional: Use Gemini Flex for 50% cost savings (best-effort inference)
 # export HINDSIGHT_API_LLM_GEMINI_SERVICE_TIER=flex
 
@@ -408,7 +408,7 @@ export HINDSIGHT_API_LLM_MODEL=claude-sonnet-4-20250514
 
 # Vertex AI (Google Cloud - uses native genai SDK)
 export HINDSIGHT_API_LLM_PROVIDER=vertexai
-export HINDSIGHT_API_LLM_MODEL=gemini-2.0-flash-001
+export HINDSIGHT_API_LLM_MODEL=gemini-3.8-flash
 export HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID=your-gcp-project-id
 export HINDSIGHT_API_LLM_VERTEXAI_REGION=us-central1
 # Optional: use ADC (gcloud auth application-default login) or provide service account key:
@@ -509,7 +509,7 @@ export HINDSIGHT_API_LLM_MODEL=qwen/qwen3.5-9b
 # Requesty (OpenAI-compatible gateway)
 export HINDSIGHT_API_LLM_PROVIDER=requesty
 export HINDSIGHT_API_LLM_API_KEY=your-requesty-api-key
-export HINDSIGHT_API_LLM_MODEL=openai/gpt-4o-mini
+export HINDSIGHT_API_LLM_MODEL=openai/gpt-6-luna
 
 # DeepSeek (OpenAI-compatible, https://api.deepseek.com)
 export HINDSIGHT_API_LLM_PROVIDER=deepseek
@@ -629,7 +629,7 @@ This is the subscription lane, not xAI API-key support — for `api.x.ai` with a
 export HINDSIGHT_API_LLM_PROVIDER=litellmrouter
 export HINDSIGHT_API_LLM_LITELLMROUTER_CONFIG='{
   "model_list": [
-    {"model_name": "default",  "litellm_params": {"model": "openai/gpt-4o-mini", "api_key": "sk-..."}},
+    {"model_name": "default",  "litellm_params": {"model": "openai/gpt-6-luna", "api_key": "sk-..."}},
     {"model_name": "fallback", "litellm_params": {"model": "anthropic/claude-sonnet-4-5", "api_key": "sk-ant-..."}}
   ],
   "fallbacks": [{"default": ["fallback"]}]

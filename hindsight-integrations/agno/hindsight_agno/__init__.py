@@ -10,7 +10,7 @@ Basic usage::
     from hindsight_agno import HindsightTools, memory_instructions
 
     agent = Agent(
-        model=OpenAIChat(id="gpt-4o-mini"),
+        model=OpenAIChat(id="gpt-6-luna"),
         tools=[HindsightTools(
             bank_id="user-123",
             hindsight_api_url="https://api.hindsight.ai",

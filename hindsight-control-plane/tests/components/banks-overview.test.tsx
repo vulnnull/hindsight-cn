@@ -238,6 +238,22 @@ describe("BanksOverview bulk delete", () => {
     });
     expect(action?.disabled).toBe(false);
   });
+
+  it("keeps long bank ids inside the confirm dialog (#7289)", async () => {
+    const longId = `cm-rel-${"a".repeat(64)}`;
+    listBanks.mockResolvedValue({ banks: [bank(longId)], total: 1, limit: 50, offset: 0 });
+    render(<BanksOverview />);
+    fireEvent.click(await screen.findByLabelText("selectAll"));
+    fireEvent.click(screen.getByText("deleteSelected"));
+
+    const dialog = await screen.findByRole("alertdialog");
+    // The dialog's grid column must be allowed to shrink, or a one-line id widens it
+    // past the dialog edge and `truncate` never cuts it.
+    expect(dialog.className).toContain("grid-cols-[minmax(0,1fr)]");
+    const item = screen.getAllByText(longId).find((el) => el.tagName === "LI");
+    expect(item?.className).toContain("truncate");
+    expect(item?.getAttribute("title")).toBe(longId);
+  });
 });
 
 describe("BanksOverview keyboard access", () => {

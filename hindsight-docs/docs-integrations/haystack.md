@@ -37,7 +37,7 @@ tools = create_hindsight_tools(
 )
 
 agent = Agent(
-    chat_generator=OpenAIChatGenerator(model="gpt-4o-mini"),
+    chat_generator=OpenAIChatGenerator(model="gpt-6-luna"),
     tools=tools,
     system_prompt=(
         "You are a helpful assistant with long-term memory. "
@@ -66,7 +66,7 @@ toolset = HindsightMemoryWrapper(
 )
 
 agent = Agent(
-    chat_generator=OpenAIChatGenerator(model="gpt-4o-mini"),
+    chat_generator=OpenAIChatGenerator(model="gpt-6-luna"),
     tools=toolset,
     system_prompt="You are a helpful assistant with long-term memory.",
 )

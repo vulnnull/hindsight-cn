@@ -32,7 +32,7 @@ memory = HindsightMemoryService.from_url(
     api_key="hsk_...",
 )
 
-agent = LlmAgent(name="assistant", model="gemini-2.0-flash")
+agent = LlmAgent(name="assistant", model="gemini-3.8-flash")
 
 runner = Runner(
     app_name="my-app",
@@ -82,7 +82,7 @@ tools = create_hindsight_tools(
 
 agent = LlmAgent(
     name="assistant",
-    model="gemini-2.0-flash",
+    model="gemini-3.8-flash",
     tools=tools,
 )
 ```

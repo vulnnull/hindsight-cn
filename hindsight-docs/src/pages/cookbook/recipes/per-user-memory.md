@@ -153,7 +153,7 @@ Respond helpfully and reference relevant memories when appropriate."""
 
     # 4. Generate response using OpenAI
     response = llm.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         messages=[
             {"role": "system", "content": system_prompt},
             *[{"role": m["role"], "content": m["content"]} for m in session.messages]
