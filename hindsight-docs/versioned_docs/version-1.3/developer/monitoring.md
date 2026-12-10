@@ -173,7 +173,7 @@ sum(rate(hindsight_retain_documents_total{outcome="no_facts"}[15m]))
 
 **Labels:**
 - `provider`: LLM provider (`openai`, `anthropic`, `gemini`, `groq`, `ollama`, `lmstudio`, `bedrock`, `litellm`)
-- `model`: Model name (e.g., `gpt-4`, `claude-3-sonnet`)
+- `model`: Model name (e.g., `gpt-6-luna`, `claude-haiku-5-5`)
 - `scope`: What the LLM call is for (`memory`, `reflect`, `consolidation`, `answer`)
 - `success`: Whether the call succeeded (`true`, `false`)
 - `token_bucket`: Token count bucket for cardinality control (`0-100`, `100-500`, `500-1k`, `1k-5k`, `5k-10k`, `10k-50k`, `50k+`)
