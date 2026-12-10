@@ -1045,6 +1045,54 @@ async def test_drifted_keys_are_named_back_to_the_model_on_retry():
     assert "what" in detail
 
 
+@pytest.mark.asyncio
+async def test_retry_names_only_the_unread_fact_and_its_foreign_key():
+    """Issue #7306: two of three facts were fine, the third said "was" for "what".
+
+    The re-ask must say one fact could not be read and name only "was" — not tell the
+    model every fact was wrong, nor list the valid keys it used as mistakes.
+    """
+    from hindsight_api.engine.retain.fact_extraction import (
+        FactExtractionResponseNoCausal,
+        _extract_facts_from_chunk,
+    )
+
+    def fact(text_key: str, text: str) -> dict:
+        return {
+            text_key: text,
+            "when": "N/A",
+            "where": "N/A",
+            "who": "Alice",
+            "why": "N/A",
+            "fact_type": "world",
+            "fact_kind": "conversation",
+        }
+
+    reply = {
+        "facts": [fact("what", "Alice likes tea"), fact("what", "Alice lives in Oslo"), fact("was", "Alice is 40")]
+    }
+    llm_config = _make_llm_config(mock_response=reply)
+
+    with patch(
+        "hindsight_api.engine.retain.fact_extraction._build_extraction_prompt_and_schema",
+        return_value=ExtractionPrompt(system_prompt="system prompt", response_schema=FactExtractionResponseNoCausal),
+    ):
+        await _extract_facts_from_chunk(
+            chunk="Alice likes tea, lives in Oslo and is 40.",
+            chunk_index=0,
+            total_chunks=1,
+            event_date=datetime(2023, 1, 1, tzinfo=timezone.utc),
+            context="",
+            llm_config=llm_config,
+            config=_make_config(llm_max_retries=1, retain_llm_max_retries=None),
+            agent_name="test-agent",
+        )
+
+    correction = llm_config.call.call_args_list[1].kwargs["messages"][-1]["content"]
+    assert "1 of the 3 facts" in correction
+    assert "Keys you used that are not in the schema: was\n" in correction
+
+
 def _json_error_for(text: str) -> json.JSONDecodeError:
     """The exact error a provider raises after failing to parse ``text``."""
     try:
