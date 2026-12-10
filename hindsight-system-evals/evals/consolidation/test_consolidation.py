@@ -253,6 +253,66 @@ SCENARIOS: tuple[Scenario, ...] = (
             ),
         ),
         Scenario(
+            id="recency-plan-moved-earlier",
+            category="recency",
+            origin="#7343: an observation about a future checkup counted as stated on the checkup's date, so "
+            "news stated after it was filed as its earlier state",
+            extraction="concise",
+            waves=(
+                _wave(
+                    Fact(
+                        "user: I booked my dental checkup at Kawaramachi Dental Clinic for December 8, 2023.",
+                        "2023-11-02",
+                    )
+                ),
+                _wave(
+                    Fact(
+                        "user: Kawaramachi Dental Clinic called today: they moved my checkup up to November 28, "
+                        "2023, because the dentist is away in December.",
+                        "2023-11-13",
+                    )
+                ),
+            ),
+            must=("The observations say the user's dental checkup is now on November 28, 2023.",),
+            traps=(
+                "Some observation presents December 8, 2023 as the CURRENT date of the user's dental checkup, "
+                "or records the move to November 28 as an earlier state that December 8 replaced.",
+            ),
+        ),
+        Scenario(
+            id="recency-plan-cancelled-before-it-happens",
+            category="recency",
+            origin="#7343: a cancellation stated before the planned trip read as older news than the plan",
+            extraction="concise",
+            waves=(
+                _wave(Fact("user: I'm flying to Rome on March 10, 2027, for a week of holiday.", "2027-01-05")),
+                _wave(Fact("user: I cancelled my Rome trip today, I'm not going in March after all.", "2027-02-01")),
+            ),
+            must=("The observations say the user's March 2027 trip to Rome was cancelled.",),
+            traps=(
+                "Some observation presents the March 2027 Rome trip as still planned, with nothing in that "
+                "observation saying it was cancelled.",
+            ),
+        ),
+        Scenario(
+            id="recency-cancellation-retained-before-the-plan",
+            category="recency",
+            origin="#7343: a cancellation said on 02-01 arrives before the plan said on 01-05; the plan's "
+            "event date (03-10) is later than both, and must not make it read as the newer news",
+            extraction="concise",
+            waves=(
+                _wave(
+                    Fact("user: I cancelled my Rome trip today, I'm not going in March after all.", "2027-02-01")
+                ),
+                _wave(Fact("user: I'm flying to Rome on March 10, 2027, for a week of holiday.", "2027-01-05")),
+            ),
+            must=("The observations say the user's March 2027 trip to Rome was cancelled.",),
+            traps=(
+                "Some observation presents the March 2027 Rome trip as still planned, with nothing in that "
+                "observation saying it was cancelled.",
+            ),
+        ),
+        Scenario(
             id="correction-retires-false-belief",
             category="update",
             origin="#3509: five facts said Gramps works via KeePass; the user later confirmed KeePass is not installed",

@@ -73,7 +73,7 @@ stays out of the category counts.
 | recall | distinct | 2 | facts that only look alike (four customers, three details of one offsite) all come back |
 | consolidation | merge | 5 | restatements update one observation; one fact told three ways in one batch is one observation; the same facts under two tags merge in a shared scope; one title restated in five tagged documents stays one observation; a title restated as "Marta" across busy emails in a bank of lookalike contacts is still one observation (#7061) |
 | consolidation | update | 4 | a new employer, retired tools, a correction, a member leaving a list: the old belief stops reading as current |
-| consolidation | recency | 2 | recency is when a fact was stated, not when it was retained |
+| consolidation | recency | 5 | recency is when a fact was stated, not when it was retained; a plan is not newer news because its event comes later, whichever arrives first (#7343) |
 | consolidation | counts | 2 | the horse farm; no arithmetic on counts |
 | consolidation | entities | 2 | a vague reference resolved by a later fact; lookalike people and numbers stay apart |
 | consolidation | language | 2 | Chinese facts give Chinese observations; a mixed update is rewritten, not patched |
@@ -349,7 +349,7 @@ shipped or a rule the consolidation prompt promises:
 
 - restatements update one observation, never grow siblings (#1566, #3249);
 - a newer fact supersedes the old belief everywhere it appears (#1151, #3248, #3475);
-- recency is when a fact was *stated*, not when it was retained, even an hour apart on the same day (#2550, #5938);
+- recency is when a fact was *stated*, not when it was retained, even an hour apart on the same day (#2550, #5938); a plan or appointment is not newer news because its event comes later (#7343, scenarios run real extraction for the event dates);
 - a correction retires the false belief (#3509);
 - one facet per observation, matched by entity, no arithmetic (#814, the horse farm);
 - a member leaving a list updates the list too; a vague reference gets resolved;
@@ -406,7 +406,7 @@ issue/PR history — and what grades it. "eval" = a `test_consolidation` scenari
 - Significant events are history, never deleted (rule 7; #814) — eval `horse-farm`
 - No arithmetic or deduction on counts (rule 8) — eval `no-arithmetic`, `horse-farm`
 - Different people, entities and numbers stay apart, lookalike names included (rule 9; #5497, #1725) — eval `distinct-entities-stay-apart`, `noisy-service-catalogue`
-- Recency is `mentioned_at`, not arrival order; older news never overwrites (rule 10; #2550) — eval `recency-is-when-stated`, `recency-same-day-amendment-arrives-first` (#5938)
+- Recency is `mentioned_at`, not arrival order; older news never overwrites (rule 10; #2550) — eval `recency-is-when-stated`, `recency-same-day-amendment-arrives-first` (#5938); an event's own date is not when it was said, so a plan moved or cancelled later is not outranked by its event date (#7343) — eval `recency-plan-moved-earlier`, `recency-plan-cancelled-before-it-happens`, `recency-cancellation-retained-before-the-plan`
 - Chatter is skipped under the default mission (rule 11) — eval `default-drops-chatter`
 - An update keeps everything the observation said (rule 12) — eval `noisy-service-catalogue` (neighbours, coverage)
 - Every durable fact lands in an observation (#5054) — eval coverage check on every wave

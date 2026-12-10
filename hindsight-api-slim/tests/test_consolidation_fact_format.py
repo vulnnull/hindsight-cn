@@ -8,7 +8,7 @@ model's own verdicts decide, the code only reads them — and what the prompt is
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -683,3 +683,53 @@ async def test_an_older_fact_left_blank_is_not_asked_again() -> None:
     assert [u.text for u in run.result.updates] == [
         "The Cedar launch is on 3 December. (2026-11-10 00:00: The launch was planned for 1 December.)"
     ]
+
+
+async def test_an_event_date_or_a_sub_minute_gap_does_not_mark_an_observation_later() -> None:
+    # #7343: "stated after" is mentioned_at at the minute the prompt shows. A checkup stated on
+    # 11-02 for 12-08 is older than news from 11-13, and an observation 20 ms after a fact, in the
+    # same shown minute, is not later than it.
+    def obs(oid: str, mentioned: datetime, event: datetime | None = None) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=oid, text=oid, occurred_start=event, occurred_end=event, mentioned_at=mentioned, source_fact_ids=[]
+        )
+
+    same_minute = datetime(2011, 12, 19, 8, 53, 0, 10000, tzinfo=timezone.utc)
+    pool = [
+        obs("o-checkup", datetime(2023, 11, 2, tzinfo=timezone.utc), datetime(2023, 12, 8, tzinfo=timezone.utc)),
+        obs("o-swing", same_minute + timedelta(milliseconds=20)),
+    ]
+    sent: dict[str, Any] = {}
+
+    class _LLM:
+        async def call(self, **kwargs: Any) -> Any:
+            sent.update(kwargs)
+            return LLMCallResult(content=kwargs["response_format"].model_validate({"facts": [], "deletes": []}))
+
+    config = SimpleNamespace(
+        llm_output_language=None,
+        observations_mission=None,
+        consolidation_max_attempts=1,
+        consolidation_llm_max_retries=None,
+        llm_temperature_consolidation=0.0,
+        llm_strict_schema_consolidation=False,
+        consolidation_max_completion_tokens=None,
+    )
+    memories = [
+        {"id": "f-mixup", "text": "mix-up", "mentioned_at": datetime(2023, 11, 13, tzinfo=timezone.utc)},
+        {"id": "f-swing", "text": "swing", "mentioned_at": same_minute},
+    ]
+    await _consolidate_batch_with_llm(
+        _LLM(),
+        memories,
+        pool,
+        {},
+        config,
+        remaining_observation_slots=5,
+        max_observations_per_scope=10,
+        closest={"f-mixup": ["o-checkup"], "f-swing": ["o-swing"]},
+    )
+
+    user = sent["messages"][-1]["content"]
+    assert "stated after this fact" not in user
+    assert "newer_than_input_facts" not in user
