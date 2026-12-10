@@ -37,7 +37,7 @@ from hindsight_api.engine.providers.openai_compatible_llm import (
     record_retried_attempt,
     visible_token_usage,
 )
-from hindsight_api.engine.providers.tools_via_schema import native_call_reply
+from hindsight_api.engine.providers.tools_via_schema import native_call_reply, with_schema_on_turn
 from hindsight_api.engine.remote_retry import is_transient_remote_error, jittered_backoff
 from hindsight_api.engine.response_models import TokenUsage
 from hindsight_api.engine.structured_output import provider_json_schema, strict_json_schema
@@ -367,7 +367,10 @@ class LiteLLMLLM(LLMInterface):
                 )
                 # A copy: the list is the caller's.
                 messages_in = call_kwargs["messages"] = list(call_kwargs["messages"])
-                if (
+                on_turn = with_schema_on_turn(messages_in, schema_msg)
+                if on_turn is not None:
+                    call_kwargs["messages"] = on_turn
+                elif (
                     messages_in
                     and messages_in[0].get("role") == "system"
                     and isinstance(messages_in[0].get("content"), str)

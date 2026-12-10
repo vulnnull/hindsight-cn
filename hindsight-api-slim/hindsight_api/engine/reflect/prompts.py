@@ -157,7 +157,9 @@ def tools_language_rule(has_directives: bool) -> str:
     return _TOOLS_LANGUAGE_RULE_WITH_DIRECTIVES if has_directives else _TOOLS_LANGUAGE_RULE
 
 
-def build_agent_user_prompt(query: str, llm_output_language: str | None = None, mission: str | None = None) -> str:
+def build_agent_user_prompt(
+    query: str, llm_output_language: str | None = None, mission: str | None = None, tz: tzinfo = timezone.utc
+) -> str:
     """The reasoning loop's opening user message: the question, the mission, closed by the directive.
 
     The ``done()`` answer is written by the tool-calling model, whose system prompt is
@@ -174,13 +176,20 @@ def build_agent_user_prompt(query: str, llm_output_language: str | None = None, 
     decision's own commit or conversation before reporting it, agent turns still answered from a
     fresh page that had misread the decision (coding-agent reflect benchmark, boltons-budget-history, 0/2), and the answer
     reported a "simplification" commit as replacing a decision the mission said it does not.
+
+    The current date opens it rather than sitting in the system prompt: it changes every minute,
+    and a provider caches a prompt only up to its first changed byte, so in the system prompt it
+    cut off everything behind it — the bank's context and the declared functions — from one run
+    to the next (#6422).
     """
     mission_section = (
         f"\n\n## Bank mission (it governs what you search and how you answer)\n{mission.strip()}"
         if mission and mission.strip()
         else ""
     )
-    return query + mission_section + output_language_directive(llm_output_language)
+    return (
+        f"{_current_datetime_section(tz)}\n\n{query}{mission_section}{output_language_directive(llm_output_language)}"
+    )
 
 
 def bank_name_line(bank_profile: dict[str, Any]) -> str:
@@ -234,7 +243,6 @@ def build_system_prompt_for_tools(
     answer_as_document: bool = False,
     llm_output_language: str | None = None,
     answer_ready: bool = False,
-    tz: tzinfo = timezone.utc,
     include_recall: bool = True,
     include_expand: bool = True,
 ) -> str:
@@ -653,13 +661,9 @@ def build_system_prompt_for_tools(
             ]
         )
 
-    # Volatile "now" reference goes here — after all the static instructions and
-    # right before the bank-specific/custom data. Everything above is identical
-    # across banks and requests, so it stays a cacheable prefix; only this
-    # timestamp and the custom tail below fall outside the cache.
-    parts.append("")
-    parts.append(_current_datetime_section(tz))
-
+    # No "now" here: the date rides on the opening user message (build_agent_user_prompt), so
+    # this prompt, and the functions declared after it, stay the same from one run to the next
+    # and a provider's cache serves them whole (#6422).
     parts.append("")
     parts.append(bank_name_line(bank_profile))
 

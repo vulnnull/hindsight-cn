@@ -69,6 +69,7 @@ from hindsight_api.metrics import get_metrics_collector
 from hindsight_api.worker.stage import set_stage
 
 from ..response_models import LLMCallResult
+from .tools_via_schema import with_schema_on_turn
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,9 @@ def _inject_schema_into_input(input_items: list[dict[str, Any]], schema: dict[st
         f"\n\nYou must respond with valid JSON matching this schema:\n"
         f"{json.dumps(schema, separators=(',', ':'), ensure_ascii=False)}"
     )
+    on_turn = with_schema_on_turn(input_items, schema_msg)
+    if on_turn is not None:
+        return on_turn
     items = [dict(item) for item in input_items]
     for item in items:
         if not isinstance(item.get("content"), str):

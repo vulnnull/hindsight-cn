@@ -67,7 +67,7 @@ def test_reflect_names_the_zone_beside_now():
     assert text.endswith("Asia/Shanghai (UTC+08:00)")
     assert reflect_prompts._current_datetime(UTC).endswith(" UTC")
     assert "Asia/Shanghai" in reflect_prompts.build_final_system_prompt(tz=SHANGHAI)
-    assert "Asia/Shanghai" in reflect_prompts.build_system_prompt_for_tools({"name": "B"}, tz=SHANGHAI)
+    assert "Asia/Shanghai" in reflect_prompts.build_agent_user_prompt("When?", tz=SHANGHAI)
 
 
 def test_observation_tree_dates_and_months_follow_the_bank_zone():

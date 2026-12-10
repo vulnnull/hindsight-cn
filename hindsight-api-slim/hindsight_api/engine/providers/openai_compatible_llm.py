@@ -63,7 +63,7 @@ from hindsight_api.engine.providers.openai_compatible_headers import (
     with_openai_compatible_user_agent,
     with_openrouter_attribution,
 )
-from hindsight_api.engine.providers.tools_via_schema import native_call_reply
+from hindsight_api.engine.providers.tools_via_schema import native_call_reply, with_schema_on_turn
 from hindsight_api.engine.remote_retry import jittered_backoff
 from hindsight_api.engine.response_models import (
     BatchRequest,
@@ -624,22 +624,25 @@ def _content_text(content: Any) -> str:
     return ""
 
 
-def _prepend_text(content: Any, text: str) -> Any:
-    """``text`` put in front of a message's text, keeping any image/file parts.
+def _append_text(content: Any, text: str) -> Any:
+    """``text`` put after a message's text, keeping any image/file parts.
 
-    A part list (multimodal) gets it in its first text part, or in a new text part when
-    the message is images only.
+    After, not in front: the last user turn of a tool loop opens with the previous turn's tool
+    result, which the next turn sends again, so text put in front of it broke the provider's
+    cached prefix there on every turn (#6422). A part list (multimodal) gets it in its last
+    text part, or in a new text part when the message is images only.
     """
     if isinstance(content, str):
-        return f"{text}\n\n{content}"
+        return f"{content}\n\n{text}"
     parts = list(content)
-    for i, part in enumerate(parts):
+    for i in range(len(parts) - 1, -1, -1):
+        part = parts[i]
         if isinstance(part, dict) and part.get("type") in _TEXT_PART_TYPES:
-            parts[i] = {**part, "text": f"{text}\n\n{part.get('text', '')}"}
+            parts[i] = {**part, "text": f"{part.get('text', '')}\n\n{text}"}
             return parts
     # Responses-API parts are typed input_*; chat parts are plain.
     responses_shape = any(isinstance(p, dict) and str(p.get("type", "")).startswith("input_") for p in parts)
-    return [{"type": "input_text" if responses_shape else "text", "text": text}, *parts]
+    return [*parts, {"type": "input_text" if responses_shape else "text", "text": text}]
 
 
 #: ``data:<media type>;base64,<payload>`` — the OpenAI-style image part's URL form.
@@ -712,7 +715,7 @@ def _ensure_json_word_in_user_message(messages: list[dict[str, Any]]) -> list[di
         return normalized
 
     last_user = user_indexes[-1]
-    normalized[last_user]["content"] = _prepend_text(normalized[last_user]["content"], JSON_MODE_USER_HINT)
+    normalized[last_user]["content"] = _append_text(normalized[last_user]["content"], JSON_MODE_USER_HINT)
     return normalized
 
 
@@ -1438,7 +1441,10 @@ class OpenAICompatibleLLM(LLMInterface):
                         f"\n\n{_SCHEMA_INSTRUCTION}\n{json.dumps(schema, separators=(',', ':'), ensure_ascii=False)}"
                     )
 
-                    if call_params["messages"] and call_params["messages"][0].get("role") == "system":
+                    on_turn = with_schema_on_turn(call_params["messages"], schema_msg)
+                    if on_turn is not None:
+                        call_params["messages"] = on_turn
+                    elif call_params["messages"] and call_params["messages"][0].get("role") == "system":
                         first_msg = call_params["messages"][0]
                         if isinstance(first_msg, dict) and isinstance(first_msg.get("content"), str):
                             first_msg["content"] += schema_msg
