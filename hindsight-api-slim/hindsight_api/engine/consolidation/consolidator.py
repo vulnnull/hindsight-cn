@@ -339,7 +339,9 @@ async def _dedup_adjudicate(
             return _DedupOutcome(best_id=None, merged_text="", should_merge=False)
         anchor_emb_str = str(embs[0])
     tags_match = "all_strict" if tags else "any"
-    # Dedup only needs the dense/keyword arms over observations — no graph, no temporal window.
+    # Dedup reads only the dense arm over observations — no keyword, no graph, no temporal window.
+    # The keyword arm would rank every matching observation just to be thrown away, which on
+    # large banks costs seconds per probe.
     grouped = await get_memories().recall_unified(
         conn=pool,
         bank_id=bank_id,
@@ -351,6 +353,7 @@ async def _dedup_adjudicate(
         tags_match=tags_match,
         enable_graph=False,
         temporal_window=None,
+        enable_text_search=False,
     )
     results = grouped["observation"].semantic
     best_id: str | None = None
