@@ -39,6 +39,21 @@ export function dataplaneBankUrl(bankId: string, suffix = ""): string {
 }
 
 /**
+ * Dataplane URL that streams a stored file (an export archive) by its storage key.
+ *
+ * Built from the operation's `result_metadata.storage_key`, never its `download_url`:
+ * that one is a dataplane path only on native storage, and a presigned object-store
+ * URL on S3/GCS/Azure. Each segment is encoded so the key's own `%` escapes survive
+ * the dataplane decoding the path once. Returns null for a key with `.`/`..` segments,
+ * which URL parsing would resolve out of the download endpoint.
+ */
+export function dataplaneFileDownloadUrl(storageKey: string): string | null {
+  const segments = storageKey.split("/");
+  if (!storageKey || segments.some((s) => s === "" || s === "." || s === "..")) return null;
+  return `${DATAPLANE_URL}/v1/default/files/download/${segments.map(encodeURIComponent).join("/")}`;
+}
+
+/**
  * High-level client with convenience methods
  */
 export const hindsightClient = new HindsightClient({

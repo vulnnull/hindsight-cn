@@ -1115,15 +1115,15 @@ export function BankOperationsView({
                       {/* Export archives are downloadable straight from the completed
                           operation — the stored file is proxied through the CP so the
                           browser gets an attachment. */}
-                      {selectedOperation.result_metadata?.download_url && (
+                      {selectedOperation.result_metadata?.storage_key && (
                         <Button
                           variant="outline"
                           size="sm"
                           className="text-xs"
                           onClick={() => {
                             const url = withBasePath(
-                              `/api/files/download?path=${encodeURIComponent(
-                                String(selectedOperation.result_metadata?.download_url)
+                              `/api/files/download?key=${encodeURIComponent(
+                                String(selectedOperation.result_metadata?.storage_key)
                               )}`
                             );
                             const a = document.createElement("a");
