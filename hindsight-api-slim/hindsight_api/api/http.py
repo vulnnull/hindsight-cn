@@ -6778,6 +6778,7 @@ def _register_routes(app: FastAPI):
         responses=_BANK_NOT_FOUND_RESPONSES,
     )
     async def api_search_mental_models(
+        http_request: Request,
         bank_id: str,
         q: str = Query(..., description="Search query", min_length=1),
         limit: Annotated[
@@ -6788,8 +6789,14 @@ def _register_routes(app: FastAPI):
     ):
         """Return mental models ranked by fused BM25 + vector relevance."""
         try:
-            results = await app.state.memory.search_mental_models(
-                bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
+            results = await run_cancellable_on_disconnect(
+                http_request,
+                request_context,
+                app.state.memory.search_mental_models(
+                    bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
+                ),
+                operation="search_mental_models",
+                bank_id=bank_id,
             )
             return MentalModelSearchResponse(
                 results=[MentalModelSearchResult(**r) for r in results],
@@ -7394,6 +7401,7 @@ def _register_routes(app: FastAPI):
         responses=_BANK_NOT_FOUND_RESPONSES,
     )
     async def api_search_pages(
+        http_request: Request,
         bank_id: str,
         q: str = Query(..., description="Search query", min_length=1),
         limit: Annotated[
@@ -7404,8 +7412,14 @@ def _register_routes(app: FastAPI):
     ):
         """Return pages ranked by fused BM25 + vector relevance."""
         try:
-            results = await app.state.memory.search_pages(
-                bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
+            results = await run_cancellable_on_disconnect(
+                http_request,
+                request_context,
+                app.state.memory.search_pages(
+                    bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
+                ),
+                operation="search_pages",
+                bank_id=bank_id,
             )
             return PageSearchResponse(
                 results=[PageSearchResult(**r) for r in results],
