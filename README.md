@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 <br/>
 <p align="center">
- <a href="https://www.star-history.com/hindsightai/hindsight"><img src="https://api.star-history.com/badge?repo=hindsightai/hindsight&type=rank" alt="Star History Rank" /> <img src="https://api.star-history.com/badge?repo=hindsightai/hindsight&type=trending" alt="GitHub Trending Repository of the Day" /></a>
+ <a href="https://www.star-history.com/hindsightai/hindsight"><img src="https://api.star-history.com/badge?repo=hindsightai/hindsight&type=rank" alt="Star History Rank" /> <img src="https://api.star-history.com/badge?repo=vectorize-io/hindsight&type=trending" alt="GitHub Trending Repository of the Day" /></a>
 </p>
 
 </div>
