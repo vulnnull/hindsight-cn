@@ -19378,8 +19378,8 @@ class MemoryEngine(MemoryEngineInterface):
         )
         processed_watermark = scope_watermark.watermark
 
-        # Tell the reflect agent what this page is about, and — full vs delta — how to
-        # treat time: see build_mental_model_refresh_context.
+        # Tell the reflect agent what this page is about, and — for a full refresh only —
+        # how to treat time: see build_mental_model_refresh_context.
         from .reflect.prompts import build_mental_model_refresh_context
 
         reflect_kwargs["context"] = build_mental_model_refresh_context(mm_name, delta=created_after is not None)

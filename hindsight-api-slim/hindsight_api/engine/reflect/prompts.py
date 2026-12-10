@@ -1578,14 +1578,14 @@ def build_mental_model_refresh_context(name: str, *, delta: bool) -> str:
     """The reflect ``context`` for a mental-model refresh.
 
     Facts reach a page out of date order: a later refresh can bring events OLDER than
-    the state the page already records. Two things keep that resolvable, and they
-    pull in opposite directions, so full and delta refreshes get different advice:
+    the state the page already records. A full refresh writes the page, so it must say
+    since when each current state holds — otherwise a backfilled event has nothing to
+    be compared against.
 
-    - a full refresh writes the page, so it must say since when each current state
-      holds — otherwise a backfilled event has nothing to be compared against;
-    - a delta refresh's synthesis is written from the new batch alone, so it must not
-      call anything current. "X owns it as of April 2024" reads to the delta step as
-      superseding a November-2024 owner the batch never saw; dated events merge.
+    A delta refresh gets no advice about time. Its synthesis never reaches the page:
+    the ops call works from the stored page and the facts the synthesis cited (#5356),
+    and the ops prompt carries its own out-of-order rule. A rule here would only
+    contradict the system prompt's temporal and grounding rules (#7304).
     """
     context = (
         f'You are writing a document called "{name}". '
@@ -1600,13 +1600,7 @@ def build_mental_model_refresh_context(name: str, *, delta: bool) -> str:
         "- Structure the document around the topic, not around the sources.\n"
     )
     if delta:
-        return context + (
-            "- You are only seeing information added since this document was last "
-            "updated, not its full history, and it may be older than what the "
-            "document already records. Report it as dated events (e.g. 'In April "
-            "2024, X passed to Y'). Do NOT say what is current, latest, still true "
-            "or remains the case, and do not conclude something did not happen."
-        )
+        return context
     return context + (
         "- When you state something that changes over time (an owner, version, "
         "status or count), say since when it has been true (e.g. 'since November "
