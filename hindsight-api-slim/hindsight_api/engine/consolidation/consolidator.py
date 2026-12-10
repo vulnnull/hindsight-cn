@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from itertools import combinations
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
 
 import asyncpg
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -935,6 +935,50 @@ class _ObservationChange(BaseModel):
         return sanitize_llm_output(v) or ""
 
 
+# The same entry with one shape per verdict, for strict schema only (#7125). Strict mode requires
+# every field, so the flat shape made the model write both texts, empty, on every "unrelated" entry
+# — 9 in 10 of them; here a verdict carries only the fields it uses. Not used without strict
+# schema: there the schema goes into the prompt as text, where three shapes cost more input
+# tokens than the optional fields they replace, and the model already leaves those out (a provider
+# that refuses strict schema, like DeepSeek, also falls back to the prompt and pays for the three).
+# No docstrings: a docstring becomes the schema's description.
+class _UnrelatedChange(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_advertise_required("observation_about", "effect"))
+
+    observation_id: str
+    observation_about: str = ""
+    effect: Literal["unrelated"]
+
+    @property
+    def observation_text(self) -> str:
+        return ""
+
+    @property
+    def text(self) -> str:
+        return ""
+
+
+class _RepeatChange(BaseModel):
+    model_config = ConfigDict(json_schema_extra=_advertise_required("observation_about", "effect", "observation_text"))
+
+    observation_id: str
+    observation_about: str = ""
+    effect: Literal["repeats"]
+    observation_text: str = ""
+
+    @property
+    def text(self) -> str:
+        return ""
+
+
+class _RewriteChange(_ObservationChange):
+    model_config = ConfigDict(
+        json_schema_extra=_advertise_required("observation_about", "effect", "observation_text", "text")
+    )
+
+    effect: Literal["changes", "ends"]  # type: ignore[assignment]
+
+
 class _FactDecision(BaseModel):
     """One answer entry: everything one new fact does."""
 
@@ -1515,8 +1559,9 @@ def _with_earlier_states(text: str, new_notes: list[str]) -> str:
     return " ".join([_end_sentence(head), *kept])
 
 
-def _build_fact_response_model(fact_ids: list[str]) -> type[_FactBatchResponse]:
-    """:class:`_FactBatchResponse` with this batch's fact ids and the verdicts pinned to enums.
+def _build_fact_response_model(fact_ids: list[str], *, strict_schema: bool = False) -> type[_FactBatchResponse]:
+    """:class:`_FactBatchResponse` with this batch's fact ids and the verdicts pinned to enums;
+    with ``strict_schema``, one entry shape per verdict (see :class:`_UnrelatedChange`).
 
     ``observation_id`` is left free on purpose: gemma-4 names an observation this same answer
     creates with an id of its own, which :meth:`_FactBatchResponse.to_actions` matches by its
@@ -1526,11 +1571,14 @@ def _build_fact_response_model(fact_ids: list[str]) -> type[_FactBatchResponse]:
     class _Change(_ObservationChange):
         effect: str = Field(default="", json_schema_extra={"enum": ["unrelated", "repeats", "changes", "ends"]})
 
+    per_verdict = Annotated[_UnrelatedChange | _RepeatChange | _RewriteChange, Field(discriminator="effect")]
+    change_list = list[per_verdict] if strict_schema else list[_Change]  # type: ignore[valid-type]
+
     class _Fact(_FactDecision):
         fact_id: str = Field(default="", json_schema_extra={"enum": list(fact_ids)})
         adds: str = Field(default="", json_schema_extra={"enum": ["yes", "no"]})
         kind: str = Field(default="", json_schema_extra={"enum": ["lasting", "momentary"]})
-        existing: list[_Change] = []
+        existing: change_list = []  # type: ignore[valid-type]
 
     class _Constrained(_FactBatchResponse):
         facts: list[_Fact] = []
@@ -2202,21 +2250,16 @@ async def _run_consolidation_job(
                                     # re-asked is what the stamping (final) pass decided (#7026).
                                     sub_results[i] = new
                                 elif new.get("action") != "skipped":
-                                    existing_created = existing.get(
-                                        "created", 1 if existing.get("action") == "created" else 0
-                                    )
-                                    existing_updated = existing.get(
-                                        "updated", 1 if existing.get("action") == "updated" else 0
-                                    )
-                                    new_created = new.get("created", 1 if new.get("action") == "created" else 0)
-                                    new_updated = new.get("updated", 1 if new.get("action") == "updated" else 0)
-                                    total = existing_created + existing_updated + new_created + new_updated
+                                    # One fact acted on at several scopes: add up what each scope did.
+                                    counts = {
+                                        kind: existing.get(kind, int(existing.get("action") == kind))
+                                        + new.get(kind, int(new.get("action") == kind))
+                                        for kind in ("created", "updated", "merged")
+                                    }
                                     sub_results[i] = {
                                         "action": "multiple",
-                                        "created": existing_created + new_created,
-                                        "updated": existing_updated + new_updated,
-                                        "merged": 0,
-                                        "total_actions": total,
+                                        **counts,
+                                        "total_actions": sum(counts.values()),
                                     }
                 else:
                     sub_results, sub_deleted, sub_llm_failed = await _process_memory_batch(
@@ -2989,6 +3032,9 @@ async def _process_memory_batch(
     # verdict adjudicated) with no connection held, and only then written.
     per_memory_created: set[str] = set()
     per_memory_updated: set[str] = set()
+    # Facts whose observation was folded into an existing twin (dedup), counted as merges:
+    # counting them as creates hid every merge from the stats (#7061).
+    per_memory_merged: set[str] = set()
 
     mem_by_id = {str(m["id"]): m for m in memories}
 
@@ -3301,16 +3347,17 @@ async def _process_memory_batch(
                             continue
                         for m in prepared.source_mems:
                             per_memory_updated.add(str(m["id"]))
-                        if prepared.dedup is not None:
-                            await _apply_dedup_update_fold(
-                                conn,
-                                memory_engine,
-                                bank_id,
-                                config,
-                                prepared.dedup,
-                                prepared.update.observation_id,
-                                prepared.update.text,
-                            )
+                        if prepared.dedup is not None and await _apply_dedup_update_fold(
+                            conn,
+                            memory_engine,
+                            bank_id,
+                            config,
+                            prepared.dedup,
+                            prepared.update.observation_id,
+                            prepared.update.text,
+                        ):
+                            for m in prepared.source_mems:
+                                per_memory_merged.add(str(m["id"]))
 
                     for prepared_create in prepared_creates:
                         if prepared_create.dedup is not None:
@@ -3329,7 +3376,7 @@ async def _process_memory_batch(
                                     config.consolidation_dedup_threshold,
                                 )
                                 for m in prepared_create.source_mems:
-                                    per_memory_created.add(str(m["id"]))
+                                    per_memory_merged.add(str(m["id"]))
                                 continue
 
                         action = await _apply_create_action(
@@ -3357,7 +3404,8 @@ async def _process_memory_batch(
                     if reaskable_ids:
                         # The complement of the ``no_durable_knowledge`` result below: exactly the
                         # facts the caller re-asks, so none is re-asked already stamped (#7026).
-                        addressed = per_memory_created | per_memory_updated | set(triage.chatter) | set(honored_skips)
+                        addressed = per_memory_created | per_memory_updated | per_memory_merged
+                        addressed |= set(triage.chatter) | set(honored_skips)
                         stamp_ids = [i for i in stamp_ids if str(i) not in reaskable_ids or str(i) in addressed]
                     if stamp_ids:
                         await get_memories().mark_consolidated(
@@ -3377,14 +3425,16 @@ async def _process_memory_batch(
     results: list[dict[str, Any]] = []
     for m in memories:
         mid = str(m["id"])
-        created = mid in per_memory_created
-        updated = mid in per_memory_updated
-        if created and updated:
-            results.append({"action": "multiple", "created": 1, "updated": 1, "merged": 0, "total_actions": 2})
-        elif created:
-            results.append({"action": "created"})
-        elif updated:
-            results.append({"action": "updated"})
+        counts = {
+            "created": int(mid in per_memory_created),
+            "updated": int(mid in per_memory_updated),
+            "merged": int(mid in per_memory_merged),
+        }
+        total = sum(counts.values())
+        if total > 1:
+            results.append({"action": "multiple", **counts, "total_actions": total})
+        elif total == 1:
+            results.append({"action": next(k for k, v in counts.items() if v)})
         elif mid in triage.chatter:
             results.append({"action": "skipped", "reason": "triage_chatter"})
         elif mid in honored_skips:
@@ -4221,7 +4271,9 @@ async def _consolidate_batch_with_llm(
     prompt_cache = PromptCachePrefix(system_instruction=system_prompt)
 
     # Constrain the schema: fact_id to this batch's ids, and the verdicts to their enums.
-    response_model = _build_fact_response_model([_short(str(m["id"])) for m in ordered])
+    response_model = _build_fact_response_model(
+        [_short(str(m["id"])) for m in ordered], strict_schema=bool(config.llm_strict_schema_consolidation)
+    )
 
     max_attempts = config.consolidation_max_attempts
     inner_max_retries = config.consolidation_llm_max_retries

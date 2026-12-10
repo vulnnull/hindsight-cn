@@ -32,7 +32,7 @@ import {
 import { cn } from "@/lib/utils";
 import { InfoCard, MetadataRow } from "@/components/documents-view";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { REMARK_PLUGINS } from "@/components/compact-markdown";
 import {
   KindIcon,
   PassageLocation,
@@ -261,7 +261,7 @@ function OriginalPreview({ doc }: { doc: KnowledgeDocumentDetail }) {
       // Full markdown under prose, not CompactMarkdown: that one shrinks every heading to a
       // small uppercase caption, which suits a chat answer but not a whole document.
       <div className="prose prose-sm dark:prose-invert max-w-none rounded-lg border border-border bg-muted/20 p-6">
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{text}</ReactMarkdown>
       </div>
     ) : (
       <pre className="whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/20 p-4 font-mono text-xs">

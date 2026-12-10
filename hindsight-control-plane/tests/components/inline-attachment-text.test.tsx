@@ -74,7 +74,11 @@ describe("InlineAttachmentText", () => {
 
   it("renders a non-image attachment as a downloadable card, not an image", () => {
     render(
-      <InlineAttachmentText bankId="bank-a" text={`policy: ⟦hs-att:${FILE_ID}⟧`} attachments={[FILE]} />
+      <InlineAttachmentText
+        bankId="bank-a"
+        text={`policy: ⟦hs-att:${FILE_ID}⟧`}
+        attachments={[FILE]}
+      />
     );
 
     expect(screen.queryByRole("img")).toBeNull();

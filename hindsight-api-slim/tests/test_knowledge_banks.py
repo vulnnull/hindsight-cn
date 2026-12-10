@@ -1697,6 +1697,19 @@ def test_the_file_name_is_the_title_unless_it_was_made_up_from_the_id():
     for meaningless in ("1007129816.jpg", "IMG_4821.JPG", "video7020.mp4", "scan_003.pdf", "deadbeef01.png"):
         assert title("x", meaningless) is None, meaningless
     assert title("x", "face.png") == "face"  # a short word that happens to be hex is still a word
+    # A hex ID is a hash, even where it holds a run of letters ("eafa", "cafe") that reads like a word.
+    for hashed in (
+        "0002c6eafa154e8bb08ebafb715a8d46.jpg",
+        "9f1cafe0d2b74e31a8c5bd06e4f27a93.png",
+        "3f9a1c0b-e2d8-4f7a-a91e-5c2b7d0e6f14.png",
+        "3f9a1c0b-face-4f7a-a91e-5c2b7d0e6f14.png",  # a UUID group can read as a word
+    ):
+        assert title("x", hashed) is None, hashed
+    # Real words made of hex letters keep their titles.
+    assert title("x", "cafe_table.glb") == "cafe table"
+    assert title("x", "bed_frame_02.glb") == "bed frame 02"
+    assert title("x", "decade_facade.png") == "decade facade"
+    assert title("x", "face0001.png") == "face0001"  # a word and a frame number, not a hash
 
 
 def test_pdf_page_text_is_packed_by_whole_lines():

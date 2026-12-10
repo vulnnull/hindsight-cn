@@ -14,6 +14,7 @@ import numpy as np
 from ...config import DEFAULT_RECENCY_ALPHA
 from ..cross_encoder import RerankTimeoutError, _served_provider
 from ..decision_model import DecisionEngineFor, decision_engine
+from ..prompt_utils import truncate_context_for_prompt
 from .decision_reranker import PROVIDER_NAME as DECISION_MODEL_RERANKER
 from .decision_reranker import DecisionModelReranker, DecisionRerankOptions, rerank_options, rerank_shared_context
 from .types import MergedCandidate, ScoredResult
@@ -474,7 +475,9 @@ class CrossEncoderReranker:
             # Use text + context for better ranking
             doc_text = retrieval.text
             if retrieval.context and not pooled_context:
-                doc_text = f"{retrieval.context}: {doc_text}"
+                # Capped like every internal prompt: a retain context can be a whole transcript,
+                # and prefixed whole it pushed the memory itself past the reranker's input limit.
+                doc_text = f"{truncate_context_for_prompt(retrieval.context)}: {doc_text}"
 
             # Add formatted date information for temporal awareness. A decision model also
             # gets the date a memory was stored when no event date was extracted: without

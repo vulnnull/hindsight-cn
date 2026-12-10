@@ -403,18 +403,21 @@ class TestOracleFuzzyEntityResolution:
                 unit_event_date=None,
             )
 
-        mock_conn.fetch.assert_called_once()
-        query = mock_conn.fetch.call_args.args[0]
+        # The exact-name lookup, then (no hit) the fuzzy probe.
+        assert mock_conn.fetch.call_count == 2
+        exact_query, query = (call.args[0] for call in mock_conn.fetch.call_args_list)
+        assert "= LOWER(q.query_text)" in exact_query
 
         # Must use Oracle-native constructs
-        assert "JSON_TABLE" in query, "Should use JSON_TABLE to expand entity texts into rows"
         assert "UTL_MATCH.JARO_WINKLER_SIMILARITY" in query, "Should use Oracle's UTL_MATCH for fuzzy matching"
-        assert "'$[*]'" in query, "JSON_TABLE should use '$[*]' path to expand array elements"
+        for sql in (exact_query, query):
+            assert "JSON_TABLE" in sql, "Should use JSON_TABLE to expand entity texts into rows"
+            assert "'$[*]'" in sql, "JSON_TABLE should use '$[*]' path to expand array elements"
 
-        # Must NOT use PG-specific constructs
-        assert "unnest" not in query.lower(), "Must not use PG-only unnest()"
-        # pg_trgm uses standalone "similarity(col, val)" — UTL_MATCH.JARO_WINKLER_SIMILARITY is different
-        assert "pg_trgm" not in query.lower(), "Must not reference pg_trgm"
+            # Must NOT use PG-specific constructs
+            assert "unnest" not in sql.lower(), "Must not use PG-only unnest()"
+            # pg_trgm uses standalone "similarity(col, val)" — UTL_MATCH.JARO_WINKLER_SIMILARITY is different
+            assert "pg_trgm" not in sql.lower(), "Must not reference pg_trgm"
 
     @pytest.mark.asyncio
     async def test_entity_texts_serialized_as_json_array(self, resolver, mock_conn):
@@ -509,8 +512,8 @@ class TestOracleFuzzyEntityResolution:
                 }
             ),
         ]
-        # First fetch: candidates. Second fetch: co-occurrences (empty).
-        mock_conn.fetch = AsyncMock(side_effect=[candidate_rows, []])
+        # Exact lookup (no hits), then fuzzy candidates, then co-occurrences (empty).
+        mock_conn.fetch = AsyncMock(side_effect=[[], candidate_rows, []])
 
         with patch.object(resolver, "_resolve_from_candidates", new_callable=AsyncMock, return_value=[]) as mock_rfc:
             await resolver._resolve_entities_batch_oracle_fuzzy(
@@ -567,11 +570,44 @@ class TestOracleFuzzyEntityResolution:
                 unit_event_date=None,
             )
 
-        # 5 entities, batch size 2 → 3 candidate fetches (cooc fetch is skipped since results are empty).
-        assert conn.fetch.call_count == 3
-        batches = [json.loads(call.args[2]) for call in conn.fetch.call_args_list]
-        assert sorted(len(batch) for batch in batches) == [1, 2, 2]
-        assert {entity for batch in batches for entity in batch} == {f"Entity {idx}" for idx in range(5)}
+        # 5 entities, batch size 2 → 3 exact-name fetches, then (no hits) 3 candidate fetches;
+        # the cooc fetch is skipped since results are empty.
+        assert conn.fetch.call_count == 6
+        for is_probe in (False, True):
+            batches = [
+                json.loads(call.args[2])
+                for call in conn.fetch.call_args_list
+                if ("UTL_MATCH" in call.args[0]) == is_probe
+            ]
+            assert sorted(len(batch) for batch in batches) == [1, 2, 2]
+            assert {entity for batch in batches for entity in batch} == {f"Entity {idx}" for idx in range(5)}
+
+    @pytest.mark.asyncio
+    async def test_exact_name_hit_skips_probe_and_cooccurrence(self, resolver, mock_conn):
+        """A name already in the bank resolves to that row without the UTL_MATCH join (#7244)."""
+        exact_row = ResultRow(
+            {
+                "id": "eid-1",
+                "canonical_name": "Alice",
+                "metadata": None,
+                "last_seen": None,
+                "mention_count": 1,
+                "entity_kind": "regular",
+                "query_text": "alice",
+            }
+        )
+        mock_conn.fetch = AsyncMock(side_effect=[[exact_row]])
+
+        with patch.object(resolver, "_resolve_from_candidates", new_callable=AsyncMock, return_value=[]) as mock_rfc:
+            await resolver._resolve_entities_batch_oracle_fuzzy(
+                conn=mock_conn,
+                bank_id="bank-1",
+                entities_data=[{"text": "alice", "nearby_entities": [], "event_date": None}],
+                unit_event_date=None,
+            )
+
+        assert mock_conn.fetch.call_count == 1
+        assert [c[0] for c in mock_rfc.call_args.args[4]["alice"]] == ["eid-1"]
 
     @pytest.mark.asyncio
     async def test_cooccurrence_query_uses_candidate_ids(self, resolver, mock_conn):
@@ -589,8 +625,8 @@ class TestOracleFuzzyEntityResolution:
                 }
             ),
         ]
-        # First fetch: candidates. Second fetch: co-occurrences.
-        mock_conn.fetch = AsyncMock(side_effect=[candidate_rows, []])
+        # Exact lookup (no hits), then fuzzy candidates, then co-occurrences.
+        mock_conn.fetch = AsyncMock(side_effect=[[], candidate_rows, []])
 
         with patch.object(resolver, "_resolve_from_candidates", new_callable=AsyncMock, return_value=[]):
             await resolver._resolve_entities_batch_oracle_fuzzy(
@@ -600,12 +636,12 @@ class TestOracleFuzzyEntityResolution:
                 unit_event_date=None,
             )
 
-        # Second fetch call should be the co-occurrence query
-        assert mock_conn.fetch.call_count == 2
-        cooc_query = mock_conn.fetch.call_args_list[1].args[0]
+        # Third fetch call should be the co-occurrence query
+        assert mock_conn.fetch.call_count == 3
+        cooc_query = mock_conn.fetch.call_args_list[2].args[0]
         assert "entity_cooccurrences" in cooc_query
         # The candidate IDs should be passed as bind parameter
-        cooc_bind_args = mock_conn.fetch.call_args_list[1].args[1:]
+        cooc_bind_args = mock_conn.fetch.call_args_list[2].args[1:]
         assert "eid-1" in cooc_bind_args[0], "Co-occurrence query must receive candidate IDs"
 
 

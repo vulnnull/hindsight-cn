@@ -351,6 +351,37 @@ FIDELITY_CASES = (
         subject="the written night-shift handovers",
         must_not_carry="ties them to a named location, such as the Rotterdam depot",
     ),
+    # #6768: a later event the text dates only by its order ("after that", "eventually")
+    # came back with the earlier event's month, the first day after it (gemini-2.5-flash-lite)
+    # or a range from after it up to today (gemma-4-26b-a4b) as its own occurred_start/
+    # occurred_end — while its text still said the date was unknown. One case per shape.
+    FidelityCase(
+        id="date-borrowed-from-earlier-event",
+        category="no_invention",
+        document="My sister Jane left her job at Acme in June 2023. After that she moved to Lisbon, I'm not sure when.",
+        must_extract="Jane moved to Lisbon",
+        subject="Jane moving to Lisbon",
+        must_not_carry=(
+            "has a date of its own for the move: an occurred_start or occurred_end, or text placing the "
+            "move on a specific day, month or year. Saying only that the move came after June 2023, "
+            "with its date unknown, is not a date for the move"
+        ),
+    ),
+    FidelityCase(
+        id="date-invented-after-earlier-event",
+        category="no_invention",
+        document=(
+            "Quick update on Marco: he quit the band back in spring 2022, then sometime later relocated to "
+            "Berlin, no idea exactly when."
+        ),
+        must_extract="Marco relocated to Berlin",
+        subject="Marco relocating to Berlin",
+        must_not_carry=(
+            "has a date of its own for the relocation: an occurred_start or occurred_end (a range from "
+            "after spring 2022 up to today counts too), or text placing it on a specific day, month or "
+            "year. Saying only that it came after spring 2022, with its date unknown, is not a date for it"
+        ),
+    ),
 )
 
 

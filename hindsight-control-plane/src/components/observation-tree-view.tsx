@@ -23,7 +23,7 @@ import {
 } from "@/lib/api";
 import { useBank } from "@/lib/bank-context";
 import { Spinner } from "@/components/ui/spinner";
-import { formatAbsoluteDateTime, formatRelativeTime } from "@/lib/relative-time";
+import { formatAbsoluteDateTime, formatLocalDate, formatRelativeTime } from "@/lib/relative-time";
 import { MemoryDetailModal } from "./memory-detail-modal";
 import { Constellation } from "./constellation";
 import { TagFilterInput } from "./tag-filter-input";
@@ -565,12 +565,7 @@ export function ObservationTreeView() {
           }
           heatLegendLabel={t("recencyLegend")}
           heatLegendEndpoints={
-            recency
-              ? [
-                  new Date(recency.min).toISOString().slice(0, 10),
-                  new Date(recency.max).toISOString().slice(0, 10),
-                ]
-              : undefined
+            recency ? [formatLocalDate(recency.min), formatLocalDate(recency.max)] : undefined
           }
           onNodeClick={(node) => setOpenMemory(node.id)}
         />

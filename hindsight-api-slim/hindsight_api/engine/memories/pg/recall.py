@@ -318,15 +318,6 @@ def _coalesce_date(row: Any) -> datetime | None:
     return finite_utc(row["occurred_start"]) or finite_utc(row["mentioned_at"]) or finite_utc(row["occurred_end"])
 
 
-def _best_date(row: Any) -> datetime | None:
-    """The single time a unit is scored at: the midpoint of its occurred range when both ends
-    are known, else whichever end is, else when it was mentioned."""
-    start, end = finite_utc(row["occurred_start"]), finite_utc(row["occurred_end"])
-    if start is not None and end is not None:
-        return start + (end - start) / 2
-    return start or end or finite_utc(row["mentioned_at"])
-
-
 def _window_proximity(when: datetime, start_date: datetime, end_date: datetime) -> float:
     """How close `when` is to the asked window, in [0, 1]: 1.0 anywhere inside it, decaying
     linearly with distance to the nearest edge and reaching 0 at half the window's length.
@@ -343,6 +334,22 @@ def _window_proximity(when: datetime, start_date: datetime, end_date: datetime) 
     edge = start_date if when < start_date else end_date
     days_outside = abs((when - edge).total_seconds()) / 86400
     return 1.0 - min(days_outside / half_window_days, 1.0)
+
+
+def _row_proximity(row: Any, start_date: datetime, end_date: datetime) -> float | None:
+    """How close a unit's time is to the asked window, or None when it has no date.
+
+    A unit with both occurred ends is a span: on time if the span overlaps the window, else
+    scored from its nearest end. Scoring the span's midpoint instead gave "in Lisbon all of
+    June" 0 for "what did I do on June 22?" (#7332). Otherwise the one known end, else when
+    it was mentioned."""
+    start, end = finite_utc(row["occurred_start"]), finite_utc(row["occurred_end"])
+    if start is not None and end is not None:
+        if start <= end_date and end >= start_date:
+            return 1.0
+        return _window_proximity(end if end < start_date else start, start_date, end_date)
+    when = start or end or finite_utc(row["mentioned_at"])
+    return _window_proximity(when, start_date, end_date) if when is not None else None
 
 
 def _select_with_temporal_coverage(
@@ -570,10 +577,8 @@ async def retrieve_temporal_combined_sql(
             visited.add(unit_id)
 
             # Calculate temporal proximity
-            best_date = _best_date(ep)
-            if best_date:
-                temporal_proximity = _window_proximity(best_date, start_date, end_date)
-            else:
+            temporal_proximity = _row_proximity(ep, start_date, end_date)
+            if temporal_proximity is None:
                 temporal_proximity = 0.5
 
             ep_result = RetrievalResult.from_db_row(dict(ep))
@@ -681,10 +686,8 @@ async def retrieve_temporal_combined_sql(
                 visited.add(neighbor_id)
                 budget_remaining -= 1
 
-                neighbor_best_date = _best_date(n)
-                if neighbor_best_date:
-                    neighbor_temporal_proximity = _window_proximity(neighbor_best_date, start_date, end_date)
-                else:
+                neighbor_temporal_proximity = _row_proximity(n, start_date, end_date)
+                if neighbor_temporal_proximity is None:
                     neighbor_temporal_proximity = 0.3
 
                 combined_temporal = max(neighbor_temporal_proximity, propagated_temporal(n))

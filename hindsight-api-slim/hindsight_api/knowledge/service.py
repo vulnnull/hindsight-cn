@@ -2668,6 +2668,16 @@ def _sentence_vectors(text: str, title: str | None) -> list[_Embedding]:
     ]
 
 
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def _is_hash(token: str) -> bool:
+    """8+ hex characters whose letters and digits alternate more than once (``0002c6eafa15...``)."""
+    return bool(re.fullmatch(r"[0-9a-fA-F]{8,}", token)) and bool(
+        re.search(r"\d[a-fA-F]+\d|[a-fA-F]\d+[a-fA-F]", token)
+    )
+
+
 def _title_hint(document: KnowledgeDocument) -> str | None:
     """The file name without its extension: the embedder's "title: ..." prompt slot. None for the name
     a text write gets when it has none (``<document_id>.md``): an id, often a UUID, is not a title. A
@@ -2679,11 +2689,16 @@ def _title_hint(document: KnowledgeDocument) -> str | None:
     if not document.filename or document.filename == f"{document.document_id}.md":
         return None
     stem = Path(document.filename).stem
+    # A hash is judged by its whole token: the letter runs inside one ("eafa" in "0002c6eafa15...") are
+    # too short to look like hex on their own, and would pass as words. A UUID's groups are shorter than
+    # a hash, so UUIDs go first. "face0001" is all hex characters but a word and a number, so a token is
+    # a hash only where its letters and digits alternate.
+    tokens = [t for t in re.split(r"[\W_]+", _UUID.sub(" ", stem)) if not _is_hash(t)]
     words = [
         w
-        for w in re.findall(r"[^\W\d_]{3,}", stem)
-        if w.lower() not in _GENERIC_NAME_WORDS
-        and not re.fullmatch(r"[0-9a-fA-F]{8,}", w)  # a hash, not "face" or "bed"
+        for token in tokens
+        for w in re.findall(r"[^\W\d_]{3,}", token)
+        if w.lower() not in _GENERIC_NAME_WORDS and not re.fullmatch(r"[0-9a-fA-F]{8,}", w)  # "deadbeefcafe"
     ]
     if not words:
         return None

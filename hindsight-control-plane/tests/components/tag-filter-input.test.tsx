@@ -27,7 +27,12 @@ async function renderWithSuggestions(onChange: (tags: string[]) => void) {
     ["company:acme", "company:*", "team:*", "team:exec"].filter((tag) => tag.startsWith(q))
   );
   render(
-    <TagFilterInput value={[]} onChange={onChange} fetchSuggestions={fetchSuggestions} placeholder="tag" />
+    <TagFilterInput
+      value={[]}
+      onChange={onChange}
+      fetchSuggestions={fetchSuggestions}
+      placeholder="tag"
+    />
   );
   const input = screen.getByPlaceholderText("tag");
   // Let the initial (empty-query) suggestions load, so the dropdown is populated.

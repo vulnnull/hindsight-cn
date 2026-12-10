@@ -16992,11 +16992,16 @@ class MemoryEngine(MemoryEngineInterface):
                 raise
             except asyncio.TimeoutError:
                 total_time = time.perf_counter() - reflect_start
+                _mark("agent")
                 logger.error(
-                    "[REFLECT %s] Wall-clock timeout after %.1fs (limit: %ss) for query: %.50s...",
+                    "[REFLECT %s] Wall-clock timeout after %.1fs (limit: %ss) | %s | for query: %.50s...",
                     reflect_id,
                     total_time,
                     wall_timeout,
+                    " ".join(
+                        f"{step}={int((at - before) * 1000)}ms"
+                        for (_, before), (step, at) in zip(_timeline, _timeline[1:])
+                    ),
                     query,
                 )
                 raise TimeoutError(

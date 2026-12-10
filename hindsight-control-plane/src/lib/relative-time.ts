@@ -24,6 +24,17 @@ export function formatRelativeTime(dateStr: string): string {
   return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(-Math.round(value), unit);
 }
 
+/**
+ * `YYYY-MM-DD` for the viewer's own calendar day.
+ *
+ * `toISOString().slice(0, 10)` gives the UTC day instead, so east or west of UTC
+ * a timestamp near midnight lands on a different date than every other view shows.
+ */
+export function formatLocalDate(t: number | Date): string {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export function formatAbsoluteDateTime(dateStr: string): string {
   const date = new Date(dateStr);
   return `${date.toLocaleDateString("en-US", {

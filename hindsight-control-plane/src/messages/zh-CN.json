@@ -879,7 +879,8 @@
     "filterInvalidated": "已失效",
     "invalidatedHint": "失效的记忆会被归档——不会出现在 recall 和 reflect 中，但会保留以供审计。",
     "sortNewestFirst": "最新优先",
-    "sortOldestFirst": "最早优先"
+    "sortOldestFirst": "最早优先",
+    "timelineDateBasis": "日期基准"
   },
   "documentsView": {
     "loadingDocuments": "正在加载文档...",

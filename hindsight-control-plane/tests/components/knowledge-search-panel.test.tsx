@@ -72,7 +72,10 @@ describe("KnowledgeSearchPanel", () => {
     fireEvent.mouseDown(await screen.findByText("team:a"));
     fireEvent.click(screen.getByText("submit"));
     await waitFor(() => expect(searchKnowledgeBank).toHaveBeenCalledTimes(1));
-    expect(searchKnowledgeBank.mock.calls[0][1]).toMatchObject({ tags: ["team:a"], tags_match: "any" });
+    expect(searchKnowledgeBank.mock.calls[0][1]).toMatchObject({
+      tags: ["team:a"],
+      tags_match: "any",
+    });
   });
 
   it("sends tag groups as JSON and refuses ones that do not parse", async () => {
@@ -87,10 +90,15 @@ describe("KnowledgeSearchPanel", () => {
     expect(searchKnowledgeBank).not.toHaveBeenCalled();
 
     const groups = [{ not: { tags: ["oss"], match: "any_strict" } }];
-    fireEvent.change(screen.getByLabelText("tagGroups"), { target: { value: JSON.stringify(groups) } });
+    fireEvent.change(screen.getByLabelText("tagGroups"), {
+      target: { value: JSON.stringify(groups) },
+    });
     fireEvent.click(screen.getByText("submit"));
     await waitFor(() => expect(searchKnowledgeBank).toHaveBeenCalledTimes(1));
-    expect(searchKnowledgeBank.mock.calls[0][1]).toMatchObject({ query: "red", tag_groups: groups });
+    expect(searchKnowledgeBank.mock.calls[0][1]).toMatchObject({
+      query: "red",
+      tag_groups: groups,
+    });
   });
 
   it("shows results as one ranked list, in the server's order", async () => {

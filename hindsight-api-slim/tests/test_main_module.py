@@ -533,3 +533,45 @@ class TestPortPreflight:
             error = _port_bind_error("::1", listener.getsockname()[1])
         assert isinstance(error, OSError)
         assert error.errno == errno.EADDRINUSE
+
+
+def test_windows_runs_on_winloop_not_proactor(monkeypatch):
+    """uvicorn's "asyncio" loop is a ProactorEventLoop on Windows whatever policy is
+    installed, and Proactor closes the listener on an accept error (#7294). main() must
+    hand uvicorn winloop's own factory."""
+    import types
+
+    import uvicorn
+
+    fake_winloop = types.ModuleType("winloop")
+    fake_winloop.new_event_loop = lambda: None  # type: ignore[attr-defined]
+    fake_winloop.install = lambda: None  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "winloop", fake_winloop)
+    monkeypatch.setenv("HINDSIGHT_API_WORKERS", "1")
+
+    mock_config = MagicMock()
+    mock_config.host = "0.0.0.0"
+    mock_config.port = 8888
+    mock_config.log_level = "info"
+    mock_config.workers = 1
+    mock_config.access_log = False
+    mock_config.mcp_enabled = False
+    mock_config.run_migrations_on_startup = False
+    mock_config.database_url = "postgresql://test:test@localhost/test"
+
+    from hindsight_api import main as main_module
+
+    with (
+        patch("hindsight_api.main._port_bind_error", return_value=None),
+        patch("hindsight_api.main.MemoryEngine"),
+        patch("hindsight_api.main.create_app"),
+        patch("hindsight_api.main._get_raw_config", return_value=mock_config),
+        patch("hindsight_api.main.print_banner"),
+        patch("uvicorn.run") as run,
+        patch.object(main_module.sys, "platform", "win32"),
+        patch.object(sys, "argv", ["hindsight-api"]),
+    ):
+        main_module.main()
+        loop = run.call_args.kwargs["loop"]
+
+    assert uvicorn.Config("x:app", loop=loop).get_loop_factory() is fake_winloop.new_event_loop

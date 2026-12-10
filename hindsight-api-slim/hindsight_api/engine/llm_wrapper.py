@@ -1680,8 +1680,12 @@ class LLMProvider:
         tool_choice: LLMToolChoice = LLM_TOOL_CHOICE_REQUIRED,
         declared_tools: list[dict[str, Any]] | None = None,
         strict_schema: bool = True,
+        accept_reply: Callable[["LLMToolCallResult"], bool] | None = None,
     ) -> "LLMToolCallResult":
         """One turn of a tool-using conversation: the call the model makes next.
+
+        ``accept_reply`` is for a fallback chain, as on ``call``: a single provider has
+        no other member to ask, so it ignores it.
 
         Made through ``call`` with a response schema, for every provider — no provider is
         sent ``tools`` or ``tool_choice`` (see ``providers/tools_via_schema.py``). ``tool_choice``

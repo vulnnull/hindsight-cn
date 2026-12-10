@@ -6,7 +6,7 @@ _LONE_OPEN_BRACE = re.compile(r"(?<!\{)\{(?!\{)")
 _LONE_CLOSE_BRACE = re.compile(r"(?<!\})\}(?!\})")
 
 #: Max characters of a memory's ``context`` shown in internal prompts
-#: (consolidation, reflect tool results, think). A caller can store a huge
+#: (consolidation, reflect tool results, think, recall reranking). A caller can store a huge
 #: context on every fact; repeated per memory it would bloat the prompt.
 PROMPT_CONTEXT_MAX_CHARS = 200
 
