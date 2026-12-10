@@ -560,6 +560,16 @@ enum MemoryCommands {
         memory_id: String,
     },
 
+    /// Get several memory units by ID in one request (up to 100); lists the IDs not found
+    GetMany {
+        /// Bank ID
+        bank_id: String,
+
+        /// Memory unit IDs
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<String>,
+    },
+
     /// Recall memories using semantic search
     Recall {
         /// Bank ID
@@ -2109,6 +2119,9 @@ fn run() -> Result<()> {
             ),
             MemoryCommands::Get { bank_id, memory_id } => {
                 commands::memory::get(&client, &bank_id, &memory_id, verbose, output_format)
+            }
+            MemoryCommands::GetMany { bank_id, ids } => {
+                commands::memory::get_many(&client, &bank_id, &ids, output_format)
             }
             MemoryCommands::Recall {
                 bank_id,

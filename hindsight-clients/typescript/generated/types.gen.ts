@@ -3080,6 +3080,42 @@ export type FileRetainResponse = {
 };
 
 /**
+ * GetMemoryUnitsRequest
+ *
+ * Request body for fetching several memory units by ID.
+ */
+export type GetMemoryUnitsRequest = {
+  /**
+   * Ids
+   *
+   * Memory unit IDs to fetch, at most 100. Duplicates are fetched once.
+   */
+  ids: Array<string>;
+};
+
+/**
+ * GetMemoryUnitsResponse
+ *
+ * Memory units fetched by ID, keyed by ID, plus the IDs that were not returned.
+ */
+export type GetMemoryUnitsResponse = {
+  /**
+   * Items
+   *
+   * Each found memory unit keyed by its ID, with the same fields GET /memories/{memory_id} returns.
+   */
+  items: {
+    [key: string]: MemoryUnitResponse;
+  };
+  /**
+   * Missing
+   *
+   * IDs not returned: they do not exist in this bank or are outside the caller's access, the cases where GET /memories/{memory_id} answers 404.
+   */
+  missing: Array<string>;
+};
+
+/**
  * GraphDataResponse
  *
  * Response model for graph data endpoint.
@@ -10366,6 +10402,46 @@ export type PreviewPromptResponses = {
 };
 
 export type PreviewPromptResponse = PreviewPromptResponses[keyof PreviewPromptResponses];
+
+export type GetMemoriesData = {
+  body: GetMemoryUnitsRequest;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/memories/get";
+};
+
+export type GetMemoriesErrors = {
+  /**
+   * The bank does not exist.
+   */
+  404: unknown;
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetMemoriesError = GetMemoriesErrors[keyof GetMemoriesErrors];
+
+export type GetMemoriesResponses = {
+  /**
+   * Successful Response
+   */
+  200: GetMemoryUnitsResponse;
+};
+
+export type GetMemoriesResponse = GetMemoriesResponses[keyof GetMemoriesResponses];
 
 export type GetMemoryData = {
   body?: never;

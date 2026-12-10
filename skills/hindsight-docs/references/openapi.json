@@ -2390,6 +2390,78 @@
         }
       }
     },
+    "/v1/default/banks/{bank_id}/memories/get": {
+      "post": {
+        "tags": [
+          "Memory"
+        ],
+        "summary": "Get memory units by ID",
+        "description": "Get up to 100 memory units by ID in one request, each with the same fields GET /memories/{memory_id} returns, keyed by ID. An ID that does not exist or is outside the caller's access is listed in `missing` and does not stop the others. A malformed ID fails the request with 400.",
+        "operationId": "get_memories",
+        "parameters": [
+          {
+            "name": "bank_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Bank Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetMemoryUnitsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetMemoryUnitsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The bank does not exist."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/default/banks/{bank_id}/memories/{memory_id}": {
       "get": {
         "tags": [
@@ -16226,6 +16298,53 @@
             "550e8400-e29b-41d4-a716-446655440002"
           ]
         }
+      },
+      "GetMemoryUnitsRequest": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ids",
+            "description": "Memory unit IDs to fetch, at most 100. Duplicates are fetched once."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "GetMemoryUnitsRequest",
+        "description": "Request body for fetching several memory units by ID."
+      },
+      "GetMemoryUnitsResponse": {
+        "properties": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MemoryUnitResponse"
+            },
+            "type": "object",
+            "title": "Items",
+            "description": "Each found memory unit keyed by its ID, with the same fields GET /memories/{memory_id} returns."
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "IDs not returned: they do not exist in this bank or are outside the caller's access, the cases where GET /memories/{memory_id} answers 404."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "missing"
+        ],
+        "title": "GetMemoryUnitsResponse",
+        "description": "Memory units fetched by ID, keyed by ID, plus the IDs that were not returned."
       },
       "GraphDataResponse": {
         "properties": {

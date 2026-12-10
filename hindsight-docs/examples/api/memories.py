@@ -8,6 +8,7 @@ import os
 
 from hindsight_client import Hindsight
 from hindsight_client_api.models.update_memory_request import UpdateMemoryRequest
+from hindsight_client_api.models.get_memory_units_request import GetMemoryUnitsRequest
 
 HINDSIGHT_URL = os.getenv("HINDSIGHT_API_URL", "http://localhost:8888")
 BANK_ID = "memories-demo-bank"
@@ -90,6 +91,18 @@ async def main():
     print(f"Text: {memory.text}")
     print(f"Type: {memory.type}  Entities: {memory.entities}  State: {memory.state}")
     # [/docs:get-memory]
+
+    # [docs:get-memories]
+    # Fetch several memory units by ID in one request (up to 100), keyed by ID.
+    # IDs that do not exist or that you cannot read come back in `missing`.
+    found = await client.memory.get_memories(
+        bank_id=BANK_ID,
+        get_memory_units_request=GetMemoryUnitsRequest(ids=[memory_id]),
+    )
+    for unit_id, unit in found.items.items():
+        print(f"{unit_id}: {unit.text}")
+    print(f"Missing: {found.missing}")
+    # [/docs:get-memories]
 
     # [docs:edit-memory]
     # Correct the fact's text. Re-embeds, drops derived observations/links,

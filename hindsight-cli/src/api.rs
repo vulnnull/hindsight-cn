@@ -780,6 +780,23 @@ impl ApiClient {
         })
     }
 
+    /// Several memory units by ID in one request: found ones keyed by ID, plus the missing IDs.
+    pub fn get_memories(
+        &self,
+        bank_id: &str,
+        ids: &[String],
+    ) -> Result<types::GetMemoryUnitsResponse> {
+        let request = types::GetMemoryUnitsRequest { ids: ids.to_vec() };
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .get_memories(bank_id, None, &request)
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
     /// The bank's observations as a tree of topic files, optionally for one tag scope.
     pub fn get_observation_tree(
         &self,

@@ -2646,6 +2646,31 @@ class MemoryUnitResponse(OpenRowModel):
     )
 
 
+MAX_MEMORY_IDS_PER_GET = 100
+
+
+class GetMemoryUnitsRequest(BaseModel):
+    """Request body for fetching several memory units by ID."""
+
+    ids: list[str] = Field(
+        min_length=1,
+        max_length=MAX_MEMORY_IDS_PER_GET,
+        description=f"Memory unit IDs to fetch, at most {MAX_MEMORY_IDS_PER_GET}. Duplicates are fetched once.",
+    )
+
+
+class GetMemoryUnitsResponse(BaseModel):
+    """Memory units fetched by ID, keyed by ID, plus the IDs that were not returned."""
+
+    items: dict[str, MemoryUnitResponse] = Field(
+        description="Each found memory unit keyed by its ID, with the same fields GET /memories/{memory_id} returns."
+    )
+    missing: list[str] = Field(
+        description="IDs not returned: they do not exist in this bank or are outside the caller's access, "
+        "the cases where GET /memories/{memory_id} answers 404."
+    )
+
+
 class ListMemoryUnitsResponse(BaseModel):
     """Response model for list memory units endpoint."""
 
@@ -5598,6 +5623,44 @@ def _register_routes(app: FastAPI):
             raise
         except Exception as e:
             raise _internal_error(e, f"/v1/default/banks/{bank_id}/prompts/preview")
+
+    @app.post(
+        "/v1/default/banks/{bank_id}/memories/get",
+        summary="Get memory units by ID",
+        description=(
+            f"Get up to {MAX_MEMORY_IDS_PER_GET} memory units by ID in one request, each with the same fields "
+            "GET /memories/{memory_id} returns, keyed by ID. An ID that does not exist or is outside the "
+            "caller's access is listed in `missing` and does not stop the others. A malformed ID fails the "
+            "request with 400."
+        ),
+        operation_id="get_memories",
+        response_model=GetMemoryUnitsResponse,
+        response_model_exclude_unset=True,
+        tags=["Memory"],
+        responses=_BANK_NOT_FOUND_RESPONSES,
+    )
+    async def api_get_memories(
+        bank_id: str,
+        request: GetMemoryUnitsRequest,
+        request_context: RequestContext = Depends(get_request_context),
+    ):
+        """Get several memory units by ID."""
+        try:
+            found = await app.state.memory.get_memory_units(
+                bank_id=bank_id,
+                memory_ids=request.ids,
+                request_context=request_context,
+            )
+            await _attach_to_memories(app.state.memory, bank_id, list(found.items.values()), request_context)
+            return {"items": found.items, "missing": found.missing}
+        except OperationValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.reason)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except (AuthenticationError, HTTPException):
+            raise
+        except Exception as e:
+            raise _internal_error(e, f"/v1/default/banks/{bank_id}/memories/get")
 
     @app.get(
         "/v1/default/banks/{bank_id}/memories/{memory_id}",

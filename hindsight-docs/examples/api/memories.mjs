@@ -3,7 +3,7 @@
  * Memories API examples for Hindsight (Node.js) — read, list, and curate memory units.
  * Run: node examples/api/memories.mjs
  */
-import { HindsightClient } from '@vectorize-io/hindsight-client';
+import { HindsightClient, sdk, createClient, createConfig } from '@vectorize-io/hindsight-client';
 
 const HINDSIGHT_URL = process.env.HINDSIGHT_API_URL || 'http://localhost:8888';
 const BANK_ID = 'memories-demo-bank';
@@ -58,6 +58,18 @@ const memory = await (
 console.log(`Text: ${memory.text}`);
 console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 // [/docs:get-memory]
+
+// [docs:get-memories]
+// Fetch several memory units by ID in one request (up to 100), keyed by ID.
+// IDs that do not exist or that you cannot read come back in `missing`.
+const apiClient = createClient(createConfig({ baseUrl: HINDSIGHT_URL }));
+const { data: found } = await sdk.getMemories({
+    client: apiClient,
+    path: { bank_id: BANK_ID },
+    body: { ids: [memoryId] },
+});
+console.log(`Found: ${Object.keys(found.items)}  Missing: ${found.missing}`);
+// [/docs:get-memories]
 
 // [docs:edit-memory]
 // Correct the fact's text. Re-embeds, drops derived observations/links,

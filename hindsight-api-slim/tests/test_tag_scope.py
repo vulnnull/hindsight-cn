@@ -159,6 +159,9 @@ async def test_memory_reads_are_confined(memory, scoped_bank):
     rule = next(i for i in everything["items"] if "Fridays" in i["text"] and i["fact_type"] == "world")
     assert await memory.get_memory_unit(scoped_bank, private["id"], request_context=dan) is None
     assert await memory.get_memory_unit(scoped_bank, rule["id"], request_context=dan) is not None
+    # The by-id batch read hides the private fact the same way: missing, not refused.
+    found = await memory.get_memory_units(scoped_bank, [private["id"], rule["id"]], request_context=dan)
+    assert list(found.items) == [rule["id"]] and found.missing == [private["id"]]
     assert await memory.get_observation_history(scoped_bank, private["id"], request_context=dan) is None
 
     recalled = await memory.recall_async(

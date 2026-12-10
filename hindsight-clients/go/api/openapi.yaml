@@ -1578,6 +1578,54 @@ paths:
       summary: Preview an operation's prompts (no LLM call)
       tags:
       - Banks
+  /v1/default/banks/{bank_id}/memories/get:
+    post:
+      description: "Get up to 100 memory units by ID in one request, each with the\
+        \ same fields GET /memories/{memory_id} returns, keyed by ID. An ID that does\
+        \ not exist or is outside the caller's access is listed in `missing` and does\
+        \ not stop the others. A malformed ID fails the request with 400."
+      operationId: get_memories
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetMemoryUnitsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetMemoryUnitsResponse'
+          description: Successful Response
+        "404":
+          description: The bank does not exist.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Get memory units by ID
+      tags:
+      - Memory
   /v1/default/banks/{bank_id}/memories/{memory_id}:
     get:
       description: "Get a single memory unit by ID with all its metadata including\
@@ -11110,6 +11158,112 @@ components:
       required:
       - operation_ids
       title: FileRetainResponse
+    GetMemoryUnitsRequest:
+      description: Request body for fetching several memory units by ID.
+      example:
+        ids:
+        - ids
+        - ids
+        - ids
+        - ids
+        - ids
+      properties:
+        ids:
+          description: "Memory unit IDs to fetch, at most 100. Duplicates are fetched\
+            \ once."
+          items:
+            type: string
+          maxItems: 100
+          minItems: 1
+          type: array
+      required:
+      - ids
+      title: GetMemoryUnitsRequest
+    GetMemoryUnitsResponse:
+      description: "Memory units fetched by ID, keyed by ID, plus the IDs that were\
+        \ not returned."
+      example:
+        missing:
+        - missing
+        - missing
+        items:
+          key:
+            date: ""
+            consolidated_at: consolidated_at
+            occurred_start: occurred_start
+            metadata: "{}"
+            attachments:
+            - filename: filename
+              media_type: media_type
+              byte_size: 0
+              kind: kind
+              id: id
+              hash: hash
+              url: url
+            - filename: filename
+              media_type: media_type
+              byte_size: 0
+              kind: kind
+              id: id
+              hash: hash
+              url: url
+            consolidation_failed_at: consolidation_failed_at
+            observation_scopes: Observation_Scopes_1
+            invalidation_reason: invalidation_reason
+            history:
+            - ""
+            - ""
+            type: type
+            document_id: document_id
+            chunk_id: chunk_id
+            source_memory_ids:
+            - source_memory_ids
+            - source_memory_ids
+            tags:
+            - tags
+            - tags
+            source_memories:
+            - occurred_start: occurred_start
+              context: context
+              mentioned_at: mentioned_at
+              id: id
+              text: ""
+              type: type
+            - occurred_start: occurred_start
+              context: context
+              mentioned_at: mentioned_at
+              id: id
+              text: ""
+              type: type
+            entities:
+            - entities
+            - entities
+            invalidated_at: invalidated_at
+            context: ""
+            mentioned_at: mentioned_at
+            occurred_end: occurred_end
+            edited_at: edited_at
+            id: id
+            text: ""
+            state: valid
+      properties:
+        items:
+          additionalProperties:
+            $ref: '#/components/schemas/MemoryUnitResponse'
+          description: "Each found memory unit keyed by its ID, with the same fields\
+            \ GET /memories/{memory_id} returns."
+          title: Items
+        missing:
+          description: "IDs not returned: they do not exist in this bank or are outside\
+            \ the caller's access, the cases where GET /memories/{memory_id} answers\
+            \ 404."
+          items:
+            type: string
+          type: array
+      required:
+      - items
+      - missing
+      title: GetMemoryUnitsResponse
     GraphDataResponse:
       description: Response model for graph data endpoint.
       example:

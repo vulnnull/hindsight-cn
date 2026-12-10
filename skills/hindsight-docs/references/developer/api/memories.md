@@ -11,6 +11,7 @@ A **memory unit** is the atomic fact Hindsight extracts and stores. This page co
 |---|---|---|
 | `GET` | `/v1/default/banks/{bank}/memories/list` | List/filter memory units in a bank |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}` | Fetch a single memory unit |
+| `POST` | `/v1/default/banks/{bank}/memories/get` | Fetch several memory units by ID |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}/history` | Refresh history of a derived observation |
 | `PATCH` | `/v1/default/banks/{bank}/memories/{id}` | Curate: edit / invalidate / restore |
 | `DELETE` | `/v1/default/banks/{bank}/memories/{id}/observations` | Clear a memory's derived observations |
@@ -125,6 +126,56 @@ curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$MEMORY_ID"
 // Fetch a single memory unit (metadata, entities, dates, state).
 memory, _, _ := client.MemoryAPI.GetMemory(ctx, memBankID, memoryID).Execute()
 fmt.Printf("Memory: %v\n", memory)
+```
+
+## Fetch several memory units by ID
+
+Fetch up to 100 memory units in one request, for example the evidence a saved answer cited. `POST` a body of `{"ids": [...]}`; the response has `items`, each found unit keyed by its ID with the same fields as the single fetch, and `missing`, the IDs that do not exist in the bank or that you cannot read. A missing ID does not stop the others. A malformed ID fails the whole request with `400`, and a bank that does not exist with `404`.
+
+### Python
+
+```python
+# Fetch several memory units by ID in one request (up to 100), keyed by ID.
+# IDs that do not exist or that you cannot read come back in `missing`.
+found = await client.memory.get_memories(
+    bank_id=BANK_ID,
+    get_memory_units_request=GetMemoryUnitsRequest(ids=[memory_id]),
+)
+for unit_id, unit in found.items.items():
+    print(f"{unit_id}: {unit.text}")
+print(f"Missing: {found.missing}")
+```
+
+### Node.js
+
+```javascript
+// Fetch several memory units by ID in one request (up to 100), keyed by ID.
+// IDs that do not exist or that you cannot read come back in `missing`.
+const apiClient = createClient(createConfig({ baseUrl: HINDSIGHT_URL }));
+const { data: found } = await sdk.getMemories({
+    client: apiClient,
+    path: { bank_id: BANK_ID },
+    body: { ids: [memoryId] },
+});
+console.log(`Found: ${Object.keys(found.items)}  Missing: ${found.missing}`);
+```
+
+### CLI
+
+```bash
+# Fetch several memory units by ID in one request (up to 100), keyed by ID;
+# IDs that do not exist or that you cannot read come back in "missing"
+hindsight memory get-many "$BANK_ID" "$MEMORY_ID" -o json
+```
+
+### Go
+
+```go
+// Fetch several memory units by ID in one request (up to 100), keyed by ID.
+// IDs that do not exist or that you cannot read come back in Missing.
+found, _, _ := client.MemoryAPI.GetMemories(ctx, memBankID).
+	GetMemoryUnitsRequest(*hindsight.NewGetMemoryUnitsRequest([]string{memoryID})).Execute()
+fmt.Printf("Found: %d  Missing: %v\n", len(found.Items), found.Missing)
 ```
 
 For a **derived observation**, the history endpoint returns how it was refreshed over time as new source facts arrived:

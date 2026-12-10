@@ -22,6 +22,7 @@ import memoriesGo from '!!raw-loader!@site/examples/api/memories.go';
 |---|---|---|
 | `GET` | `/v1/default/banks/{bank}/memories/list` | List/filter memory units in a bank |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}` | Fetch a single memory unit |
+| `POST` | `/v1/default/banks/{bank}/memories/get` | Fetch several memory units by ID |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}/history` | Refresh history of a derived observation |
 | `PATCH` | `/v1/default/banks/{bank}/memories/{id}` | Curate: edit / invalidate / restore |
 | `DELETE` | `/v1/default/banks/{bank}/memories/{id}/observations` | Clear a memory's derived observations |
@@ -78,6 +79,25 @@ Fetch a memory unit by ID, including its content, metadata, entities, timestamps
 </TabItem>
 <TabItem value="go" label="Go">
 <CodeSnippet code={memoriesGo} section="get-memory" language="go" />
+</TabItem>
+</Tabs>
+
+## Fetch several memory units by ID
+
+Fetch up to 100 memory units in one request, for example the evidence a saved answer cited. `POST` a body of `{"ids": [...]}`; the response has `items`, each found unit keyed by its ID with the same fields as the single fetch, and `missing`, the IDs that do not exist in the bank or that you cannot read. A missing ID does not stop the others. A malformed ID fails the whole request with `400`, and a bank that does not exist with `404`.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={memoriesPy} section="get-memories" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={memoriesMjs} section="get-memories" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={memoriesSh} section="get-memories" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={memoriesGo} section="get-memories" language="go" />
 </TabItem>
 </Tabs>
 

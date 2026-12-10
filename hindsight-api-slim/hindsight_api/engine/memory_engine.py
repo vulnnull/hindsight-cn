@@ -546,6 +546,18 @@ class _LlmProbeOutcome:
 
 
 @dataclass(frozen=True)
+class MemoryUnitsLookup:
+    """Memory units fetched by id (#6863): each found one keyed by its id, plus the ids not returned.
+
+    ``missing`` mixes ids that do not exist with ids outside the caller's tag scope, the
+    same way the single-memory read answers 404 for both.
+    """
+
+    items: dict[str, dict[str, Any]]
+    missing: list[str]
+
+
+@dataclass(frozen=True)
 class MentalModelPage:
     """One page of mental models plus the number of models the filter matches.
 
@@ -14466,6 +14478,58 @@ class MemoryEngine(MemoryEngineInterface):
         if tag_scope and unit is not None and not tags_satisfy_groups(unit.get("tags"), tag_scope):
             return None
         return unit
+
+    async def get_memory_units(
+        self,
+        bank_id: str,
+        memory_ids: list[str],
+        request_context: "RequestContext",
+    ) -> MemoryUnitsLookup:
+        """
+        Get several memory units by ID in one call, each rendered like :meth:`get_memory_unit`.
+
+        One malformed id fails the call (a caller bug); a missing or out-of-scope id is
+        listed in ``missing`` and does not stop the others. Duplicate ids are fetched once.
+
+        Raises:
+            ValueError: If any memory_id is not a valid UUID
+        """
+        normalized: list[str] = []
+        for memory_id in memory_ids:
+            try:
+                normalized.append(str(uuid.UUID(memory_id)))
+            except ValueError:
+                raise ValueError(f"Invalid memory_id: '{memory_id}' is not a valid UUID")
+        unit_ids = list(dict.fromkeys(normalized))
+        await self._authenticate_tenant(request_context)
+
+        tag_scope = await self._authorize_bank_read(bank_id, BankReadOperation.GET_MEMORY_UNIT, request_context)
+        # An unknown bank is a 404, not a page of "missing" ids that hides a typo'd bank_id (#4175).
+        await self._require_bank_exists(bank_id)
+        from .memories import get_memories
+
+        items: dict[str, dict[str, Any]] = {}
+        missing: list[str] = []
+        backend = await self._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            # Reuses the store's single-unit read so the rendering (and any store that owns
+            # its rows) stays exactly the one GET /memories/{id} serves.
+            # ponytail: a few queries per id on one connection, ids are capped at the API;
+            # a batched store read if a caller needs much larger sets.
+            for unit_id in unit_ids:
+                unit = await get_memories().get_memory_unit(
+                    conn=conn,
+                    ops=self._backend.ops,
+                    fq_table=fq_table,
+                    bank_id=bank_id,
+                    unit_id=unit_id,
+                )
+                # Out of tag scope reads like missing, as in get_memory_unit.
+                if unit is None or (tag_scope and not tags_satisfy_groups(unit.get("tags"), tag_scope)):
+                    missing.append(unit_id)
+                else:
+                    items[unit_id] = unit
+        return MemoryUnitsLookup(items=items, missing=missing)
 
     async def list_documents(
         self,

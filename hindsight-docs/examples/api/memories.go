@@ -73,6 +73,14 @@ func main() {
 		fmt.Printf("Memory: %v\n", memory)
 		// [/docs:get-memory]
 
+		// [docs:get-memories]
+		// Fetch several memory units by ID in one request (up to 100), keyed by ID.
+		// IDs that do not exist or that you cannot read come back in Missing.
+		found, _, _ := client.MemoryAPI.GetMemories(ctx, memBankID).
+			GetMemoryUnitsRequest(*hindsight.NewGetMemoryUnitsRequest([]string{memoryID})).Execute()
+		fmt.Printf("Found: %d  Missing: %v\n", len(found.Items), found.Missing)
+		// [/docs:get-memories]
+
 		// [docs:edit-memory]
 		// Correct the fact's text. Re-embeds, drops derived observations/links,
 		// re-consolidates, and recomputes the graph automatically.
