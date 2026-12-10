@@ -182,6 +182,10 @@ async def test_document_text_follows_the_document(memory, scoped_bank):
     dan = RequestContext(api_key="dan")
     docs = await memory.list_documents(scoped_bank, request_context=dan)
     assert [d["id"] for d in docs["items"]] == ["dan-notes"]
+    # The caller's own filter is AND-ed with the forced scope, never widening it (#6654).
+    asked_for_kate = [TagGroupLeaf(tags=["user:kate"], match="any_strict")]
+    kate_docs = await memory.list_documents(scoped_bank, tag_groups=asked_for_kate, request_context=dan)
+    assert kate_docs["items"] == [] and kate_docs["total"] == 0
     assert await memory.get_document("kate-sync", scoped_bank, request_context=dan) is None
     assert await memory.list_document_chunks(scoped_bank, "kate-sync", request_context=dan) is None
     assert await memory.get_document_history(scoped_bank, "kate-sync", request_context=dan) is None

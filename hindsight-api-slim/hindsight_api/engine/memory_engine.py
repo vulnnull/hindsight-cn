@@ -14474,6 +14474,7 @@ class MemoryEngine(MemoryEngineInterface):
         search_query: str | None = None,
         tags: list[str] | None = None,
         tags_match: "TagsMatch" = "any_strict",
+        tag_groups: list[TagGroup] | None = None,
         time_field: str | None = None,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
@@ -14494,6 +14495,8 @@ class MemoryEngine(MemoryEngineInterface):
                 past the cap ``total`` is a lower bound and ``total_is_estimate`` is true.
             tags: Filter by tags
             tags_match: How to match tags (any, all, any_strict, all_strict)
+            tag_groups: Compound tag filter, AND-ed with ``tags`` and with any tag scope the
+                operation validator forces, so the forced scope is never widened.
             time_field: Time axis to filter and order by — ``created_at`` (when the
                 document first arrived) or ``updated_at`` (its last write, the
                 default ordering). See :mod:`hindsight_api.engine.time_filter`.
@@ -14513,6 +14516,9 @@ class MemoryEngine(MemoryEngineInterface):
 
         tag_scope = await self._authorize_bank_read(bank_id, BankReadOperation.LIST_DOCUMENTS, request_context)
         await self._require_bank_exists(bank_id)
+        tag_groups = await self._resolve_fuzzy_tag_groups(bank_id, tag_groups)
+        if tag_scope:
+            tag_groups = [*(tag_groups or []), *tag_scope]
 
         # Validated here rather than inside the Postgres store's SQL builder, because a store that
         # owns its documents never reaches it: without this, an inverted window is a 400 on Postgres and a silently
@@ -14535,7 +14541,7 @@ class MemoryEngine(MemoryEngineInterface):
             search_query=search_query,
             tags=tags,
             tags_match=tags_match,
-            tag_groups=tag_scope,
+            tag_groups=tag_groups,
             time_field=time_field,
             start_date=start_date,
             end_date=end_date,

@@ -13,6 +13,8 @@ document looks like so the later stories have something to contradict.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from hindsight_system_tests.payloads import consolidation, extracted, fact
@@ -133,3 +135,31 @@ async def test_a_cursor_walk_reads_every_document_once_with_the_first_total(clie
     assert [d.id for page in pages for d in page.items] == [d.id for d in listing.items]
     assert sorted(d.id for d in listing.items) == ["note-0", "note-1", "note-2"]
     assert [page.total for page in pages] == [3] * len(pages)
+
+
+async def test_the_listing_takes_the_same_tag_tree_as_recall(client, llm, bank_id, settled):
+    """One list call answers "reviewed OR mine, AND topic a OR b" (#6654).
+
+    A service that shares a bank across readers used to split that rule into one call per OR
+    branch and filter categories itself, reading rows the reader could never see.
+    """
+    llm.on_step("extract_facts").returns(extracted(fact("A note was written", who="Alice", entities=["Alice"])))
+    llm.on_step("consolidate").returns(consolidation())
+    documents = {
+        "reviewed-a": ["reviewed", "user:x", "topic:a"],
+        "mine-b": ["user:me", "topic:b"],
+        "reviewed-c": ["reviewed", "topic:c"],
+        "other-a": ["user:x", "topic:a"],
+    }
+    for document_id, tags in documents.items():
+        await client.aretain(bank_id=bank_id, content=f"Note {document_id}.", document_id=document_id, tags=tags)
+    await settled(bank_id)
+
+    groups = [
+        {"tags": ["reviewed", "user:me"], "match": "any_strict"},
+        {"tags": ["topic:a", "topic:b"], "match": "any_strict"},
+    ]
+    listing = await client.documents.list_documents(bank_id, tag_groups=json.dumps(groups), time_field="created_at")
+
+    assert sorted(d.id for d in listing.items) == ["mine-b", "reviewed-a"]
+    assert listing.total == 2

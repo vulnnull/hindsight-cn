@@ -7733,11 +7733,14 @@ def _register_routes(app: FastAPI):
         tags_match: TagsMatch = Query(
             "any_strict", description="How to match tags: 'any', 'all', 'any_strict', 'all_strict', 'exact'"
         ),
+        tag_groups: str | None = Query(default=None, description=_TAG_GROUPS_QUERY_DESCRIPTION),
         time_field: DocumentTimeField | None = Query(
             default=None,
             description=(
                 "Time axis to filter and order by: `created_at` (when the document first arrived) or "
-                "`updated_at` (its last write, the default ordering). " + _TIME_WINDOW_NOTE
+                "`updated_at` (its last write, the default ordering). Every write, a tag change included, moves a document up the "
+                "`updated_at` order, so page by `created_at` (or `cursor`) for an order that holds still. "
+                + _TIME_WINDOW_NOTE
             ),
         ),
         start_date: str | None = Query(None, description="Filter from this ISO datetime (inclusive)"),
@@ -7766,6 +7769,7 @@ def _register_routes(app: FastAPI):
             q: Case-insensitive substring filter on document ID or text (unindexed, for browsing)
             tags: Filter documents by tags
             tags_match: How to match tags (any, all, any_strict, all_strict, exact)
+            tag_groups: JSON compound tag filter (same shape as recall); not with tags
             time_field: Time axis to filter and order by (created_at, updated_at)
             start_date: Inclusive lower bound on time_field (ISO-8601)
             end_date: Exclusive upper bound on time_field (ISO-8601)
@@ -7779,6 +7783,7 @@ def _register_routes(app: FastAPI):
                 search_query=q,
                 tags=tags,
                 tags_match=tags_match,
+                tag_groups=_parse_tag_groups_query(tag_groups, tags),
                 time_field=time_field,
                 start_date=_parse_iso_datetime(start_date, "start_date"),
                 end_date=_parse_iso_datetime(end_date, "end_date"),

@@ -2,9 +2,12 @@
 Tests for list_documents pagination and tags filtering.
 """
 
+import json
 from datetime import datetime, timezone
 
 import pytest
+
+from hindsight_api.engine.search.tags import TagGroupLeaf
 
 
 async def _retain_doc(memory, bank_id, document_id, tags, request_context):
@@ -327,5 +330,44 @@ async def test_list_documents_search_is_capped_and_says_so(memory, request_conte
         assert unfiltered["total"] == 3
         assert unfiltered["total_is_estimate"] is False
 
+    finally:
+        await memory.delete_bank(bank_id, request_context=request_context)
+
+
+@pytest.mark.asyncio
+async def test_list_documents_tag_groups(memory, api_client, request_context):
+    """#6654: one list call takes the recall tree — (reviewed OR mine) AND (topic a OR b)."""
+    bank_id = f"test_list_docs_groups_{datetime.now(timezone.utc).timestamp()}"
+    docs = {
+        "reviewed-a": ["reviewed", "user:x", "topic:a"],
+        "mine-b": ["user:me", "topic:b"],
+        "reviewed-c": ["reviewed", "topic:c"],
+        "other-a": ["user:x", "topic:a"],
+    }
+    groups = [
+        {"tags": ["reviewed", "user:me"], "match": "any_strict"},
+        {"tags": ["topic:a", "topic:b"], "match": "any_strict"},
+    ]
+    try:
+        for doc_id, tags in docs.items():
+            await _retain_doc(memory, bank_id, doc_id, tags, request_context)
+
+        result = await memory.list_documents(
+            bank_id=bank_id,
+            tag_groups=[TagGroupLeaf(**g) for g in groups],
+            request_context=request_context,
+        )
+        assert {d["id"] for d in result["items"]} == {"reviewed-a", "mine-b"}
+        assert result["total"] == 2
+
+        url = f"/v1/default/banks/{bank_id}/documents"
+        response = await api_client.get(url, params={"tag_groups": json.dumps(groups)})
+        assert response.status_code == 200
+        assert {d["id"] for d in response.json()["items"]} == {"reviewed-a", "mine-b"}
+
+        both = await api_client.get(url, params={"tag_groups": json.dumps(groups), "tags": "reviewed"})
+        assert both.status_code == 400
+        invalid = await api_client.get(url, params={"tag_groups": "not json"})
+        assert invalid.status_code == 400
     finally:
         await memory.delete_bank(bank_id, request_context=request_context)

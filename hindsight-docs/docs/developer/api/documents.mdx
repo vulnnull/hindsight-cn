@@ -199,6 +199,8 @@ Because filtering and ordering follow the same column, `total` counts only the d
 | `q` | Case-insensitive substring match on document ID or document text. `report` matches `report-2024`, `annual-report`, or any document whose text contains `report`. Not indexed: meant for browsing and inspecting a bank, not for high-volume or latency-sensitive lookups (use recall for those). |
 | `tags` | Filter by document tags. Accepts multiple values. |
 | `tags_match` | How to match tags (default: `any_strict`). See below. |
+| `tag_groups` | Compound tag filter as a JSON-encoded list, the same shape [recall](./recall) takes: OR, AND and NOT across tag groups in one call. Not combined with `tags`. |
+| `time_field` | Order (and window) by `created_at` or `updated_at` (default). Every write, a tag change included, moves a document up the `updated_at` order, so page by `created_at` or `cursor` for an order that holds still. |
 | `limit` / `offset` | Pagination. Default limit is 100. |
 | `cursor` | The previous page's `next_cursor`. Resumes right after it instead of counting `offset` rows from the start. Send the same filters with it, and no `offset`. |
 

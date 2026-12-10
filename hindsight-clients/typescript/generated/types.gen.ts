@@ -12580,9 +12580,15 @@ export type ListDocumentsData = {
      */
     tags_match?: "any" | "all" | "any_strict" | "all_strict" | "exact";
     /**
+     * Tag Groups
+     *
+     * Compound tag filter as a JSON-encoded list of tag groups — the same shape `tag_groups` takes in a recall body (leaves {tags, match, resolve} and {and: [...]}, {or: [...]}, {not: ...}; groups are AND-ed). Mutually exclusive with `tags`.
+     */
+    tag_groups?: string | null;
+    /**
      * Time Field
      *
-     * Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded — so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.
+     * Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Every write, a tag change included, moves a document up the `updated_at` order, so page by `created_at` (or `cursor`) for an order that holds still. Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded — so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.
      */
     time_field?: "created_at" | "updated_at" | null;
     /**

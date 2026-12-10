@@ -718,6 +718,7 @@ type ApiListDocumentsRequest struct {
 	q *string
 	tags *[]string
 	tagsMatch *string
+	tagGroups *string
 	timeField *string
 	startDate *string
 	endDate *string
@@ -745,7 +746,13 @@ func (r ApiListDocumentsRequest) TagsMatch(tagsMatch string) ApiListDocumentsReq
 	return r
 }
 
-// Time axis to filter and order by: &#x60;created_at&#x60; (when the document first arrived) or &#x60;updated_at&#x60; (its last write, the default ordering). Filtering and ordering both follow &#x60;time_field&#x60;, and rows with no value on that column are excluded — so &#x60;total&#x60; counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.
+// Compound tag filter as a JSON-encoded list of tag groups — the same shape &#x60;tag_groups&#x60; takes in a recall body (leaves {tags, match, resolve} and {and: [...]}, {or: [...]}, {not: ...}; groups are AND-ed). Mutually exclusive with &#x60;tags&#x60;.
+func (r ApiListDocumentsRequest) TagGroups(tagGroups string) ApiListDocumentsRequest {
+	r.tagGroups = &tagGroups
+	return r
+}
+
+// Time axis to filter and order by: &#x60;created_at&#x60; (when the document first arrived) or &#x60;updated_at&#x60; (its last write, the default ordering). Every write, a tag change included, moves a document up the &#x60;updated_at&#x60; order, so page by &#x60;created_at&#x60; (or &#x60;cursor&#x60;) for an order that holds still. Filtering and ordering both follow &#x60;time_field&#x60;, and rows with no value on that column are excluded — so &#x60;total&#x60; counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.
 func (r ApiListDocumentsRequest) TimeField(timeField string) ApiListDocumentsRequest {
 	r.timeField = &timeField
 	return r
@@ -847,6 +854,9 @@ func (a *DocumentsAPIService) ListDocumentsExecute(r ApiListDocumentsRequest) (*
 	} else {
 		var defaultValue string = "any_strict"
 		r.tagsMatch = &defaultValue
+	}
+	if r.tagGroups != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "tag_groups", r.tagGroups, "form", "")
 	}
 	if r.timeField != nil {
 		parameterAddToHeaderOrQuery(localVarQueryParams, "time_field", r.timeField, "form", "")

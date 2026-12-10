@@ -4506,8 +4506,22 @@ paths:
           title: Tags Match
           type: string
         style: form
+      - description: "Compound tag filter as a JSON-encoded list of tag groups — the\
+          \ same shape `tag_groups` takes in a recall body (leaves {tags, match, resolve}\
+          \ and {and: [...]}, {or: [...]}, {not: ...}; groups are AND-ed). Mutually\
+          \ exclusive with `tags`."
+        explode: true
+        in: query
+        name: tag_groups
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: form
       - description: "Time axis to filter and order by: `created_at` (when the document\
           \ first arrived) or `updated_at` (its last write, the default ordering).\
+          \ Every write, a tag change included, moves a document up the `updated_at`\
+          \ order, so page by `created_at` (or `cursor`) for an order that holds still.\
           \ Filtering and ordering both follow `time_field`, and rows with no value\
           \ on that column are excluded — so `total` counts only rows carrying that\
           \ timestamp, and can be 0 on a bank that is not empty."

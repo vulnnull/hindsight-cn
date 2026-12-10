@@ -521,6 +521,7 @@ impl ApiClient {
                     offset.map(|o| o as u64),
                     q,
                     None, // start_date
+                    None, // tag_groups
                     None, // tags
                     None, // tags_match
                     None, // time_field
