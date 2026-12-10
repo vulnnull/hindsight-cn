@@ -1229,9 +1229,38 @@ Always include "user" when fact is about the user."""
 
 _VERBATIM_ENTITIES_RULE = "\n- Extract all entities (people, places, organizations, objects, concepts)."
 
+# Who said it stays in the fact text (#7263). fact_type only says what kind of fact it is;
+# without this rule a claim the assistant made ("your server runs Ubuntu") was stored as a
+# bare "world" fact and recalled later as if the user had confirmed it.
+# Names come only from the Context: the Context rides on every retain, while a name said once
+# in a chat ("I'm Marta") would make that session's facts say "Marta" and the next one's "User",
+# splitting one person into two entities.
+_SOURCE_SECTION = """══════════════════════════════════════════════════════════════════════════
+SOURCE — WHO SAID IT
+══════════════════════════════════════════════════════════════════════════
+
+When the input has speakers (a conversation, a transcript, quoted messages), every fact's
+text names who said it. Never write one speaker's statement as a bare fact:
+- "User says the staging server runs Ubuntu 22.04" / "User asked to skip the linter for this commit"
+- "Assistant said the staging server runs Ubuntu 22.04" / "Assistant proposed a Redis cache"
+A speaker who credits something to someone else is still the one saying it: the Assistant
+writing "as you proposed, X" gives "Assistant said the user proposed X", not "User proposed X".
+When the input itself shows that credit is wrong (the Assistant made the proposal earlier), record
+who really said it and do not repeat the wrong credit.
+What the Assistant says about the user's own systems, plans or past is the Assistant's statement,
+not the user's, until the User confirms it: "Assistant said the user's billing system is Stripe".
+When the Context names the speakers, use those names instead of "User"/"Assistant": a Context
+"conversation between Paul (the user) and Claude Code" gives "Paul says…" and "Claude Code said…".
+Take names only from the Context, so the same person is named the same way in every conversation.
+This does not change fact_type: a claim is "world" or "assistant" as below; the source goes in the text.
+
+"""
+
+
 # Base prompt template (shared by concise, custom and verbatim modes)
 # Uses {extraction_guidelines} placeholder for mode-specific instructions
-_BASE_FACT_EXTRACTION_PROMPT = """Extract SIGNIFICANT facts from text. Be SELECTIVE - only extract facts worth remembering long-term.
+_BASE_FACT_EXTRACTION_PROMPT = (
+    """Extract SIGNIFICANT facts from text. Be SELECTIVE - only extract facts worth remembering long-term.
 
 {language_section}{retain_mission_section}{extraction_guidelines}
 
@@ -1247,7 +1276,9 @@ FACT FORMAT - BE CONCISE
 
 CONCISENESS: Capture the essence, not every word. One good sentence beats three mediocre ones.
 
-══════════════════════════════════════════════════════════════════════════
+"""
+    + _SOURCE_SECTION
+    + """══════════════════════════════════════════════════════════════════════════
 COREFERENCE RESOLUTION
 ══════════════════════════════════════════════════════════════════════════
 
@@ -1286,6 +1317,7 @@ Use "Event Date" from input as reference for relative dates.
   stay null. Never borrow the other event's date or invent a day right after it. If "when"
   reads "after X, exact date unknown", occurred_start/end must be null.
 - For conversation facts: NO occurred dates{entities_section}{examples}"""
+)
 
 # Concise mode guidelines
 _CONCISE_GUIDELINES = """══════════════════════════════════════════════════════════════════════════
@@ -1335,6 +1367,13 @@ Input: "Alice has 5 years of Kubernetes experience and holds CKA certification. 
 Output: ONLY 2 facts (skip coffee preference - too trivial):
 1. what="Alice has 5 years Kubernetes experience, CKA certified", who="Alice", entities=["Alice", "Kubernetes", "CKA"]
 2. what="Alice leads infrastructure team since March", who="Alice", entities=["Alice", "infrastructure"]
+
+Example 3 - Conversation, every fact names who said it:
+Input: [{{"role": "user", "content": "User: Invoices go out on the 1st, always."}}, {{"role": "assistant", "content": "Assistant: Got it. Your billing system is Stripe, so I'll schedule them there."}}]
+
+Output: 2 facts:
+1. what="User's rule: invoices always go out on the 1st", fact_type="world", who="user", entities=["user", "invoices"]
+2. what="Assistant said the user's billing system is Stripe", fact_type="world", who="assistant", entities=["Stripe"]
 
 ══════════════════════════════════════════════════════════════════════════
 QUALITY OVER QUANTITY
@@ -1428,7 +1467,9 @@ Plus: fact_type, fact_kind, entities, occurred_start/end (for structured dates)
 
 VERBOSITY REQUIREMENT: Include EVERY detail mentioned. More detail is ALWAYS better than less.
 
-══════════════════════════════════════════════════════════════════════════
+"""
+    + _SOURCE_SECTION
+    + """══════════════════════════════════════════════════════════════════════════
 COREFERENCE RESOLUTION (CRITICAL)
 ══════════════════════════════════════════════════════════════════════════
 

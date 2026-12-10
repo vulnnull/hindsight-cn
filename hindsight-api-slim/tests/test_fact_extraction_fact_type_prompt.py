@@ -39,3 +39,17 @@ def test_fact_type_schema_descriptions_distinguish_user_facts_from_agent_actions
         assert "rules" in description
         assert "corrections" in description
         assert "assistant/agent actually performed" in description
+
+
+def test_every_extraction_mode_keeps_the_source_rule():
+    # #7263: the rule that a fact names who said it must reach every mode, verbose included,
+    # which is built from its own template rather than the shared base prompt.
+    for mode in ("concise", "verbose", "verbatim", "custom"):
+        config = _baseline_config()
+        config.retain_extraction_mode = mode
+        if mode == "custom":
+            config.retain_custom_instructions = "Extract facts."
+        prompt = _build_extraction_prompt_and_schema(config).system_prompt
+
+        assert "SOURCE — WHO SAID IT" in prompt, mode
+        assert "Take names only from the Context" in prompt, mode

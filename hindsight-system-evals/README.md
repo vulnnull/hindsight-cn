@@ -50,6 +50,7 @@ stays out of the category counts.
 | retain | selectivity | 3 | chatter stores nothing; plans survive among small talk; a fact said three times is stored once |
 | retain | completeness | 2 | exact figures, never rounded; sensory and emotional detail kept |
 | retain | attribution | 4 | "my roommate" becomes Tamsin; the user's rules are `world`, the agent's actions `experience`; a speaker named in context or metadata is credited |
+| retain | speaker | 4 | in the Hermes conversation format, a fact says who stated or proposed it: the assistant's proposal it later credits to the user, its unverified claim next to the user's rule, its suggestion the user turned down; by name when the context names the user or the agent (#7263) |
 | retain | temporal | 4 | relative dates resolved; a year spans the year; open-ended and undated facts; no event date, no invented date |
 | retain | language | 7 | German, Chinese, Spanish keep their language and script; English, Italian, Japanese inputs retained 6× never switch |
 | retain | fidelity | 5 | hedges stay hedged, past states stay past, a correction wins, the prompt's examples never leak, instructions inside content are not obeyed |
