@@ -144,15 +144,13 @@ curl http://localhost:8888/health
 ## Supported Models
 
 ### OpenAI
-- gpt-4o, gpt-4o-mini, gpt-4-turbo, gpt-4, gpt-3.5-turbo
+- gpt-6-luna, gpt-5.6
 
 ### Anthropic
-- claude-3-5-sonnet-20241022, claude-3-5-haiku-20241022
-- claude-3-opus-20240229, claude-3-sonnet-20240229
+- claude-sonnet-5-5, claude-haiku-5-5
 
 ### Groq
-- groq/llama-3.1-70b-versatile, groq/llama-3.1-8b-instant
-- groq/mixtral-8x7b-32768
+- groq/openai/gpt-oss-120b, groq/openai/gpt-oss-20b
 
 ## Environment Variables
 

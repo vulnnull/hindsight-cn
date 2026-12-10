@@ -268,7 +268,7 @@ cat > "$HERMES_HOME/hindsight/config.json" <<EOF
   "profile": "$HERMES_COMPAT_PROFILE",
   "bank_id": "hermes-compat-ci-$(date +%s)",
   "llm_provider": "${HERMES_COMPAT_LLM_PROVIDER:-openai}",
-  "llm_model": "${HERMES_COMPAT_LLM_MODEL:-gpt-4o-mini}",
+  "llm_model": "${HERMES_COMPAT_LLM_MODEL:-gpt-6-luna}",
   "llm_api_key": "${HERMES_COMPAT_LLM_API_KEY:-}",
   "idle_timeout": 0
 }

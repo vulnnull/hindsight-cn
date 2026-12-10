@@ -55,7 +55,7 @@ HINDSIGHT_API_LLM_REQUEST_UNMATCHED=deny
 # The server's own LLM — here a gateway that the key-only routes reuse.
 HINDSIGHT_API_LLM_PROVIDER=openai
 HINDSIGHT_API_LLM_BASE_URL=https://gateway.internal/v1
-HINDSIGHT_API_LLM_MODEL=gpt-4o-mini
+HINDSIGHT_API_LLM_MODEL=gpt-6-luna
 HINDSIGHT_API_LLM_API_KEY=sk-server-key
 ```
 

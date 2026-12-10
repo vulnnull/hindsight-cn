@@ -68,7 +68,7 @@ async def phase_memory_service() -> bool:
     session_service = InMemorySessionService()
     agent = LlmAgent(
         name="hindsight_smoke_mem",
-        model="gemini-2.0-flash",
+        model="gemini-3.8-flash",
         instruction=(
             "You are a helpful assistant with persistent memory. "
             "When the user asks about themselves or refers to past conversations, "
@@ -133,7 +133,7 @@ async def phase_tools() -> bool:
     session_service = InMemorySessionService()
     agent = LlmAgent(
         name="hindsight_smoke_tools",
-        model="gemini-2.0-flash",
+        model="gemini-3.8-flash",
         instruction=(
             "You are an assistant with three memory tools: "
             "hindsight_retain(content) stores facts; "

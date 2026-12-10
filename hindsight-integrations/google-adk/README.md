@@ -28,7 +28,7 @@ memory = HindsightMemoryService.from_url(
     api_key="hsk_...",
 )
 
-agent = LlmAgent(name="assistant", model="gemini-2.0-flash")
+agent = LlmAgent(name="assistant", model="gemini-3.8-flash")
 
 runner = Runner(
     app_name="my-app",
@@ -52,7 +52,7 @@ tools = create_hindsight_tools(
     api_key="hsk_...",
 )
 
-agent = LlmAgent(name="assistant", model="gemini-2.0-flash", tools=tools)
+agent = LlmAgent(name="assistant", model="gemini-3.8-flash", tools=tools)
 ```
 
 The agent now has three tools (toggle with `include_retain` / `include_recall` / `include_reflect`):

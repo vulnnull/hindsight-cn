@@ -276,11 +276,11 @@ main() {
     || fail "api mode: --token did not roundtrip as inline string"
 
   run_setup_mode "embedded (openai --api-key-env + model override)" \
-    --mode embedded --provider openai --api-key-env OPENAI_API_KEY --model gpt-4o-mini
+    --mode embedded --provider openai --api-key-env OPENAI_API_KEY --model gpt-6-luna
   [[ "$(get_config_value plugins.entries.hindsight-openclaw.config.llmProvider)" == "openai" ]] \
     || fail "embedded mode: llmProvider not set to openai"
-  [[ "$(get_config_value plugins.entries.hindsight-openclaw.config.llmModel)" == "gpt-4o-mini" ]] \
-    || fail "embedded mode: llmModel not set to gpt-4o-mini"
+  [[ "$(get_config_value plugins.entries.hindsight-openclaw.config.llmModel)" == "gpt-6-luna" ]] \
+    || fail "embedded mode: llmModel not set to gpt-6-luna"
 
   run_setup_mode "embedded (openai --api-key inline)" \
     --mode embedded --provider openai --api-key sk-smoke-test-inline

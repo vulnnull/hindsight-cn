@@ -228,7 +228,7 @@ Edit `openai_coach.py` to change the coach's personality or behavior:
 assistant = client.beta.assistants.create(
     name="Your Custom Coach",
     instructions="Your custom instructions here...",
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     tools=MEMORY_TOOLS
 )
 ```

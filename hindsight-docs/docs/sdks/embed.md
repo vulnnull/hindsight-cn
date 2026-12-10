@@ -51,7 +51,7 @@ hindsight-embed configure
 # Or non-interactive via environment variables
 export HINDSIGHT_API_LLM_PROVIDER=openai
 export HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
-export HINDSIGHT_API_LLM_MODEL=gpt-4o-mini
+export HINDSIGHT_API_LLM_MODEL=gpt-6-luna
 hindsight-embed configure
 ```
 
@@ -59,7 +59,7 @@ Configuration is saved to `~/.hindsight/embed`:
 
 ```bash
 HINDSIGHT_API_LLM_PROVIDER=openai
-HINDSIGHT_API_LLM_MODEL=gpt-4o-mini
+HINDSIGHT_API_LLM_MODEL=gpt-6-luna
 HINDSIGHT_API_LLM_API_KEY=sk-xxxxxxxxxxxx
 
 # Daemon settings (macOS: force CPU to avoid MPS/XPC issues)

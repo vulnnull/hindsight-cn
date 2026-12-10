@@ -65,7 +65,7 @@ If you do not have a Cloud token yet, sign up at [Hindsight Cloud](https://ui.hi
 export OPENAI_API_KEY=your-key
 docker run --rm -it --pull always -p 8888:8888 \
   -e HINDSIGHT_API_LLM_API_KEY=$OPENAI_API_KEY \
-  -e HINDSIGHT_API_LLM_MODEL=gpt-4o-mini \
+  -e HINDSIGHT_API_LLM_MODEL=gpt-6-luna \
   -v $HOME/.hindsight-docker:/home/hindsight/.pg0 \
   images.hindsight.ai/hindsight:latest
 ```

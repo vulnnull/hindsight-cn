@@ -14,7 +14,7 @@ This benchmark measures consolidation throughput (operations per second) and ide
 NUM_MEMORIES=50 ./scripts/benchmarks/run-consolidation.sh
 
 # Run with different model
-export HINDSIGHT_API_CONSOLIDATION_LLM_MODEL=llama-3.1-70b-versatile
+export HINDSIGHT_API_CONSOLIDATION_LLM_MODEL=openai/gpt-oss-120b
 NUM_MEMORIES=100 ./scripts/benchmarks/run-consolidation.sh
 ```
 

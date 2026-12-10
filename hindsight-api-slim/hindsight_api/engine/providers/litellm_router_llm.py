@@ -24,7 +24,7 @@ Example ``HINDSIGHT_API_LLM_LITELLMROUTER_CONFIG``::
 
     {
       "model_list": [
-        {"model_name": "default",  "litellm_params": {"model": "openai/gpt-4o-mini",       "api_key": "sk-..."}},
+        {"model_name": "default",  "litellm_params": {"model": "openai/gpt-6-luna",        "api_key": "sk-..."}},
         {"model_name": "fallback", "litellm_params": {"model": "anthropic/claude-sonnet-4", "api_key": "sk-ant-..."}}
       ],
       "fallbacks": [{"default": ["fallback"]}],

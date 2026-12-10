@@ -56,9 +56,7 @@ async def main() -> None:
         api_key=os.environ["CARTESIA_API_KEY"],
         settings=CartesiaTTSService.Settings(voice="79a125e8-cd45-4c13-8a67-188112f4dd22"),  # British Reading Lady
     )
-    llm = OpenAILLMService(
-        api_key=os.environ["OPENAI_API_KEY"], settings=OpenAILLMService.Settings(model="gpt-4o-mini")
-    )
+    llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"], settings=OpenAILLMService.Settings(model="gpt-6-luna"))
 
     # HindsightMemoryService — add between user aggregator and LLM.
     # bank_id should be stable per user so memories persist across sessions.

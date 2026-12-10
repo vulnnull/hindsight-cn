@@ -303,7 +303,7 @@ class GeminiLLM(LLMInterface):
             logger.info(f"Vertex AI: Using service account key: {service_account_key}")
 
         # Strip google/ prefix from model name — native SDK uses bare names
-        # e.g. "google/gemini-2.0-flash-lite-001" -> "gemini-2.0-flash-lite-001"
+        # e.g. "google/gemini-3.8-flash" -> "gemini-3.8-flash"
         if self.model.startswith("google/"):
             self.model = self.model[len("google/") :]
 

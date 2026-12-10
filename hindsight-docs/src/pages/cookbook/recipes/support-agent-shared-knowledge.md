@@ -264,7 +264,7 @@ Provide helpful, accurate responses based on the documentation. Reference the us
 
     # 5. Generate response using OpenAI
     response = llm.chat.completions.create(
-        model="gpt-4o-mini",
+        model="gpt-6-luna",
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": query}

@@ -745,7 +745,7 @@ from hindsight import HindsightEmbedded
 client = HindsightEmbedded(
     profile="{project_name}",
     llm_provider=os.environ.get("HINDSIGHT_LLM_PROVIDER", "openai"),
-    llm_model=os.environ.get("HINDSIGHT_LLM_MODEL", "gpt-4o-mini"),
+    llm_model=os.environ.get("HINDSIGHT_LLM_MODEL", "gpt-6-luna"),
     llm_api_key=os.environ["OPENAI_API_KEY"]
 )
 BANK_ID = os.environ["HINDSIGHT_BANK_ID"]
@@ -790,7 +790,7 @@ HINDSIGHT_API_URL=<your server URL>
 **Local (Python only):**
 ```
 HINDSIGHT_LLM_PROVIDER=openai
-HINDSIGHT_LLM_MODEL=gpt-4o-mini
+HINDSIGHT_LLM_MODEL=gpt-6-luna
 OPENAI_API_KEY=<your key>
 ```
 

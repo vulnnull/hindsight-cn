@@ -422,7 +422,7 @@ async function promptEmbedded(pluginConfig: Record<string, unknown>): Promise<st
   if (overrideModel) {
     const value = await p.text({
       message: "Model id",
-      placeholder: "gpt-4o-mini",
+      placeholder: "gpt-6-luna",
       validate: validateRequired("Model id is required"),
     });
     assertNotCancelled(value);

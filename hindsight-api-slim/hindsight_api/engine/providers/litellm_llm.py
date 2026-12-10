@@ -2,7 +2,7 @@
 LiteLLM LLM provider for universal model support.
 
 This provider enables using 100+ LLM providers via the LiteLLM SDK, including:
-- AWS Bedrock (bedrock/anthropic.claude-3-5-sonnet-...)
+- AWS Bedrock (bedrock/us.anthropic.claude-haiku-5-5)
 - Azure OpenAI (azure/gpt-4o)
 - Together AI (together_ai/meta-llama/...)
 - Any other LiteLLM-supported provider
@@ -141,7 +141,7 @@ class LiteLLMLLM(LLMInterface):
     Azure OpenAI, Together AI, Fireworks AI, and more.
 
     Model names follow LiteLLM conventions with provider prefixes:
-    - bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0
+    - bedrock/us.anthropic.claude-haiku-5-5
     - azure/gpt-4o
     - together_ai/meta-llama/Llama-3-70b-chat-hf
     - fireworks_ai/accounts/fireworks/models/llama-v3p1-70b-instruct

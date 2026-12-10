@@ -116,7 +116,7 @@ print(f"User: {user_message_1}\n")
 
 # Use hindsight_litellm.completion() directly
 response_1 = hindsight_litellm.completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[
         {"role": "system", "content": "You are a helpful assistant."},
         {"role": "user", "content": user_message_1}
@@ -150,7 +150,7 @@ print(f"User: {user_message_2}\n")
 
 # Memories are automatically injected before this call!
 response_2 = hindsight_litellm.completion(
-    model="gpt-4o-mini",
+    model="gpt-6-luna",
     messages=[
         {"role": "system", "content": "You are a helpful assistant."},
         {"role": "user", "content": user_message_2}

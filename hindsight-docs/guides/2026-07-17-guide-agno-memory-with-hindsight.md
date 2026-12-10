@@ -60,7 +60,7 @@ from agno.models.openai import OpenAIChat
 from hindsight_agno import HindsightTools
 
 agent = Agent(
-    model=OpenAIChat(id="gpt-4o-mini"),
+    model=OpenAIChat(id="gpt-6-luna"),
     tools=[HindsightTools(
         bank_id="user-123",
         hindsight_api_url="https://api.hindsight.ai",
@@ -121,7 +121,7 @@ If you want memory present before the first turn, use `memory_instructions` to p
 from hindsight_agno import HindsightTools, memory_instructions
 
 agent = Agent(
-    model=OpenAIChat(id="gpt-4o-mini"),
+    model=OpenAIChat(id="gpt-6-luna"),
     tools=[HindsightTools(
         bank_id="user-123",
         hindsight_api_url="https://api.hindsight.ai",
@@ -148,7 +148,7 @@ That means you can give each user their own isolated memory by passing `user_id`
 ```python
 # Per-user banks from RunContext
 agent = Agent(
-    model=OpenAIChat(id="gpt-4o-mini"),
+    model=OpenAIChat(id="gpt-6-luna"),
     tools=[HindsightTools(hindsight_api_url="https://api.hindsight.ai")],
     user_id="user-123",  # Used as bank_id
 )
@@ -158,7 +158,7 @@ def resolve_bank(ctx):
     return f"team-{ctx.user_id}"
 
 agent = Agent(
-    model=OpenAIChat(id="gpt-4o-mini"),
+    model=OpenAIChat(id="gpt-6-luna"),
     tools=[HindsightTools(
         bank_resolver=resolve_bank,
         hindsight_api_url="https://api.hindsight.ai",

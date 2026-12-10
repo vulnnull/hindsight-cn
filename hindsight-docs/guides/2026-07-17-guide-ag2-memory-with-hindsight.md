@@ -52,7 +52,7 @@ Register the Hindsight tools on both the assistant and the executing agent in on
 from autogen import AssistantAgent, UserProxyAgent, LLMConfig
 from hindsight_ag2 import register_hindsight_tools
 
-llm_config = LLMConfig(api_type="openai", model="gpt-4o-mini")
+llm_config = LLMConfig(api_type="openai", model="gpt-6-luna")
 
 with llm_config:
     assistant = AssistantAgent(
@@ -117,7 +117,7 @@ Multiple agents can share a single memory bank by registering the tools with the
 from autogen import AssistantAgent, UserProxyAgent, GroupChat, GroupChatManager, LLMConfig
 from hindsight_ag2 import register_hindsight_tools
 
-llm_config = LLMConfig(api_type="openai", model="gpt-4o-mini")
+llm_config = LLMConfig(api_type="openai", model="gpt-6-luna")
 
 with llm_config:
     researcher = AssistantAgent(name="researcher", system_message="You research topics.")
