@@ -19238,16 +19238,18 @@ class MemoryEngine(MemoryEngineInterface):
         # run recomputes the same set) and covers invalidation, every delete path, and
         # the observation sweep without instrumenting any of them.
         #
-        # Only delta needs this. A full refresh regenerates the document from live
-        # facts and rebuilds ``based_on`` wholesale, so a retracted fact cannot survive
-        # either surface. It is read before reflect runs because it can turn delta off.
+        # Both modes read it. A full refresh rebuilds the document and ``based_on``
+        # from live facts, so a partly retracted grounding cannot survive it — but a
+        # full refresh with nothing left in scope keeps the document as it is, and
+        # only this lookup can tell that its whole source was deleted (#7230). It is
+        # read before reflect runs because it can turn delta off.
         retracted = RetractedGrounding()
         retraction_deferred_reason: str | None = None
         # Set once the unsay pass has run to completion, which is what licenses
         # pruning the retracted ids out of based_on below.
         retraction_handled = False
         retraction_operations: MentalModelDeltaOperations | None = None
-        if use_delta:
+        if has_delta_baseline:
             stored_based_on = (mental_model.get("reflect_response") or {}).get("based_on")
             cited_ids = based_on_fact_ids(stored_based_on)
             if cited_ids:
@@ -19263,7 +19265,9 @@ class MemoryEngine(MemoryEngineInterface):
                         conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=cited_ids
                     )
                     retracted = partition_retracted(stored_based_on, live_ids)
-                    if retracted:
+                    # A full rebuild drops a partly retracted grounding by itself; only
+                    # a page whose whole source is gone is worth the wait there.
+                    if retracted and (use_delta or retracted.unresolvable):
                         # Re-ingesting a document deletes its facts and re-extracts them
                         # under fresh ids, so the old ones read exactly like a retraction.
                         # The replacements are not observations yet — those are minted by a
@@ -19293,9 +19297,13 @@ class MemoryEngine(MemoryEngineInterface):
         # replacements are not there yet, and a rebuild then would empty the page.
         gone_citations = 0
         if retracted.unresolvable and retraction_deferred_reason is None:
-            use_delta = False
-            mode_fallback_reason = "grounding_gone"
+            if use_delta:
+                use_delta = False
+                mode_fallback_reason = "grounding_gone"
             gone_citations = retracted.cited_count
+            retracted = RetractedGrounding()
+        elif not use_delta:
+            # A full rebuild drops the dead citations by itself; no unsay pass.
             retracted = RetractedGrounding()
 
         tag_filtering = _resolve_refresh_tag_filtering(model_tags, trigger_data)
@@ -19948,6 +19956,11 @@ class MemoryEngine(MemoryEngineInterface):
         # empty-candidate guard below keeps refusing it.
         write_empty = gone_citations > 0 and not has_sources
         if not has_sources and not delta_applied and not write_empty:
+            # The page is kept, so what it cites is kept too. This run read nothing, so
+            # its own based_on is empty; storing that beside the kept prose would leave
+            # a page citing nothing, and no later refresh could notice its source is
+            # gone (#7230). A page that never stored one cites nothing yet.
+            reflect_response_payload["based_on"] = (mental_model.get("reflect_response") or {}).get("based_on") or {}
             return _finish(
                 effective_mode=effective_mode,
                 mode_fallback_reason=mode_fallback_reason,

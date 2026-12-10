@@ -119,13 +119,19 @@ async def test_the_scheduled_refresh_completes_cleanly(client, llm, bank_id, pag
     assert read.body.strip(), "the page was left empty by the refresh"
 
 
-async def test_deleting_the_only_source_document_empties_the_model(client, llm, bank_id, page, settled):
+@pytest.mark.parametrize("mode", ["delta", "full"])
+async def test_deleting_the_only_source_document_empties_the_model(client, llm, bank_id, page, settled, mode):
     """A model written from one document stops repeating it once that document is gone.
 
     Every fact the model cites disappears at once. That used to be read as a restored
     bank — whose ids are now rewritten on import (#3833) — so the model kept its text,
     and its citations, forever (#6764). It is rebuilt from what the bank still holds
     instead, which here is nothing.
+
+    Full mode had the same hole from the other side (#7230): with nothing left in scope
+    it skips the reflect loop and keeps the page, and it never checked whether what the
+    page cites still exists — so it kept the deleted claim, and stored an empty
+    grounding beside it that hid the problem from every later refresh.
     """
     # Cite what it was written from, as a real model does: the fixture's page cites
     # nothing, so nothing could notice its source going away.
@@ -144,7 +150,7 @@ async def test_deleting_the_only_source_document_empties_the_model(client, llm, 
         {
             "name": "Alice housing",
             "source_query": "Where does Alice live?",
-            "trigger": {"mode": "delta", "refresh_after_consolidation": True, "exclude_mental_models": True},
+            "trigger": {"mode": mode, "refresh_after_consolidation": True, "exclude_mental_models": True},
         },
     )
     await settled(bank_id)
