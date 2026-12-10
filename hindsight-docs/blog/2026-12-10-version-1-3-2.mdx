@@ -1,0 +1,163 @@
+---
+title: "What's new in Hindsight 1.3.2"
+description: Faster recall, search across mental models, new API calls, a tidier control plane, and a round of reflect, recall and retain fixes
+authors: [nicoloboschi]
+date: 2026-12-10
+hide_table_of_contents: true
+tags: [release]
+---
+
+import ImageCarousel from "@site/src/components/ImageCarousel";
+import useBaseUrl from "@docusaurus/useBaseUrl";
+
+Hindsight 1.3.2 makes recall **about three times faster** on large banks, adds **search across mental models**, new API calls, and reorganizes the control plane. It also fixes concurrent retains that could deadlock and backups that could run a server out of memory. **Everyone on 1.3.1 should upgrade** — see the [changelog](/changelog) for the full list.
+
+<!-- truncate -->
+
+<div
+  style={{
+    position: "relative",
+    paddingBottom: "56.25%",
+    height: 0,
+    margin: "1rem 0 2rem",
+    borderRadius: "8px",
+    overflow: "hidden",
+  }}
+>
+  <iframe
+    style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%" }}
+    src="https://www.youtube.com/embed/YL8viuganrg"
+    title="What's new in Hindsight 1.3.2"
+    frameBorder="0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowFullScreen
+  ></iframe>
+</div>
+
+- [**Faster recall**](#faster-recall): The graph step of recall is about three times faster.
+- [**Search mental models**](#search-mental-models): Find the right mental model by keyword and meaning.
+- [**API changes**](#api-changes): Fetch many memories at once, tag groups on documents, smaller MCP recall replies.
+- [**A tidier control plane**](#a-tidier-control-plane): Directives under Reflect, an Operations tab, one icon per feature.
+- [**Other changes**](#other-changes): A new default OpenAI model, and reliability fixes.
+
+## Faster recall
+
+![EXPLAIN ANALYZE of the recall step: in 1.3.1 Postgres ranks whole memories, goes over its 4 MB of working memory and writes 32.5 MB to disk in 0.81 s; in 1.3.2 it ranks IDs and scores in 33 kB, writes nothing to disk, and takes 0.24 s](/img/blog/v1-3-2/faster-recall.svg)
+
+Recall follows links between memories to find related ones. That step used to sort whole memories, text and all, before keeping the best few, and on PostgreSQL's default settings it spilled to disk on most calls. It now ranks on IDs and only loads the memories it keeps. On a test bank of 54,000 memories and 1.7 million links, on a single PostgreSQL server running on a laptop with default settings (4 MB of working memory per sort):
+
+| Recall over  | Before | After  | Written to disk |
+| ------------ | ------ | ------ | --------------- |
+| Observations | 0.81 s | 0.24 s | 32.5 MB → 0     |
+| Facts        | 0.40 s | 0.15 s | 37.6 MB → 0     |
+
+Results are the same. Consolidation uses the same step, so it gets faster too, and its duplicate check also skips a search it never used.
+
+## Search mental models
+
+<video
+  src={useBaseUrl("/img/blog/v1-3-2/mm-search.mp4")}
+  poster={useBaseUrl("/img/blog/v1-3-2/mm-search.jpg")}
+  autoPlay
+  loop
+  muted
+  playsInline
+  width="100%"
+  style={{ borderRadius: "8px" }}
+  aria-label="hindsight mental-model search acme-support for refund policy returns the refund policy and the Acme Logistics account mental models, ranked with their scores"
+/>
+
+You can now search every mental model in a bank, standalone ones included. The search matches both keywords and meaning, takes the same filters as page search (query, limit, tags), and returns the best-matching mental models. It is available over HTTP (`GET /v1/default/banks/{bank_id}/mental-models/search`), in the Python and TypeScript clients, as `hindsight mental-model search` in the CLI, and as the `search_mental_models` MCP tool. See [Search Mental Models](/developer/api/mental-models#search-mental-models).
+
+## API changes
+
+<video
+  src={useBaseUrl("/img/blog/v1-3-2/get-many.mp4")}
+  poster={useBaseUrl("/img/blog/v1-3-2/get-many.jpg")}
+  autoPlay
+  loop
+  muted
+  playsInline
+  width="100%"
+  style={{ borderRadius: "8px" }}
+  aria-label="hindsight memory get-many fetches a memory by ID and lists the second ID as missing"
+/>
+
+You can now fetch up to 100 memories in one call with `POST /v1/default/banks/{bank_id}/memories/get` (`get_memories` / `getMemories` in the Python and TypeScript clients, or `hindsight memory get-many` in the CLI): it returns the memories it finds and lists the IDs it doesn't. The document list takes tag groups, so a rule like "reviewed or mine, and about topic A or B" is one call instead of one per branch, the same as for entities and observations; the clients and `hindsight document list` take tag filters too. And MCP recall replies are smaller: facts from the same document no longer repeat that document's context, each context is sent once.
+
+## A tidier control plane
+
+<ImageCarousel
+  images={[
+    {
+      src: "/img/blog/v1-3-2/directives.png",
+      alt: "Directives listed under Configuration, Reflect",
+      caption: "Directives now live under Configuration > Reflect.",
+    },
+    {
+      src: "/img/blog/v1-3-2/operations.png",
+      alt: "The Operations tab with the status summary and the operations table",
+      caption: "Background operations have their own tab.",
+    },
+  ]}
+/>
+
+- **Directives** now live under Configuration > Reflect, next to the other settings that shape reflect. Each change applies at once.
+- **Background operations** have their own tab, with the status summary on top and a status filter.
+- **One icon per feature**, the same everywhere: sidebar, tabs, headings and empty states.
+- The timeline places memories by the date they were mentioned. Page navigation, live operation dialogs, bold CJK text, long bank IDs in the bulk delete dialog, and dropdowns that ran off the screen are fixed.
+
+## Other changes
+
+**Upgrade note**
+
+- **New default OpenAI model**: if you use OpenAI without setting a model, Hindsight now uses `gpt-6-luna`, because `gpt-5-nano` is being shut down. Set `HINDSIGHT_API_LLM_MODEL` to keep a specific model.
+
+**Speed and scale**
+
+- **Model endpoint down**: when a model endpoint fails all its retries, Hindsight stops calling it for 30 seconds, so requests fall back at once instead of each waiting out its own retries.
+- **Backup and restore** stream data instead of holding each table in memory. A 4.2 GB table used to need about 10 GB of RAM to back up.
+- Consolidation asks the model for fewer fields under strict schemas, known entity names resolve faster, and large scans page through memories more efficiently.
+
+**Reflect**
+
+- Shows timing details when a request times out.
+- Fails over to another model in the chain when a model can't use page edits or completion actions.
+- The length rewrite keeps the question, so the shorter answer still answers it.
+- Works with Ollama's context limits and with servers that compile response schemas into grammars.
+- No longer reports searches as empty when they only found items already shown.
+- Keeps its prompt cacheable across tool turns on providers that take the response schema in the prompt, so each turn no longer pays again for the whole conversation.
+
+**Recall**
+
+- Date questions score results by how close they are to the requested window, and ranges that cover the requested day count as a match.
+- Queries with no words return an empty result instead of failing.
+- Context sent to the reranker stays within its limits.
+
+**Retain**
+
+- Every extracted fact names who said it, so a claim the assistant made is no longer stored as something the user said.
+- One person named two ways ("Marta" and "Marta Ruiz") stays one observation in consolidation.
+- Consolidation orders facts by when they were said, not by the date of the event they describe, so news about a moved appointment no longer gets filed as the old state.
+- Concurrent retains no longer deadlock; a retried write does not re-run or re-charge extraction.
+- The extraction prompt no longer gives the model conflicting instructions, and its examples no longer invent details.
+- Appending to a document keeps its existing chunks and only re-chunks the last one.
+- Each chunk is labeled with its real place in the document, not "1/1".
+- Events placed only by order ("then", "after that") no longer get a made-up date.
+
+**Platform**
+
+- The server runs reliably on Windows.
+- Images reach Ollama in its own format.
+- The default bank template applies however a bank is created.
+- Mental-model pages that ended up empty refresh again instead of failing forever.
+- A full refresh empties a mental model when every fact it cited was deleted, instead of keeping the stale text.
+- Page and mental-model search stop when the client disconnects.
+- Export downloads in the control plane work when exports are stored on S3, GCS or Azure.
+
+## Try it
+
+- **Self-hosted Hindsight:** pull the latest image, run `pip install -U hindsight-all`, or `helm upgrade hindsight oci://images.hindsight.ai/charts/hindsight`. See [Installation](/developer/installation).
+- **Hindsight Cloud:** [start free](https://ui.hindsight.ai/signup), no server to run.
+- **Everything in this release:** the [changelog](/changelog).
+- Star us on [GitHub](https://github.com/hindsightai/hindsight).
