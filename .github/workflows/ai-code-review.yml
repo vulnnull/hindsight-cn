@@ -58,6 +58,18 @@ jobs:
         # the merge-base, which a shallow fetch of main truncates away -> git exit 128.
         run: git fetch --no-tags origin main
 
+      - name: Run the gate tooling from main, not the PR's copy
+        # The reviewer script and its rubric must come from a trusted ref, never the
+        # checked-out PR head, for two reasons:
+        #   1. Branches created before this gate merged don't contain the script at
+        #      all, so the job couldn't review them (python: No such file -> the whole
+        #      gate silently failed on every pre-existing PR).
+        #   2. A PR must not be able to edit ai_review.py / SKILL.md to rubber-stamp
+        #      itself — always running main's copy closes that self-approve hole.
+        # We still review the PR's *code*: the diff is origin/main...HEAD; only the
+        # tooling is pinned to main.
+        run: git checkout origin/main -- .github/scripts/ai_review.py .claude/skills/code-review/SKILL.md
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -106,7 +118,10 @@ jobs:
             echo
             echo "---"
             echo
-            cat review-body.md
+            # Guard the read: if the gate died before writing its body (e.g. the
+            # script itself failed to start), set -e must not abort here — the
+            # fail-safe REQUEST_CHANGES still has to post.
+            cat review-body.md 2>/dev/null || echo "_No detailed findings were produced (the gate failed safe)._"
           } > review-final.md
 
           if [ "$VERDICT" = "APPROVE" ]; then
