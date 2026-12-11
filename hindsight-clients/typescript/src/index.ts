@@ -40,6 +40,8 @@ import type {
   ReflectRequest,
   ReflectResponse,
   FileRetainResponse,
+  GetMemoryUnitsResponse,
+  MemoryUnitResponse,
   ListMemoryUnitsResponse,
   BankProfileResponse,
   BankConfigResponse,
@@ -787,6 +789,42 @@ export class HindsightClient {
     });
 
     return this.validateResponse(response, "listMemories");
+  }
+
+  /**
+   * Fetch a single memory unit (text, metadata, entities, dates, state).
+   */
+  async getMemory(
+    bankId: string,
+    memoryId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<MemoryUnitResponse> {
+    const response = await sdk.getMemory({
+      client: this.client,
+      path: { bank_id: bankId, memory_id: memoryId },
+      signal: options?.signal,
+    });
+
+    return this.validateResponse(response, "getMemory");
+  }
+
+  /**
+   * Fetch up to 100 memory units by ID in one request. `items` maps each found
+   * ID to its unit; `missing` lists IDs that do not exist or that you cannot read.
+   */
+  async getMemories(
+    bankId: string,
+    ids: string[],
+    options?: { signal?: AbortSignal }
+  ): Promise<GetMemoryUnitsResponse> {
+    const response = await sdk.getMemories({
+      client: this.client,
+      path: { bank_id: bankId },
+      body: { ids },
+      signal: options?.signal,
+    });
+
+    return this.validateResponse(response, "getMemories");
   }
 
   /**
@@ -2243,7 +2281,9 @@ export class HindsightClient {
       /** ISO-8601, exclusive. */
       endDate?: string;
       signal?: AbortSignal;
-    }
+      // The tag filter reuses the page one, but here the server default `tagsMatch` is
+      // "any_strict" (untagged documents are left out); `tagGroups` is not combined with `tags`.
+    } & PageTagFilterOptions
   ): Promise<ListDocumentsResponse> {
     const response = await sdk.listDocuments({
       client: this.client,
@@ -2256,6 +2296,7 @@ export class HindsightClient {
         time_field: options?.timeField,
         start_date: options?.startDate,
         end_date: options?.endDate,
+        ...pageTagQuery(options),
       },
       signal: options?.signal,
     });
@@ -2625,6 +2666,8 @@ export type {
   ReflectRequest,
   ReflectResponse,
   FileRetainResponse,
+  GetMemoryUnitsResponse,
+  MemoryUnitResponse,
   ListMemoryUnitsResponse,
   BankProfileResponse,
   BankConfigResponse,

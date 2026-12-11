@@ -941,7 +941,7 @@ Webhooks travel with `include_bank_config`. When copying a bank whose webhooks p
 
 ### Export
 
-`POST /v1/default/banks/{bank_id}/transfer/export` — runs as a **background operation** (a whole-bank export loads every unit and compresses a large archive). Returns `202` with an `operation_id`; poll the bank's operations endpoint, then download the archive from the `download_url` in `result_metadata`.
+`POST /v1/default/banks/{bank_id}/transfer/export` — runs as a **background operation** (a whole-bank export loads every unit and compresses a large archive). Returns `202` with an `operation_id`; poll the bank's operations endpoint, then download the archive from `GET /v1/default/files/download/{storage_key}`, with `storage_key` from `result_metadata` (URL-encoded). `result_metadata.download_url` is that same path on local storage, but a direct presigned link (valid 1 hour) when file storage is S3, GCS or Azure.
 
 ### Python
 
@@ -1355,7 +1355,7 @@ Move documents — and the facts already extracted from them — between banks *
 
 ### Export documents
 
-`POST /v1/default/banks/{bank_id}/document-transfer/export` — runs as a **background operation** (a whole-bank export loads every unit and compresses a large archive, which on a big bank could exhaust memory and pin a connection). It returns `202` with an `operation_id`; poll the bank's operations endpoint, then download the archive from the `download_url` in `result_metadata`.
+`POST /v1/default/banks/{bank_id}/document-transfer/export` — runs as a **background operation** (a whole-bank export loads every unit and compresses a large archive, which on a big bank could exhaust memory and pin a connection). It returns `202` with an `operation_id`; poll the bank's operations endpoint, then download the archive from `GET /v1/default/files/download/{storage_key}`, with `storage_key` from `result_metadata` (URL-encoded). `result_metadata.download_url` is that same path on local storage, but a direct presigned link (valid 1 hour) when file storage is S3, GCS or Azure.
 
 ### Python
 
@@ -1389,15 +1389,16 @@ until [ "$(curl -s -H "Authorization: Bearer $API_KEY" \
   "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r .status)" = completed ]; do
   sleep 1
 done
-DOWNLOAD_URL=$(curl -s -H "Authorization: Bearer $API_KEY" \
-  "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r .result_metadata.download_url)
+STORAGE_KEY=$(curl -s -H "Authorization: Bearer $API_KEY" \
+  "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r '.result_metadata.storage_key | @uri')
 # -> {"status":"completed","result_metadata":{
 #      "download_url":"/v1/default/files/download/banks/transfer-bank/exports/…/transfer.zip",
 #      "storage_key":"banks/transfer-bank/exports/…/transfer.zip","byte_size":12345,"filename":"transfer-bank-documents.zip"}}
 
-# 3. Download the archive
+# 3. Download the archive through the API (works with any file storage backend;
+#    download_url is a direct presigned link instead when storage is S3/GCS/Azure)
 curl -sf -H "Authorization: Bearer $API_KEY" \
-  "$HINDSIGHT_URL$DOWNLOAD_URL" -o transfer-bank-documents.zip
+  "$HINDSIGHT_URL/v1/default/files/download/$STORAGE_KEY" -o transfer-bank-documents.zip
 ```
 
 ### Go
@@ -1608,17 +1609,18 @@ OPERATION_ID=$(curl -s -X POST -H "Authorization: Bearer $API_KEY" \
   "$HINDSIGHT_URL/v1/default/banks/$SOURCE/transfer/export?$ARGS" | jq -r .operation_id)
 ```
 
-The export is a background operation. Poll it, then download the archive from the
-`download_url` in its `result_metadata`:
+The export is a background operation. Poll it, then download the archive by the
+`storage_key` in its `result_metadata`:
 
 ```bash
 curl -s -H "Authorization: Bearer $API_KEY" \
   "$HINDSIGHT_URL/v1/default/banks/$SOURCE/operations/$OPERATION_ID" | jq .status
 
-DOWNLOAD_URL=$(curl -s -H "Authorization: Bearer $API_KEY" \
+STORAGE_KEY=$(curl -s -H "Authorization: Bearer $API_KEY" \
   "$HINDSIGHT_URL/v1/default/banks/$SOURCE/operations/$OPERATION_ID" \
-  | jq -r .result_metadata.download_url)
-curl -sf -H "Authorization: Bearer $API_KEY" "$HINDSIGHT_URL$DOWNLOAD_URL" -o split.zip
+  | jq -r '.result_metadata.storage_key | @uri')
+curl -sf -H "Authorization: Bearer $API_KEY" \
+  "$HINDSIGHT_URL/v1/default/files/download/$STORAGE_KEY" -o split.zip
 ```
 
 Read-only on the source: nothing has changed yet.

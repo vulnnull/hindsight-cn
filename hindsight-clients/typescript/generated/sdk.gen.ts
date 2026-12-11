@@ -198,6 +198,9 @@ import type {
   GetKnowledgePassageMediaResponses,
   GetLivenessData,
   GetLivenessResponses,
+  GetMemoriesData,
+  GetMemoriesErrors,
+  GetMemoriesResponses,
   GetMemoriesTimeseriesData,
   GetMemoriesTimeseriesErrors,
   GetMemoriesTimeseriesResponses,
@@ -852,6 +855,23 @@ export const previewPrompt = <ThrowOnError extends boolean = false>(
 ) =>
   (options.client ?? client).post<PreviewPromptResponses, PreviewPromptErrors, ThrowOnError>({
     url: "/v1/default/banks/{bank_id}/prompts/preview",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Get memory units by ID
+ *
+ * Get up to 100 memory units by ID in one request, each with the same fields GET /memories/{memory_id} returns, keyed by ID. An ID that does not exist or is outside the caller's access is listed in `missing` and does not stop the others. A malformed ID fails the request with 400.
+ */
+export const getMemories = <ThrowOnError extends boolean = false>(
+  options: Options<GetMemoriesData, ThrowOnError>
+) =>
+  (options.client ?? client).post<GetMemoriesResponses, GetMemoriesErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/memories/get",
     ...options,
     headers: {
       "Content-Type": "application/json",

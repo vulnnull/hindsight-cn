@@ -223,3 +223,37 @@ def test_get_and_patch_memory_declare_a_typed_200_schema(memory):
     for field in ("id", "text", "type", "state", "invalidation_reason", "invalidated_at", "edited_at"):
         assert field in model["properties"], field
     assert spec["components"]["schemas"]["MemoryUnitState"]["enum"] == ["valid", "invalidated"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.memory_backend_incompatible
+async def test_get_memories_by_id_over_http(api_client, memory):
+    """POST /memories/get returns found units keyed by id, lists the rest as missing (#6863)."""
+    bank_id = f"curation-http-{uuid.uuid4().hex[:8]}"
+    first = await _insert_fact(memory, bank_id, "srv-04 runs PostgreSQL 14.")
+    second = await _insert_fact(memory, bank_id, "srv-05 runs Redis 7.")
+    absent = str(uuid.uuid4())
+    url = f"/v1/default/banks/{bank_id}/memories/get"
+
+    resp = await api_client.post(url, json={"ids": [first, absent, second, first]})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body["items"]) == {first, second}
+    assert body["missing"] == [absent]
+    # Same fields the single read returns.
+    single = (await api_client.get(f"/v1/default/banks/{bank_id}/memories/{first}")).json()
+    assert body["items"][first] == single
+
+    # A malformed id is a caller bug: the whole request fails.
+    resp = await api_client.post(url, json={"ids": [first, "not-a-uuid"]})
+    assert resp.status_code == 400
+
+    # Bounded list.
+    resp = await api_client.post(url, json={"ids": [str(uuid.uuid4()) for _ in range(101)]})
+    assert resp.status_code == 422
+    resp = await api_client.post(url, json={"ids": []})
+    assert resp.status_code == 422
+
+    # An unknown bank is a 404, like every bank-scoped read (#4175), not a page of "missing" ids.
+    resp = await api_client.post(f"/v1/default/banks/no-such-{bank_id}/memories/get", json={"ids": [first]})
+    assert resp.status_code == 404

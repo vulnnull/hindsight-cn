@@ -536,6 +536,21 @@ async def test_dedup_update_excludes_self() -> None:
     conn.execute.assert_not_called()
 
 
+async def test_dedup_probe_skips_keyword_arm() -> None:
+    # Dedup reads only the dense arm; asking for the keyword arm ranks every matching observation
+    # just to discard it (seconds per probe on large banks, #7368). Both create and update probes.
+    kwargs, _, _ = _ctx()
+    with _patch_embed(), _patch_probe([]) as get_store:
+        await _dedup_reconcile_create(**kwargs)
+        create_call = get_store().recall_unified.await_args
+    kwargs, _, _ = _update_ctx()
+    with _patch_probe([]) as get_store:
+        await _dedup_reconcile_update(**kwargs)
+        update_call = get_store().recall_unified.await_args
+    assert create_call.kwargs["enable_text_search"] is False
+    assert update_call.kwargs["enable_text_search"] is False
+
+
 async def test_dedup_update_no_twin_above_threshold() -> None:
     kwargs, conn, llm = _update_ctx(threshold=0.97)
     with _patch_probe([_obs("loosely related", 0.8)]):

@@ -546,10 +546,11 @@ def _render_reflect(
         budget=None,
         llm_output_language=config.llm_output_language,
         answer_ready=not decision_orchestrated,
-        tz=bank_timezone(config),
     )
     mission = (profile.get("mission") or "").strip()
-    user_prompt = build_agent_user_prompt(PLACEHOLDER_REFLECT_QUERY, config.llm_output_language, mission)
+    user_prompt = build_agent_user_prompt(
+        PLACEHOLDER_REFLECT_QUERY, config.llm_output_language, mission, bank_timezone(config)
+    )
 
     # The identity head is the bank's own name and disposition traits, so it reads as
     # hardcoded prompt text unless it is called out. Both lines come from the prompt

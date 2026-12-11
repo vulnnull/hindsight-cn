@@ -85,11 +85,20 @@ async def main():
 
     # [docs:get-memory]
     # Fetch a single memory unit (includes metadata, entities, dates, and state).
-    memory = await client.memory.get_memory(bank_id=BANK_ID, memory_id=memory_id)
+    memory = await client.aget_memory(bank_id=BANK_ID, memory_id=memory_id)
 
     print(f"Text: {memory.text}")
     print(f"Type: {memory.type}  Entities: {memory.entities}  State: {memory.state}")
     # [/docs:get-memory]
+
+    # [docs:get-memories]
+    # Fetch several memory units by ID in one request (up to 100), keyed by ID.
+    # IDs that do not exist or that you cannot read come back in `missing`.
+    found = await client.aget_memories(bank_id=BANK_ID, ids=[memory_id])
+    for unit_id, unit in found.items.items():
+        print(f"{unit_id}: {unit.text}")
+    print(f"Missing: {found.missing}")
+    # [/docs:get-memories]
 
     # [docs:edit-memory]
     # Correct the fact's text. Re-embeds, drops derived observations/links,

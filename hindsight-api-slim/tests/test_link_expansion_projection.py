@@ -66,15 +66,14 @@ def test_expansion_arms_share_the_memory_unit_projection(ops, window):
         assert columns == list(MEMORY_UNIT_COLUMNS), f"arm {name!r} projects {columns}"
 
 
-def test_postgres_semantic_arm_groups_by_every_projected_column():
-    """A projected column missing from GROUP BY is a runtime error, not a test failure.
+@pytest.mark.parametrize("window", WINDOWS, ids=["window_at_4", "window_at_1"])
+def test_postgres_semantic_arm_groups_by_id_only(window):
+    """The semantic arm ranks on ``id`` and joins back for the projection (#7314).
 
-    PostgreSQL only: Oracle cannot GROUP BY its CLOB columns, so its semantic arm
-    deliberately groups by ``id`` alone in a scores subquery and joins back for the
-    full projection.
+    Grouping by every projected column made the sort carry text/context/tags and
+    spill to temp files under PostgreSQL's default 4MB ``work_mem``.
     """
-    sql = PostgreSQLOps().build_semantic_causal_cte("ml_t", "mu_t", WINDOWS[0])
+    sql = PostgreSQLOps().build_semantic_causal_cte("ml_t", "mu_t", window)
     group_by = re.search(r"GROUP BY ([\s\S]*?)\n\s*ORDER BY", sql)
     assert group_by is not None, f"expected a grouped semantic arm in:\n{sql}"
-    grouped = {c.strip().split(".")[-1] for c in group_by.group(1).split(",")}
-    assert grouped == set(MEMORY_UNIT_COLUMNS)
+    assert group_by.group(1).strip() == "id"

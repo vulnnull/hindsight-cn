@@ -78,6 +78,7 @@ from hindsight_api.metrics import get_metrics_collector
 from hindsight_api.worker.stage import set_stage
 
 from ..response_models import LLMCallResult
+from .tools_via_schema import with_schema_on_turn
 
 logger = logging.getLogger(__name__)
 
@@ -726,7 +727,10 @@ class XaiOAuthLLM(LLMInterface):
                     f"{json.dumps(schema, separators=(',', ':'), ensure_ascii=False)}"
                 )
                 first = body["messages"][0] if body["messages"] else None
-                if isinstance(first, dict) and isinstance(first.get("content"), str):
+                on_turn = with_schema_on_turn(body["messages"], schema_msg)
+                if on_turn is not None:
+                    body["messages"] = on_turn
+                elif isinstance(first, dict) and isinstance(first.get("content"), str):
                     first["content"] = f"{first['content']}{schema_msg}"
                 else:
                     body["messages"].append({"role": "system", "content": schema_msg.strip()})

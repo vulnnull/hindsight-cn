@@ -108,14 +108,13 @@ def test_delta_prompt_asks_for_a_reread_of_the_opening_summary():
     assert tail.index("re-read CURRENT DOCUMENT") < tail.index("Facts arrive out of date order")
 
 
-def test_refresh_context_asks_full_refresh_for_dates_and_delta_for_events():
-    """Full and delta refreshes get opposite advice about "current".
+def test_refresh_context_gives_time_advice_to_full_refresh_only():
+    """Only a full refresh is told how to treat time.
 
     A full refresh writes the page, so it must record since when each state holds —
     without that date a backfilled event cannot be ordered against it. A delta
-    synthesis sees only the new batch; asked the same thing it writes "X owns it as
-    of April 2024", which the delta step reads as superseding a newer owner. So the
-    delta synthesis reports dated events and never calls anything current.
+    synthesis never reaches the page, so any time rule there only fights the system
+    prompt's temporal and grounding rules (#7304).
     """
     full = build_mental_model_refresh_context("Ownership", delta=False)
     delta = build_mental_model_refresh_context("Ownership", delta=True)
@@ -123,9 +122,9 @@ def test_refresh_context_asks_full_refresh_for_dates_and_delta_for_events():
     for context in (full, delta):
         assert context.startswith('You are writing a document called "Ownership".')
     assert "say since when it has been true" in full
-    assert "Do NOT say what is current" not in full
-    assert "Do NOT say what is current" in delta
-    assert "say since when it has been true" not in delta
+    assert full.startswith(delta)
+    for phrase in ("current", "latest", "did not happen", "dated events"):
+        assert phrase not in delta.lower()
 
 
 def test_delta_prompt_carries_no_batch_synthesis():

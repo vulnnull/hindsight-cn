@@ -11,6 +11,7 @@ A **memory unit** is the atomic fact Hindsight extracts and stores. This page co
 |---|---|---|
 | `GET` | `/v1/default/banks/{bank}/memories/list` | List/filter memory units in a bank |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}` | Fetch a single memory unit |
+| `POST` | `/v1/default/banks/{bank}/memories/get` | Fetch several memory units by ID |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}/history` | Refresh history of a derived observation |
 | `PATCH` | `/v1/default/banks/{bank}/memories/{id}` | Curate: edit / invalidate / restore |
 | `DELETE` | `/v1/default/banks/{bank}/memories/{id}/observations` | Clear a memory's derived observations |
@@ -95,7 +96,7 @@ Fetch a memory unit by ID, including its content, metadata, entities, timestamps
 
 ```python
 # Fetch a single memory unit (includes metadata, entities, dates, and state).
-memory = await client.memory.get_memory(bank_id=BANK_ID, memory_id=memory_id)
+memory = await client.aget_memory(bank_id=BANK_ID, memory_id=memory_id)
 
 print(f"Text: {memory.text}")
 print(f"Type: {memory.type}  Entities: {memory.entities}  State: {memory.state}")
@@ -105,9 +106,7 @@ print(f"Type: {memory.type}  Entities: {memory.entities}  State: {memory.state}"
 
 ```javascript
 // Fetch a single memory unit (metadata, entities, dates, state).
-const memory = await (
-    await fetch(`${HINDSIGHT_URL}/v1/default/banks/${BANK_ID}/memories/${memoryId}`)
-).json();
+const memory = await client.getMemory(BANK_ID, memoryId);
 console.log(`Text: ${memory.text}`);
 console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 ```
@@ -116,7 +115,7 @@ console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 
 ```bash
 # Fetch a single memory unit (metadata, entities, dates, state)
-curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$MEMORY_ID"
+hindsight memory get "$BANK_ID" "$MEMORY_ID"
 ```
 
 ### Go
@@ -125,6 +124,48 @@ curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$MEMORY_ID"
 // Fetch a single memory unit (metadata, entities, dates, state).
 memory, _, _ := client.MemoryAPI.GetMemory(ctx, memBankID, memoryID).Execute()
 fmt.Printf("Memory: %v\n", memory)
+```
+
+## Fetch several memory units by ID
+
+Fetch up to 100 memory units in one request, for example the evidence a saved answer cited. `POST` a body of `{"ids": [...]}`; the response has `items`, each found unit keyed by its ID with the same fields as the single fetch, and `missing`, the IDs that do not exist in the bank or that you cannot read. A missing ID does not stop the others. A malformed ID fails the whole request with `400`, and a bank that does not exist with `404`.
+
+### Python
+
+```python
+# Fetch several memory units by ID in one request (up to 100), keyed by ID.
+# IDs that do not exist or that you cannot read come back in `missing`.
+found = await client.aget_memories(bank_id=BANK_ID, ids=[memory_id])
+for unit_id, unit in found.items.items():
+    print(f"{unit_id}: {unit.text}")
+print(f"Missing: {found.missing}")
+```
+
+### Node.js
+
+```javascript
+// Fetch several memory units by ID in one request (up to 100), keyed by ID.
+// IDs that do not exist or that you cannot read come back in `missing`.
+const found = await client.getMemories(BANK_ID, [memoryId]);
+console.log(`Found: ${Object.keys(found.items)}  Missing: ${found.missing}`);
+```
+
+### CLI
+
+```bash
+# Fetch several memory units by ID in one request (up to 100), keyed by ID;
+# IDs that do not exist or that you cannot read come back in "missing"
+hindsight memory get-many "$BANK_ID" "$MEMORY_ID" -o json
+```
+
+### Go
+
+```go
+// Fetch several memory units by ID in one request (up to 100), keyed by ID.
+// IDs that do not exist or that you cannot read come back in Missing.
+found, _, _ := client.MemoryAPI.GetMemories(ctx, memBankID).
+	GetMemoryUnitsRequest(*hindsight.NewGetMemoryUnitsRequest([]string{memoryID})).Execute()
+fmt.Printf("Found: %d  Missing: %v\n", len(found.Items), found.Missing)
 ```
 
 For a **derived observation**, the history endpoint returns how it was refreshed over time as new source facts arrived:
@@ -153,7 +194,7 @@ console.log(`Observation history entries: ${history.length}`);
 
 ```bash
 # Get the refresh history of a derived observation
-curl -s "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/$OBSERVATION_ID/history"
+hindsight memory history "$BANK_ID" "$OBSERVATION_ID"
 ```
 
 ### Go

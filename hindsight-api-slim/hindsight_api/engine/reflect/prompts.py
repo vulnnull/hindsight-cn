@@ -157,7 +157,9 @@ def tools_language_rule(has_directives: bool) -> str:
     return _TOOLS_LANGUAGE_RULE_WITH_DIRECTIVES if has_directives else _TOOLS_LANGUAGE_RULE
 
 
-def build_agent_user_prompt(query: str, llm_output_language: str | None = None, mission: str | None = None) -> str:
+def build_agent_user_prompt(
+    query: str, llm_output_language: str | None = None, mission: str | None = None, tz: tzinfo = timezone.utc
+) -> str:
     """The reasoning loop's opening user message: the question, the mission, closed by the directive.
 
     The ``done()`` answer is written by the tool-calling model, whose system prompt is
@@ -174,13 +176,20 @@ def build_agent_user_prompt(query: str, llm_output_language: str | None = None, 
     decision's own commit or conversation before reporting it, agent turns still answered from a
     fresh page that had misread the decision (coding-agent reflect benchmark, boltons-budget-history, 0/2), and the answer
     reported a "simplification" commit as replacing a decision the mission said it does not.
+
+    The current date opens it rather than sitting in the system prompt: it changes every minute,
+    and a provider caches a prompt only up to its first changed byte, so in the system prompt it
+    cut off everything behind it — the bank's context and the declared functions — from one run
+    to the next (#6422).
     """
     mission_section = (
         f"\n\n## Bank mission (it governs what you search and how you answer)\n{mission.strip()}"
         if mission and mission.strip()
         else ""
     )
-    return query + mission_section + output_language_directive(llm_output_language)
+    return (
+        f"{_current_datetime_section(tz)}\n\n{query}{mission_section}{output_language_directive(llm_output_language)}"
+    )
 
 
 def bank_name_line(bank_profile: dict[str, Any]) -> str:
@@ -234,7 +243,6 @@ def build_system_prompt_for_tools(
     answer_as_document: bool = False,
     llm_output_language: str | None = None,
     answer_ready: bool = False,
-    tz: tzinfo = timezone.utc,
     include_recall: bool = True,
     include_expand: bool = True,
 ) -> str:
@@ -653,13 +661,9 @@ def build_system_prompt_for_tools(
             ]
         )
 
-    # Volatile "now" reference goes here — after all the static instructions and
-    # right before the bank-specific/custom data. Everything above is identical
-    # across banks and requests, so it stays a cacheable prefix; only this
-    # timestamp and the custom tail below fall outside the cache.
-    parts.append("")
-    parts.append(_current_datetime_section(tz))
-
+    # No "now" here: the date rides on the opening user message (build_agent_user_prompt), so
+    # this prompt, and the functions declared after it, stay the same from one run to the next
+    # and a provider's cache serves them whole (#6422).
     parts.append("")
     parts.append(bank_name_line(bank_profile))
 
@@ -1578,14 +1582,14 @@ def build_mental_model_refresh_context(name: str, *, delta: bool) -> str:
     """The reflect ``context`` for a mental-model refresh.
 
     Facts reach a page out of date order: a later refresh can bring events OLDER than
-    the state the page already records. Two things keep that resolvable, and they
-    pull in opposite directions, so full and delta refreshes get different advice:
+    the state the page already records. A full refresh writes the page, so it must say
+    since when each current state holds — otherwise a backfilled event has nothing to
+    be compared against.
 
-    - a full refresh writes the page, so it must say since when each current state
-      holds — otherwise a backfilled event has nothing to be compared against;
-    - a delta refresh's synthesis is written from the new batch alone, so it must not
-      call anything current. "X owns it as of April 2024" reads to the delta step as
-      superseding a November-2024 owner the batch never saw; dated events merge.
+    A delta refresh gets no advice about time. Its synthesis never reaches the page:
+    the ops call works from the stored page and the facts the synthesis cited (#5356),
+    and the ops prompt carries its own out-of-order rule. A rule here would only
+    contradict the system prompt's temporal and grounding rules (#7304).
     """
     context = (
         f'You are writing a document called "{name}". '
@@ -1600,13 +1604,7 @@ def build_mental_model_refresh_context(name: str, *, delta: bool) -> str:
         "- Structure the document around the topic, not around the sources.\n"
     )
     if delta:
-        return context + (
-            "- You are only seeing information added since this document was last "
-            "updated, not its full history, and it may be older than what the "
-            "document already records. Report it as dated events (e.g. 'In April "
-            "2024, X passed to Y'). Do NOT say what is current, latest, still true "
-            "or remains the case, and do not conclude something did not happen."
-        )
+        return context
     return context + (
         "- When you state something that changes over time (an owner, version, "
         "status or count), say since when it has been true (e.g. 'since November "

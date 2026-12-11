@@ -52,12 +52,17 @@ const memoryId = fact.id;
 
 // [docs:get-memory]
 // Fetch a single memory unit (metadata, entities, dates, state).
-const memory = await (
-    await fetch(`${HINDSIGHT_URL}/v1/default/banks/${BANK_ID}/memories/${memoryId}`)
-).json();
+const memory = await client.getMemory(BANK_ID, memoryId);
 console.log(`Text: ${memory.text}`);
 console.log(`Type: ${memory.type}  Entities: ${memory.entities}`);
 // [/docs:get-memory]
+
+// [docs:get-memories]
+// Fetch several memory units by ID in one request (up to 100), keyed by ID.
+// IDs that do not exist or that you cannot read come back in `missing`.
+const found = await client.getMemories(BANK_ID, [memoryId]);
+console.log(`Found: ${Object.keys(found.items)}  Missing: ${found.missing}`);
+// [/docs:get-memories]
 
 // [docs:edit-memory]
 // Correct the fact's text. Re-embeds, drops derived observations/links,

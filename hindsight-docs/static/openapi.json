@@ -10,7 +10,7 @@
       "name": "Apache 2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0.html"
     },
-    "version": "1.3.1"
+    "version": "1.3.2"
   },
   "paths": {
     "/v1/default/knowledge-banks": {
@@ -2376,6 +2376,78 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/default/banks/{bank_id}/memories/get": {
+      "post": {
+        "tags": [
+          "Memory"
+        ],
+        "summary": "Get memory units by ID",
+        "description": "Get up to 100 memory units by ID in one request, each with the same fields GET /memories/{memory_id} returns, keyed by ID. An ID that does not exist or is outside the caller's access is listed in `missing` and does not stop the others. A malformed ID fails the request with 400.",
+        "operationId": "get_memories",
+        "parameters": [
+          {
+            "name": "bank_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Bank Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GetMemoryUnitsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetMemoryUnitsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The bank does not exist."
           },
           "422": {
             "description": "Validation Error",
@@ -6512,6 +6584,24 @@
             "description": "How to match tags: 'any', 'all', 'any_strict', 'all_strict', 'exact'"
           },
           {
+            "name": "tag_groups",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Compound tag filter as a JSON-encoded list of tag groups \u2014 the same shape `tag_groups` takes in a recall body (leaves {tags, match, resolve} and {and: [...]}, {or: [...]}, {not: ...}; groups are AND-ed). Mutually exclusive with `tags`.",
+              "title": "Tag Groups"
+            },
+            "description": "Compound tag filter as a JSON-encoded list of tag groups \u2014 the same shape `tag_groups` takes in a recall body (leaves {tags, match, resolve} and {and: [...]}, {or: [...]}, {not: ...}; groups are AND-ed). Mutually exclusive with `tags`."
+          },
+          {
             "name": "time_field",
             "in": "query",
             "required": false,
@@ -6528,10 +6618,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded \u2014 so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.",
+              "description": "Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Every write, a tag change included, moves a document up the `updated_at` order, so page by `created_at` (or `cursor`) for an order that holds still. Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded \u2014 so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.",
               "title": "Time Field"
             },
-            "description": "Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded \u2014 so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty."
+            "description": "Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Every write, a tag change included, moves a document up the `updated_at` order, so page by `created_at` (or `cursor`) for an order that holds still. Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded \u2014 so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty."
           },
           {
             "name": "start_date",
@@ -16208,6 +16298,53 @@
             "550e8400-e29b-41d4-a716-446655440002"
           ]
         }
+      },
+      "GetMemoryUnitsRequest": {
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ids",
+            "description": "Memory unit IDs to fetch, at most 100. Duplicates are fetched once."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "title": "GetMemoryUnitsRequest",
+        "description": "Request body for fetching several memory units by ID."
+      },
+      "GetMemoryUnitsResponse": {
+        "properties": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MemoryUnitResponse"
+            },
+            "type": "object",
+            "title": "Items",
+            "description": "Each found memory unit keyed by its ID, with the same fields GET /memories/{memory_id} returns."
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing",
+            "description": "IDs not returned: they do not exist in this bank or are outside the caller's access, the cases where GET /memories/{memory_id} answers 404."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "missing"
+        ],
+        "title": "GetMemoryUnitsResponse",
+        "description": "Memory units fetched by ID, keyed by ID, plus the IDs that were not returned."
       },
       "GraphDataResponse": {
         "properties": {

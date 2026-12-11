@@ -3080,6 +3080,42 @@ export type FileRetainResponse = {
 };
 
 /**
+ * GetMemoryUnitsRequest
+ *
+ * Request body for fetching several memory units by ID.
+ */
+export type GetMemoryUnitsRequest = {
+  /**
+   * Ids
+   *
+   * Memory unit IDs to fetch, at most 100. Duplicates are fetched once.
+   */
+  ids: Array<string>;
+};
+
+/**
+ * GetMemoryUnitsResponse
+ *
+ * Memory units fetched by ID, keyed by ID, plus the IDs that were not returned.
+ */
+export type GetMemoryUnitsResponse = {
+  /**
+   * Items
+   *
+   * Each found memory unit keyed by its ID, with the same fields GET /memories/{memory_id} returns.
+   */
+  items: {
+    [key: string]: MemoryUnitResponse;
+  };
+  /**
+   * Missing
+   *
+   * IDs not returned: they do not exist in this bank or are outside the caller's access, the cases where GET /memories/{memory_id} answers 404.
+   */
+  missing: Array<string>;
+};
+
+/**
  * GraphDataResponse
  *
  * Response model for graph data endpoint.
@@ -10367,6 +10403,46 @@ export type PreviewPromptResponses = {
 
 export type PreviewPromptResponse = PreviewPromptResponses[keyof PreviewPromptResponses];
 
+export type GetMemoriesData = {
+  body: GetMemoryUnitsRequest;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/memories/get";
+};
+
+export type GetMemoriesErrors = {
+  /**
+   * The bank does not exist.
+   */
+  404: unknown;
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetMemoriesError = GetMemoriesErrors[keyof GetMemoriesErrors];
+
+export type GetMemoriesResponses = {
+  /**
+   * Successful Response
+   */
+  200: GetMemoryUnitsResponse;
+};
+
+export type GetMemoriesResponse = GetMemoriesResponses[keyof GetMemoriesResponses];
+
 export type GetMemoryData = {
   body?: never;
   headers?: {
@@ -12580,9 +12656,15 @@ export type ListDocumentsData = {
      */
     tags_match?: "any" | "all" | "any_strict" | "all_strict" | "exact";
     /**
+     * Tag Groups
+     *
+     * Compound tag filter as a JSON-encoded list of tag groups — the same shape `tag_groups` takes in a recall body (leaves {tags, match, resolve} and {and: [...]}, {or: [...]}, {not: ...}; groups are AND-ed). Mutually exclusive with `tags`.
+     */
+    tag_groups?: string | null;
+    /**
      * Time Field
      *
-     * Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded — so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.
+     * Time axis to filter and order by: `created_at` (when the document first arrived) or `updated_at` (its last write, the default ordering). Every write, a tag change included, moves a document up the `updated_at` order, so page by `created_at` (or `cursor`) for an order that holds still. Filtering and ordering both follow `time_field`, and rows with no value on that column are excluded — so `total` counts only rows carrying that timestamp, and can be 0 on a bank that is not empty.
      */
     time_field?: "created_at" | "updated_at" | null;
     /**

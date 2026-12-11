@@ -3,6 +3,7 @@
 Documents API examples for Hindsight.
 Run: python examples/api/documents.py
 """
+import asyncio
 import os
 import requests
 
@@ -57,42 +58,36 @@ client.retain(
 
 
 # [docs:document-list]
-from hindsight_client_api import ApiClient, Configuration
-from hindsight_client_api.api import DocumentsApi
+# List all documents
+result = client.list_documents(bank_id="my-bank")
+print(f"Total documents: {result.total}")
 
-async def list_documents_example():
-    config = Configuration(host="http://localhost:8888")
-    api_client = ApiClient(config)
-    api = DocumentsApi(api_client)
+# Filter by document ID substring
+result = client.list_documents(bank_id="my-bank", q="report")
 
-    # List all documents
-    result = await api.list_documents(bank_id="my-bank")
-    print(f"Total documents: {result.total}")
+# Filter by tags — only docs tagged with "team-a" (untagged excluded)
+result = client.list_documents(bank_id="my-bank", tags=["team-a"], tags_match="any_strict")
 
-    # Filter by document ID substring
-    result = await api.list_documents(bank_id="my-bank", q="report")
+# Combine ID search and tags
+result = client.list_documents(
+    bank_id="my-bank",
+    q="meeting",
+    tags=["team-a", "team-b"],
+    tags_match="all_strict",  # must have both tags
+)
 
-    # Filter by tags — only docs tagged with "team-a" (untagged excluded)
-    result = await api.list_documents(
-        bank_id="my-bank",
-        tags=["team-a"],
-        tags_match="any_strict",
-    )
+# Compound filter: tagged "team-a" OR "team-b", and NOT "archived"
+result = client.list_documents(
+    bank_id="my-bank",
+    tag_groups=[
+        {"or": [{"tags": ["team-a"]}, {"tags": ["team-b"]}]},
+        {"not": {"tags": ["archived"]}},
+    ],
+)
 
-    # Combine ID search and tags
-    result = await api.list_documents(
-        bank_id="my-bank",
-        q="meeting",
-        tags=["team-a", "team-b"],
-        tags_match="all_strict",  # must have both tags
-    )
-
-    # Paginate
-    result = await api.list_documents(bank_id="my-bank", limit=20, offset=40)
-    print(f"Page items: {len(result.items)}")
-
-import asyncio
-asyncio.run(list_documents_example())
+# Paginate
+result = client.list_documents(bank_id="my-bank", limit=20, offset=40)
+print(f"Page items: {len(result.items)}")
 # [/docs:document-list]
 
 

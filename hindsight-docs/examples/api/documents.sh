@@ -73,6 +73,13 @@ hindsight document list "$BANK_ID"
 
 # Filter by ID substring
 hindsight document list "$BANK_ID" --query notes
+
+# Filter by tags (untagged documents are left out)
+hindsight document list "$BANK_ID" --tags team-a
+
+# Compound filter: tagged team-a OR team-b, and NOT archived
+hindsight document list "$BANK_ID" \
+  --tag-groups '[{"or":[{"tags":["team-a"]},{"tags":["team-b"]}]},{"not":{"tags":["archived"]}}]'
 # [/docs:document-list]
 
 # [docs:document-delete]

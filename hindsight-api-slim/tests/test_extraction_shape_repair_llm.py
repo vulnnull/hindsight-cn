@@ -2,7 +2,7 @@
 
 When an OpenAI-compatible relay accepts ``response_format`` and silently drops it,
 the model answers in a schema of its own invention and every fact is discarded. The
-retry then carries ``_shape_repair_message``, which names the keys the model used and
+retry then carries ``_shape_repair_message``, which names the keys the model used outside the schema and
 the keys the schema allows.
 
 That text is a prompt, and whether a model *acts* on it is model-following behaviour —
@@ -55,8 +55,11 @@ async def test_a_real_model_re_emits_its_facts_under_the_required_keys():
     llm_config = LLMConfig.from_env()
 
     expected_keys = _expected_fact_keys(FactExtractionResponseNoCausal)
+    facts = _DRIFTED_ANSWER["facts"]
     correction = _shape_repair_message(
-        {k for fact in _DRIFTED_ANSWER["facts"] for k in fact},
+        len(facts),
+        len(facts),
+        {k for fact in facts for k in fact if k not in expected_keys},
         expected_keys,
     )
     assert correction is not None

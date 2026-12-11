@@ -87,6 +87,9 @@ class Scenario:
     #: Grade only observations mentioning one of these (case-insensitive). For
     #: the large bank, where the full listing would bury the few that matter.
     focus: tuple[str, ...] = ()
+    #: ``chunks`` stores each fact verbatim. A real mode (``concise``) runs fact
+    #: extraction, for what only it produces: an event's own date in ``occurred_*``.
+    extraction: str = "chunks"
 
 
 @dataclass
@@ -339,7 +342,7 @@ async def run_scenario(client: Hindsight, bank_id: str, settled: SettleFn, scena
     outcome = ConsolidationOutcome(scenario_id=scenario.id, bank_id=bank_id)
     await client.aupdate_bank_config(
         bank_id,
-        retain_extraction_mode="chunks",
+        retain_extraction_mode=scenario.extraction,
         enable_observations=True,
         enable_auto_consolidation=True,
         **({"observations_mission": scenario.mission} if scenario.mission else {}),

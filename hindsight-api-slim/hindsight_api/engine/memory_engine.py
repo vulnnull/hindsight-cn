@@ -546,6 +546,18 @@ class _LlmProbeOutcome:
 
 
 @dataclass(frozen=True)
+class MemoryUnitsLookup:
+    """Memory units fetched by id (#6863): each found one keyed by its id, plus the ids not returned.
+
+    ``missing`` mixes ids that do not exist with ids outside the caller's tag scope, the
+    same way the single-memory read answers 404 for both.
+    """
+
+    items: dict[str, dict[str, Any]]
+    missing: list[str]
+
+
+@dataclass(frozen=True)
 class MentalModelPage:
     """One page of mental models plus the number of models the filter matches.
 
@@ -14467,6 +14479,57 @@ class MemoryEngine(MemoryEngineInterface):
             return None
         return unit
 
+    async def get_memory_units(
+        self,
+        bank_id: str,
+        memory_ids: list[str],
+        request_context: "RequestContext",
+    ) -> MemoryUnitsLookup:
+        """
+        Get several memory units by ID in one call, each rendered like :meth:`get_memory_unit`.
+
+        One malformed id fails the call (a caller bug); a missing or out-of-scope id is
+        listed in ``missing`` and does not stop the others. Duplicate ids are fetched once.
+
+        Raises:
+            ValueError: If any memory_id is not a valid UUID
+        """
+        normalized: list[str] = []
+        for memory_id in memory_ids:
+            try:
+                normalized.append(str(uuid.UUID(memory_id)))
+            except ValueError:
+                raise ValueError(f"Invalid memory_id: '{memory_id}' is not a valid UUID")
+        unit_ids = list(dict.fromkeys(normalized))
+        await self._authenticate_tenant(request_context)
+
+        tag_scope = await self._authorize_bank_read(bank_id, BankReadOperation.GET_MEMORY_UNIT, request_context)
+        # An unknown bank is a 404, not a page of "missing" ids that hides a typo'd bank_id (#4175).
+        await self._require_bank_exists(bank_id)
+        from .memories import get_memories
+
+        items: dict[str, dict[str, Any]] = {}
+        missing: list[str] = []
+        backend = await self._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            # The store renders each unit exactly as GET /memories/{id} does, and reads the set in
+            # one go where its reads are round trips.
+            found = await get_memories().get_memory_units(
+                conn=conn,
+                ops=self._backend.ops,
+                fq_table=fq_table,
+                bank_id=bank_id,
+                unit_ids=unit_ids,
+            )
+        for unit_id in unit_ids:
+            unit = found.get(unit_id)
+            # Out of tag scope reads like missing, as in get_memory_unit.
+            if unit is None or (tag_scope and not tags_satisfy_groups(unit.get("tags"), tag_scope)):
+                missing.append(unit_id)
+            else:
+                items[unit_id] = unit
+        return MemoryUnitsLookup(items=items, missing=missing)
+
     async def list_documents(
         self,
         bank_id: str,
@@ -14474,6 +14537,7 @@ class MemoryEngine(MemoryEngineInterface):
         search_query: str | None = None,
         tags: list[str] | None = None,
         tags_match: "TagsMatch" = "any_strict",
+        tag_groups: list[TagGroup] | None = None,
         time_field: str | None = None,
         start_date: datetime | None = None,
         end_date: datetime | None = None,
@@ -14494,6 +14558,8 @@ class MemoryEngine(MemoryEngineInterface):
                 past the cap ``total`` is a lower bound and ``total_is_estimate`` is true.
             tags: Filter by tags
             tags_match: How to match tags (any, all, any_strict, all_strict)
+            tag_groups: Compound tag filter, AND-ed with ``tags`` and with any tag scope the
+                operation validator forces, so the forced scope is never widened.
             time_field: Time axis to filter and order by — ``created_at`` (when the
                 document first arrived) or ``updated_at`` (its last write, the
                 default ordering). See :mod:`hindsight_api.engine.time_filter`.
@@ -14513,6 +14579,9 @@ class MemoryEngine(MemoryEngineInterface):
 
         tag_scope = await self._authorize_bank_read(bank_id, BankReadOperation.LIST_DOCUMENTS, request_context)
         await self._require_bank_exists(bank_id)
+        tag_groups = await self._resolve_fuzzy_tag_groups(bank_id, tag_groups)
+        if tag_scope:
+            tag_groups = [*(tag_groups or []), *tag_scope]
 
         # Validated here rather than inside the Postgres store's SQL builder, because a store that
         # owns its documents never reaches it: without this, an inverted window is a 400 on Postgres and a silently
@@ -14535,7 +14604,7 @@ class MemoryEngine(MemoryEngineInterface):
             search_query=search_query,
             tags=tags,
             tags_match=tags_match,
-            tag_groups=tag_scope,
+            tag_groups=tag_groups,
             time_field=time_field,
             start_date=start_date,
             end_date=end_date,
@@ -19168,16 +19237,18 @@ class MemoryEngine(MemoryEngineInterface):
         # run recomputes the same set) and covers invalidation, every delete path, and
         # the observation sweep without instrumenting any of them.
         #
-        # Only delta needs this. A full refresh regenerates the document from live
-        # facts and rebuilds ``based_on`` wholesale, so a retracted fact cannot survive
-        # either surface. It is read before reflect runs because it can turn delta off.
+        # Both modes read it. A full refresh rebuilds the document and ``based_on``
+        # from live facts, so a partly retracted grounding cannot survive it — but a
+        # full refresh with nothing left in scope keeps the document as it is, and
+        # only this lookup can tell that its whole source was deleted (#7230). It is
+        # read before reflect runs because it can turn delta off.
         retracted = RetractedGrounding()
         retraction_deferred_reason: str | None = None
         # Set once the unsay pass has run to completion, which is what licenses
         # pruning the retracted ids out of based_on below.
         retraction_handled = False
         retraction_operations: MentalModelDeltaOperations | None = None
-        if use_delta:
+        if has_delta_baseline:
             stored_based_on = (mental_model.get("reflect_response") or {}).get("based_on")
             cited_ids = based_on_fact_ids(stored_based_on)
             if cited_ids:
@@ -19193,7 +19264,9 @@ class MemoryEngine(MemoryEngineInterface):
                         conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=cited_ids
                     )
                     retracted = partition_retracted(stored_based_on, live_ids)
-                    if retracted:
+                    # A full rebuild drops a partly retracted grounding by itself; only
+                    # a page whose whole source is gone is worth the wait there.
+                    if retracted and (use_delta or retracted.unresolvable):
                         # Re-ingesting a document deletes its facts and re-extracts them
                         # under fresh ids, so the old ones read exactly like a retraction.
                         # The replacements are not observations yet — those are minted by a
@@ -19223,9 +19296,13 @@ class MemoryEngine(MemoryEngineInterface):
         # replacements are not there yet, and a rebuild then would empty the page.
         gone_citations = 0
         if retracted.unresolvable and retraction_deferred_reason is None:
-            use_delta = False
-            mode_fallback_reason = "grounding_gone"
+            if use_delta:
+                use_delta = False
+                mode_fallback_reason = "grounding_gone"
             gone_citations = retracted.cited_count
+            retracted = RetractedGrounding()
+        elif not use_delta:
+            # A full rebuild drops the dead citations by itself; no unsay pass.
             retracted = RetractedGrounding()
 
         tag_filtering = _resolve_refresh_tag_filtering(model_tags, trigger_data)
@@ -19308,8 +19385,8 @@ class MemoryEngine(MemoryEngineInterface):
         )
         processed_watermark = scope_watermark.watermark
 
-        # Tell the reflect agent what this page is about, and — full vs delta — how to
-        # treat time: see build_mental_model_refresh_context.
+        # Tell the reflect agent what this page is about, and — for a full refresh only —
+        # how to treat time: see build_mental_model_refresh_context.
         from .reflect.prompts import build_mental_model_refresh_context
 
         reflect_kwargs["context"] = build_mental_model_refresh_context(mm_name, delta=created_after is not None)
@@ -19878,6 +19955,11 @@ class MemoryEngine(MemoryEngineInterface):
         # empty-candidate guard below keeps refusing it.
         write_empty = gone_citations > 0 and not has_sources
         if not has_sources and not delta_applied and not write_empty:
+            # The page is kept, so what it cites is kept too. This run read nothing, so
+            # its own based_on is empty; storing that beside the kept prose would leave
+            # a page citing nothing, and no later refresh could notice its source is
+            # gone (#7230). A page that never stored one cites nothing yet.
+            reflect_response_payload["based_on"] = (mental_model.get("reflect_response") or {}).get("based_on") or {}
             return _finish(
                 effective_mode=effective_mode,
                 mode_fallback_reason=mode_fallback_reason,

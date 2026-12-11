@@ -138,6 +138,15 @@ func main() {
 	for _, d := range docs.Items {
 		fmt.Printf("%s: %d memories\n", d.Id, d.GetMemoryUnitCount())
 	}
+
+	// Compound tag filter: tagged team-a OR team-b, and NOT archived (JSON-encoded)
+	grouped, _, err := client.DocumentsAPI.ListDocuments(ctx, "my-bank").
+		TagGroups(`[{"or":[{"tags":["team-a"]},{"tags":["team-b"]}]},{"not":{"tags":["archived"]}}]`).
+		Execute()
+	if err != nil {
+		log.Fatalf("Failed to list documents: %v", err)
+	}
+	fmt.Printf("Grouped: %d documents\n", grouped.Total)
 	// [/docs:document-list]
 
 	// Cleanup (not shown in docs)

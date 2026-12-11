@@ -150,7 +150,8 @@ pub struct FileRetainResult {
     pub operation_ids: Vec<String>,
 }
 
-/// Tag filter for the page tree and page search, with recall's semantics.
+/// Tag filter for the page tree, page search and the document list, with recall's semantics
+/// (the document list's server default `tags_match` is `any_strict`, not `any`).
 #[derive(Debug, Default)]
 pub struct PageTagFilter {
     pub tags: Vec<String>,
@@ -508,6 +509,7 @@ impl ApiClient {
         limit: Option<i32>,
         offset: Option<i32>,
         cursor: Option<&str>,
+        filter: &PageTagFilter,
         _verbose: bool,
     ) -> Result<types::ListDocumentsResponse> {
         self.runtime.block_on(async {
@@ -521,8 +523,9 @@ impl ApiClient {
                     offset.map(|o| o as u64),
                     q,
                     None, // start_date
-                    None, // tags
-                    None, // tags_match
+                    filter.tag_groups.as_deref(),
+                    filter.tags(),
+                    filter.tags_match.clone(),
                     None, // time_field
                     None, // authorization
                 )
@@ -776,6 +779,23 @@ impl ApiClient {
                 .humanized()
                 .await?;
             Ok(serde_json::to_value(response.into_inner())?)
+        })
+    }
+
+    /// Several memory units by ID in one request: found ones keyed by ID, plus the missing IDs.
+    pub fn get_memories(
+        &self,
+        bank_id: &str,
+        ids: &[String],
+    ) -> Result<types::GetMemoryUnitsResponse> {
+        let request = types::GetMemoryUnitsRequest { ids: ids.to_vec() };
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .get_memories(bank_id, None, &request)
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
         })
     }
 

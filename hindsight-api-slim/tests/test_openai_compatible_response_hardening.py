@@ -114,7 +114,8 @@ async def test_json_object_call_adds_json_hint_to_user_message():
 
     assert result.ok is True
     sent_messages = create.call_args.kwargs["messages"]
-    assert sent_messages[0]["content"].startswith("Return valid json only.")
+    # Appended, not prepended: text in front of the last user turn broke the cached prefix (#6422).
+    assert sent_messages[0]["content"].endswith("Return whether this worked.\n\nReturn valid json only.")
 
 
 @pytest.mark.asyncio

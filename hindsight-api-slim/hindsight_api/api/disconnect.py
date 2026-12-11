@@ -15,14 +15,15 @@ it still owns the real ``receive`` channel. For the routes it monitors (see
 token on the ASGI ``scope``.
 Every monitored route cancels its task outright when the token trips, because
 work parked inside one await (the LLM semaphore, the provider, its retries) never
-reaches a checkpoint — see ``run_task_cancellable_on_disconnect``. Recall and
-reflect also copy the token onto their ``RequestContext`` so the engine checks it
-at stage boundaries, which is what stops work running in worker threads. Either
-way, abandoned work stops instead of running to completion.
+reaches a checkpoint — see ``run_task_cancellable_on_disconnect``. Recall, reflect
+and page / mental-model search also copy the token onto their ``RequestContext`` so
+the engine checks it at stage boundaries, which is what stops work running in worker
+threads. Either way, abandoned work stops instead of running to completion.
 
-It only wraps recall, reflect, the retain POST, the graph GET and knowledge-bank
-search; every other request — uploads, MCP streams, etc. — passes straight
-through untouched, so there is no buffering or latency cost elsewhere. The pump
+It only wraps recall, reflect, the retain POST, the graph GET, the observation tree,
+knowledge-bank search and page / mental-model search; every other request — uploads,
+MCP streams, etc. — passes straight through untouched, so there is no buffering or
+latency cost elsewhere. The pump
 queue is bounded at one message so a monitored request's body is never held in
 memory ahead of the app reading it.
 """
@@ -72,6 +73,13 @@ def _should_monitor(scope: Scope) -> bool:
     # lane. Its body can carry a base64 image or clip, which is fine: the pump holds
     # at most one message ahead of the app.
     if path.startswith("/v1/default/knowledge-banks/") and path.endswith("/search"):
+        return True
+    # Page and mental-model search (plus the deprecated page-search alias): reads an agent
+    # often fires under a tight budget and abandons, and that an extension may wrap with
+    # more engine work under the same request context (#7213).
+    if scope.get("method") == "GET" and path.endswith(
+        ("/pages/search", "/knowledge-base/search", "/mental-models/search")
+    ):
         return True
     return path.endswith("/memories") and scope.get("method") == "POST"
 

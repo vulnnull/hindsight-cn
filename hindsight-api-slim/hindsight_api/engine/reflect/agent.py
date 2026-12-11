@@ -722,11 +722,13 @@ async def _run_reflect_agent_inner(
         answer_as_document=answer_as_document,
         llm_output_language=llm_output_language,
         answer_ready=closing_step_answers,
-        tz=tz,
     )
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": build_agent_user_prompt(query, llm_output_language, bank_profile.get("mission"))},
+        {
+            "role": "user",
+            "content": build_agent_user_prompt(query, llm_output_language, bank_profile.get("mission"), tz),
+        },
     ]
     # What the model reads of each tool result, and the alias table that maps the
     # short ids it writes back to real ones — see presentation.py.

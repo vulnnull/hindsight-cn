@@ -110,15 +110,16 @@ until [ "$(curl -s -H "Authorization: Bearer $API_KEY" \
   "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r .status)" = completed ]; do
   sleep 1
 done
-DOWNLOAD_URL=$(curl -s -H "Authorization: Bearer $API_KEY" \
-  "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r .result_metadata.download_url)
+STORAGE_KEY=$(curl -s -H "Authorization: Bearer $API_KEY" \
+  "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r '.result_metadata.storage_key | @uri')
 # -> {"status":"completed","result_metadata":{
 #      "download_url":"/v1/default/files/download/banks/transfer-bank/exports/…/transfer.zip",
 #      "storage_key":"banks/transfer-bank/exports/…/transfer.zip","byte_size":12345,"filename":"transfer-bank-documents.zip"}}
 
-# 3. Download the archive
+# 3. Download the archive through the API (works with any file storage backend;
+#    download_url is a direct presigned link instead when storage is S3/GCS/Azure)
 curl -sf -H "Authorization: Bearer $API_KEY" \
-  "$HINDSIGHT_URL$DOWNLOAD_URL" -o transfer-bank-documents.zip
+  "$HINDSIGHT_URL/v1/default/files/download/$STORAGE_KEY" -o transfer-bank-documents.zip
 # [/docs:document-export]
 unzip -tq transfer-bank-documents.zip > /dev/null
 
@@ -153,8 +154,26 @@ echo
 # export, poll, download.
 OPERATION_ID=$(curl -s -X POST "$HINDSIGHT_URL/v1/default/banks/transfer-bank/transfer/export" | jq -r .operation_id)
 wait_op transfer-bank "$OPERATION_ID"
-DOWNLOAD_URL=$(curl -s "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r .result_metadata.download_url)
-curl -sf "$HINDSIGHT_URL$DOWNLOAD_URL" -o transfer-bank.zip
+STORAGE_KEY=$(curl -s "$HINDSIGHT_URL/v1/default/banks/transfer-bank/operations/$OPERATION_ID" | jq -r '.result_metadata.storage_key | @uri')
+curl -sf "$HINDSIGHT_URL/v1/default/files/download/$STORAGE_KEY" -o transfer-bank.zip
+
+# Split runbook, step 3: export a document subset, then download it (not shown: the export call).
+SOURCE=transfer-bank
+OPERATION_ID=$(curl -s -X POST -H "Authorization: Bearer $API_KEY" \
+  "$HINDSIGHT_URL/v1/default/banks/$SOURCE/transfer/export?document_id=doc-1&include_bank_config=false" \
+  | jq -r .operation_id)
+wait_op "$SOURCE" "$OPERATION_ID"
+# [docs:bank-split-download]
+curl -s -H "Authorization: Bearer $API_KEY" \
+  "$HINDSIGHT_URL/v1/default/banks/$SOURCE/operations/$OPERATION_ID" | jq .status
+
+STORAGE_KEY=$(curl -s -H "Authorization: Bearer $API_KEY" \
+  "$HINDSIGHT_URL/v1/default/banks/$SOURCE/operations/$OPERATION_ID" \
+  | jq -r '.result_metadata.storage_key | @uri')
+curl -sf -H "Authorization: Bearer $API_KEY" \
+  "$HINDSIGHT_URL/v1/default/files/download/$STORAGE_KEY" -o split.zip
+# [/docs:bank-split-download]
+unzip -tq split.zip > /dev/null
 
 # [docs:transfer-import]
 # Restore a bank under a new id
@@ -221,7 +240,7 @@ curl -sf "$HINDSIGHT_URL/v1/default/banks/transfer-other-bank/documents/session-
   | jq -e '.memory_unit_count == 1' > /dev/null
 rm -rf external import.zip
 
-rm -f transfer-bank.zip transfer-bank-documents.zip
+rm -f transfer-bank.zip transfer-bank-documents.zip split.zip
 
 # =============================================================================
 # Cleanup (not shown in docs)

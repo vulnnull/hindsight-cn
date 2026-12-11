@@ -363,8 +363,6 @@ def _assemble(
     parts.append("")
     parts.append(_OUTPUT_FORMAT)
     parts.append("")
-    parts.append(_CURRENT_DATETIME)
-    parts.append("")
     parts.append(_BANK_HEADER + trailer)
     return "\n".join(parts)
 
@@ -715,14 +713,22 @@ def test_agent_user_prompt_restates_the_mission_after_the_question():
     prompt = prompts.build_agent_user_prompt("Who owns billing?", mission="  Chat decisions outrank commits.  ")
 
     assert prompt == (
-        "Who owns billing?\n\n## Bank mission (it governs what you search and how you answer)\n"
+        f"{_CURRENT_DATETIME}\n\nWho owns billing?\n\n## Bank mission (it governs what you search and how you answer)\n"
         "Chat decisions outrank commits."
     )
 
 
 @pytest.mark.parametrize("mission", [None, "", "   "])
 def test_agent_user_prompt_without_a_mission_is_the_question(mission):
-    assert prompts.build_agent_user_prompt("Who owns billing?", mission=mission) == "Who owns billing?"
+    assert prompts.build_agent_user_prompt("Who owns billing?", mission=mission) == (
+        f"{_CURRENT_DATETIME}\n\nWho owns billing?"
+    )
+
+
+def test_the_current_time_opens_the_question_not_the_system_prompt():
+    """The time changes every minute; in the system prompt it cut every later run's cached prefix at it (#6422)."""
+    assert "Current Date and Time" not in build_system_prompt_for_tools(BANK)
+    assert prompts.build_agent_user_prompt("Who owns billing?").startswith(_CURRENT_DATETIME)
 
 
 @pytest.mark.parametrize("budget", [None, "low", "mid", "high"])

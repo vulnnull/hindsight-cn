@@ -548,7 +548,9 @@ class TestReflectAgentMocked:
             assert "respond in that SAME language" not in messages[0]["content"]
             assert "Respond exclusively in English" not in messages[0]["content"]
             assert messages[1]["role"] == "user"
-            assert messages[1]["content"].startswith("张伟负责什么工作？")
+            # The current time opens the message (#6422); the question follows it.
+            assert messages[1]["content"].startswith("## Current Date and Time")
+            assert "\n\n张伟负责什么工作？" in messages[1]["content"]
             assert "Respond exclusively in English" in messages[1]["content"]
             # The done tool schema is the last thing the model reads before writing the
             # answer; its own "SAME language" rule has to go too, or it wins from there.

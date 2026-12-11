@@ -9,6 +9,9 @@ compares models per group:
 * completeness — exact figures, sensory and emotional detail;
 * attribution — who is meant ("my roommate" -> Tamsin) and who did it (world vs
   experience, a speaker named in context or metadata);
+* speaker — in the Hermes conversation format, a fact says who stated or proposed
+  it, by name when the context names them, so recall can tell the user's words
+  from the assistant's (#7263);
 * temporal — relative, coarse and open-ended dates; no invented ones;
 * language — facts stay in the language and script of their input;
 * fidelity — hedges, negation, corrections, the prompt's own examples, instructions

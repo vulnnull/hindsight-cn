@@ -8,6 +8,7 @@ arguments". The JSON reply is handed back as the call. In document mode ``done``
 page as markdown.
 """
 
+import copy
 import json
 from collections.abc import Iterator
 from typing import Any
@@ -484,3 +485,85 @@ class TestAFlatDone:
 
         assert any('"name": "done", "answer"' in r for r in replies), replies  # the flat call was made
         assert result.text == "The user prefers ruff."
+
+
+def _deepseek_turns_sent(replies: list[str], monkeypatch) -> list[list[dict[str, Any]]]:
+    """The message lists a DeepSeek provider sends over the given tool turns (it takes the schema in the prompt)."""
+    from types import SimpleNamespace
+
+    llm = LLMProvider(provider="deepseek", api_key="k", base_url="https://deepseek.test/v1", model="deepseek-chat")
+    sent: list[list[dict[str, Any]]] = []
+
+    async def create(**kwargs: Any) -> Any:
+        sent.append(copy.deepcopy(kwargs["messages"]))
+        message = SimpleNamespace(content=replies[len(sent) - 1], tool_calls=None, refusal=None)
+        return SimpleNamespace(error=None, usage=None, choices=[SimpleNamespace(finish_reason="stop", message=message)])
+
+    monkeypatch.setattr(llm._provider_impl._client.chat.completions, "create", create)
+    return llm, sent
+
+
+@pytest.mark.asyncio
+async def test_each_tool_turn_resends_the_previous_prompt_unchanged(monkeypatch) -> None:
+    """A provider caches a prompt up to its first changed byte (#6422).
+
+    The turn's schema and the json hint went in front of the conversation, and both change
+    with the turn, so every turn paid again for all the results before it. Now a turn's prompt
+    is the previous one with only its closing request replaced.
+    """
+    from unittest.mock import patch
+
+    replies = ['{"query": "a"}', '{"call": {"name": "recall", "arguments": {"query": "b"}}}', '{"query": "c"}']
+    llm, sent = _deepseek_turns_sent(replies, monkeypatch)
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": "Answer from the bank."},
+        {"role": "user", "content": "What changed?"},
+    ]
+    with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
+        for i, choice in enumerate(
+            [LLMToolChoice.named("recall"), LLM_TOOL_CHOICE_REQUIRED, LLMToolChoice.named("recall")]
+        ):
+            result = await llm.call_with_tools(
+                messages=messages, tools=TOOLS, tool_choice=choice, scope="reflect", max_retries=0, strict_schema=False
+            )
+            call = result.tool_calls[0]
+            messages = [
+                *messages,
+                {
+                    "role": "assistant",
+                    "tool_calls": [{"id": f"c{i}", "function": {"name": call.name, "arguments": "{}"}}],
+                },
+                {"role": "tool", "tool_call_id": f"c{i}", "content": f"result {i}"},
+            ]
+
+    assert len(sent) == 3
+    for before, after in zip(sent, sent[1:]):
+        kept = len(before) - 1
+        assert after[:kept] == before[:kept]
+        # The last turn grows by its request (schema included); the next one sends it without.
+        assert before[kept]["content"].startswith(after[kept]["content"])
+        assert "JSON Schema" in before[-1]["content"]
+    assert all("JSON Schema" not in m["content"] for m in sent[-1][:-1])
+
+
+@pytest.mark.asyncio
+async def test_a_single_call_keeps_its_schema_in_the_system_prompt(monkeypatch) -> None:
+    """Outside a tool turn the schema is the same on every call, so it stays in the cached prefix."""
+    from unittest.mock import patch
+
+    from pydantic import BaseModel
+
+    class Reply(BaseModel):
+        ok: bool
+
+    llm, sent = _deepseek_turns_sent(['{"ok": true}'], monkeypatch)
+    with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
+        await llm.call(
+            messages=[{"role": "system", "content": "Extract."}, {"role": "user", "content": "A document."}],
+            response_format=Reply,
+            scope="retain",
+            max_retries=0,
+            strict_schema=False,
+        )
+    assert "JSON Schema" in sent[0][0]["content"]
+    assert "JSON Schema" not in sent[0][1]["content"]

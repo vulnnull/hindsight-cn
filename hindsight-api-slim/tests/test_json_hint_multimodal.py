@@ -30,20 +30,20 @@ def test_hint_goes_into_the_multimodal_turn() -> None:
     ]
     out = _ensure_json_word_in_user_message(messages)
     assert [m["role"] for m in out] == ["system", "user"]
-    assert out[1]["content"][0]["text"].startswith(JSON_MODE_USER_HINT)
+    assert out[1]["content"][0]["text"] == f"Dan sent a diagram\n\n{JSON_MODE_USER_HINT}"
     assert out[1]["content"][1] == IMAGE
     assert messages[1]["content"][0]["text"] == "Dan sent a diagram"  # input not mutated
 
 
 def test_image_only_turn_gets_a_text_part() -> None:
     out = _ensure_json_word_in_user_message([{"role": "user", "content": [IMAGE]}])
-    assert out == [{"role": "user", "content": [{"type": "text", "text": JSON_MODE_USER_HINT}, IMAGE]}]
+    assert out == [{"role": "user", "content": [IMAGE, {"type": "text", "text": JSON_MODE_USER_HINT}]}]
 
 
 def test_responses_api_parts_get_an_input_text_part() -> None:
     image = {"type": "input_image", "image_url": "data:x", "detail": "auto"}
     out = _ensure_json_word_in_user_message([{"role": "user", "content": [image]}])
-    assert out[0]["content"] == [{"type": "input_text", "text": JSON_MODE_USER_HINT}, image]
+    assert out[0]["content"] == [image, {"type": "input_text", "text": JSON_MODE_USER_HINT}]
 
 
 def test_existing_json_word_in_multimodal_turn_is_left_alone() -> None:
