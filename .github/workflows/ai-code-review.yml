@@ -1,0 +1,116 @@
+name: AI Code Review
+
+# Automated change-management review gate for the OSS repo.
+#
+# WHY THIS EXISTS: hindsight OSS has no required human review by design, so every
+# merged PR fails Vanta's `github-code-change-approved-or-justified` SOC 2 test,
+# one failing entity per PR. This workflow runs our own `code-review` skill (as a
+# rubric) against the PR diff and submits a GitHub review:
+#   - any "Must fix" finding -> REQUEST_CHANGES (a real, blocking gate)
+#   - no "Must fix" findings  -> APPROVE (an approving review from a non-author)
+# The conditional approval is what makes this a genuine control (not a rubber stamp)
+# and gives Vanta an approving review to satisfy the test.
+#
+# AUTH: Workload Identity Federation (OIDC) — no static ANTHROPIC_API_KEY. GitHub
+# mints a short-lived OIDC JWT per run; the script exchanges it at /v1/oauth/token
+# for an access token (the exact flow the Anthropic Console generated for this rule).
+# The three federation IDs are non-secret identifiers stored as repo variables.
+#
+# v1 scope: same-repo PRs only (team + Sweep/Dependabot branches, which is where the
+# Vanta failures come from). Fork PRs can't mint this repo's OIDC token on
+# `pull_request`, so they stay on the justification path for now.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write          # required to mint the GitHub OIDC token for Anthropic WIF
+
+concurrency:
+  group: ai-code-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    # Skip fork PRs (can't mint this repo's OIDC token) and draft PRs.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false
+    env:
+      # Non-secret federation identifiers from the Anthropic Console (repo variables).
+      ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+      ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+      ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+      ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+    steps:
+      - name: Checkout PR (full history for main...HEAD diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Ensure base branch is available for diffing
+        # Full depth (no --depth=1): a three-dot `origin/main...HEAD` diff needs
+        # the merge-base, which a shallow fetch of main truncates away -> git exit 128.
+        run: git fetch --no-tags origin main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch GitHub OIDC token (audience api.anthropic.com)
+        id: oidc
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const token = await core.getIDToken('https://api.anthropic.com');
+            core.setSecret(token);          // mask it in all logs
+            // Scope the token to the gate step via a (masked) step output instead of a
+            // job-wide env var, so later steps (e.g. review posting) never see it.
+            core.setOutput('jwt', token);
+
+      - name: Run the code-review gate
+        env:
+          # Default is claude-sonnet-5-5 (set in the script). Override to Opus here:
+          # ANTHROPIC_MODEL: claude-opus-5-5
+          JWT: ${{ steps.oidc.outputs.jwt }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python .github/scripts/ai_review.py
+
+      - name: Submit the PR review
+        # always() && !cancelled(): even if the gate step errored, it pre-seeds
+        # verdict.txt with the REQUEST_CHANGES fail-safe, and that blocking review must
+        # still be posted. But a superseded (cancelled) run must NOT post a stale review
+        # for an old commit on top of a newer run's verdict.
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          VERDICT="$(tr -d '[:space:]' < verdict.txt || echo REQUEST_CHANGES)"
+          if [ "$VERDICT" != "APPROVE" ]; then
+            VERDICT="REQUEST_CHANGES"   # normalize anything unexpected to the safe side
+          fi
+
+          {
+            echo "## 🤖 Automated code-review gate"
+            echo
+            echo "_Ran the repository's \`code-review\` standards against this PR's diff. Verdict: **${VERDICT}**._"
+            echo "_This is a real gate: it requests changes when it finds a \"Must fix\" issue._"
+            echo
+            echo "---"
+            echo
+            cat review-body.md
+          } > review-final.md
+
+          if [ "$VERDICT" = "APPROVE" ]; then
+            gh pr review "$PR_NUMBER" --approve --body-file review-final.md
+          else
+            gh pr review "$PR_NUMBER" --request-changes --body-file review-final.md
+          fi
