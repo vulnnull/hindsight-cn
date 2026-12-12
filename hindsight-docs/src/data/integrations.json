@@ -561,6 +561,16 @@
       "icon": "/img/icons/openbot.png"
     },
     {
+      "id": "openmausbot",
+      "name": "OpenMausBot",
+      "description": "Give your OpenMausBot Bots persistent long-term memory shared across the team — each Bot keeps its own Hindsight bank plus a shared one, carries state between routine runs, and reads the banks your other AI tools write to.",
+      "type": "official",
+      "by": "hindsight",
+      "category": "mcp",
+      "link": "/sdks/integrations/openmausbot",
+      "icon": "/img/icons/openmausbot.png"
+    },
+    {
       "id": "hindclaw",
       "name": "HindClaw",
       "description": "Production memory infrastructure for AI agents \u2014 server-side access control via Hindsight extensions, Terraform provider for users/groups/banks/permissions, and an OpenClaw plugin with auto-managed embed.",
