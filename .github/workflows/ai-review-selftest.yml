@@ -1,0 +1,27 @@
+name: AI Review Self-Test
+
+# Fast unit tests for the AI code-review gate's verdict-parsing logic
+# (.github/scripts/ai_review.py). Path-filtered so it only runs when the gate tooling
+# itself changes — no per-PR cost otherwise. Stdlib unittest, no dependencies.
+
+on:
+  pull_request:
+    paths:
+      - ".github/scripts/ai_review.py"
+      - ".github/scripts/test_ai_review.py"
+      - ".github/workflows/ai-review-selftest.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run gate unit tests
+        working-directory: .github/scripts
+        run: python -m unittest test_ai_review -v

@@ -57,6 +57,10 @@ REQUEST_CHANGES = "REQUEST_CHANGES"
 # not trip the verdict cross-check.
 _NONE_PHRASES = {"none", "n/a", "na", "no findings", "no must fix findings", "nothing"}
 
+# Section headings the review body uses. A line counts as a heading only when its label
+# is one of these, so an ordinary sentence/bullet is never mistaken for a new section.
+_SEVERITY_HEADINGS = {"must fix", "should fix", "note", "notes"}
+
 OUTPUT_CONTRACT = """
 You are the automated change-management review gate for this repository, running in CI.
 
@@ -225,44 +229,126 @@ def _get_diff() -> str:
     return result.stdout
 
 
+def _numbered_prefix_len(s: str) -> int:
+    """Length of a leading ordered-list marker like '1. ' or '2) ', else 0.
+
+    Lets the backstop recognize findings written as a numbered list, not only '-'/'*'
+    bullets (the model sometimes numbers them).
+    """
+    i = 0
+    while i < len(s) and s[i].isdigit():
+        i += 1
+    if 0 < i < len(s) and s[i] in ".)" and i + 1 < len(s) and s[i + 1] == " ":
+        return i + 2
+    return 0
+
+
+def _list_item_text(line: str) -> str | None:
+    """Normalized text of a bullet/numbered list item, or None if the line isn't one."""
+    s = line.strip()
+    if s[:2] in ("- ", "* "):
+        rest = s[2:]
+    else:
+        n = _numbered_prefix_len(s)
+        if not n:
+            return None
+        rest = s[n:]
+    return rest.strip().strip("*").strip().rstrip(".").lower()
+
+
+def _heading_label(line: str) -> str | None:
+    """Return the severity label if `line` is a section heading, else None.
+
+    Recognizes the shapes the review body uses: `### Must fix`, `**Must fix**`,
+    `**Must fix** — breaks CI…`, `Must fix:`, and decorated forms like `🔴 Must fix`
+    or `Must fix (2)`. A line is a heading only when its label EXACTLY matches a
+    severity name (not a prefix — prefix-matching would treat prose like "Note that …"
+    as a Note heading and wrongly close an open Must fix section). List items are never
+    headings (matched separately), which also keeps a single-'*' bullet from colliding
+    with a '**bold**' heading.
+    """
+    s = line.strip()
+    if s[:2] in ("- ", "* ") or _numbered_prefix_len(s):
+        return None
+    for sep in ("—", " - ", ":"):
+        idx = s.find(sep)
+        if idx != -1:
+            s = s[:idx]
+            break
+    label = s.strip().strip("#").strip().strip("*").strip().lower()
+    i = 0
+    while i < len(label) and not label[i].isalpha():
+        i += 1
+    label = label[i:]
+    if "(" in label:
+        label = label[: label.index("(")]
+    label = label.rstrip(" .:-")
+    return label if label in _SEVERITY_HEADINGS else None
+
+
+def _collect_section_lines(body: str, section: str) -> list[str]:
+    """Lines belonging to the named severity section (until the next heading)."""
+    collected: list[str] = []
+    in_section = False
+    for line in body.splitlines():
+        if not line.strip():
+            continue
+        label = _heading_label(line)
+        if label is not None:
+            in_section = label == section
+            continue
+        if in_section:
+            collected.append(line)
+    return collected
+
+
 def _has_must_fix_items(body: str) -> bool:
     """True if the review body has a 'Must fix' section containing a real finding.
 
     Defense-in-depth backstop: the model is told to REQUEST_CHANGES iff a Must fix item
     exists, but this guards against it emitting APPROVE while still listing Must fix
     findings. Deliberately one-directional (only ever upgrades APPROVE -> REQUEST_CHANGES)
-    and conservative: it fires only on an actual list item that is not a "none" sentinel,
-    so a clean "Must fix: None" review is never falsely blocked.
+    and conservative:
+      - If the Must fix section contains an explicit "None"/"N/A" sentinel line, the
+        section is declared empty — even when positive commentary bullets follow (the
+        model often writes "Must fix\nNone.\n- Tests: fine\n- Secrets: fine"). Without
+        this, those confirmation bullets were miscounted as findings.
+      - Otherwise, any real list item (bullet or numbered) that is not a "none" sentinel
+        counts as a finding.
     """
-    in_section = False
-    for line in body.splitlines():
-        stripped = line.strip()
-        is_heading = stripped.startswith("#") or (stripped.startswith("**") and stripped.endswith("**"))
-        if is_heading:
-            heading = stripped.strip("#* ").rstrip(":").strip().lower()
-            in_section = heading.startswith("must fix")
-            continue
-        if in_section and (stripped.startswith("- ") or stripped.startswith("* ")):
-            item = stripped.lstrip("-*").strip().strip("*").strip().rstrip(".").lower()
-            if item and item not in _NONE_PHRASES:
-                return True
+    section_lines = _collect_section_lines(body, "must fix")
+    for line in section_lines:
+        norm = line.strip().lstrip("-*").strip().strip("*").strip().rstrip(".").lower()
+        if norm in _NONE_PHRASES:
+            return False
+    for line in section_lines:
+        item = _list_item_text(line)
+        if item and item not in _NONE_PHRASES:
+            return True
     return False
 
 
 def _parse_verdict(text: str) -> VerdictResult:
-    """Extract the verdict (last VERDICT: line wins) and the body (everything else).
+    """Extract the verdict and the body.
 
-    Anything other than an explicit APPROVE normalizes to the safe side, and an APPROVE
-    is downgraded to REQUEST_CHANGES if the body still lists Must fix findings.
+    The output contract requires the verdict on the FINAL non-empty line and nothing
+    after it, so only that line determines the verdict — a `VERDICT:` string quoted
+    earlier in the body (e.g. inside a cited diff) cannot flip the result. Anything
+    other than an explicit APPROVE normalizes to the safe side, and an APPROVE is
+    downgraded to REQUEST_CHANGES if the body still lists Must fix findings. For a
+    clean body, every standalone `VERDICT:` line is stripped from what gets posted.
     """
+    lines = text.splitlines()
     verdict = REQUEST_CHANGES
-    body_lines: list[str] = []
-    for line in text.splitlines():
+    for line in reversed(lines):
+        if not line.strip():
+            continue
         if line.strip().upper().startswith("VERDICT:"):
             value = line.split(":", 1)[1].strip().upper()
             verdict = APPROVE if value == APPROVE else REQUEST_CHANGES
-            continue
-        body_lines.append(line)
+        # Only the final non-empty line is authoritative; stop regardless.
+        break
+    body_lines = [ln for ln in lines if not ln.strip().upper().startswith("VERDICT:")]
     body = "\n".join(body_lines).strip()
     if verdict == APPROVE and _has_must_fix_items(body):
         verdict = REQUEST_CHANGES
@@ -286,7 +372,14 @@ def main() -> int:
         return 1
 
     rubric = SKILL_PATH.read_text()
-    diff = _get_diff()
+    try:
+        diff = _get_diff()
+    except (subprocess.CalledProcessError, OSError) as exc:
+        # A git failure (bad base ref, missing merge-base) should post the clean
+        # fail-safe, not dump a traceback.
+        _write_failsafe(f"could not compute the diff ({type(exc).__name__})")
+        print(f"ERROR: git diff failed: {type(exc).__name__}", file=sys.stderr)
+        return 1
 
     if not diff.strip():
         # No code delta to review (e.g. a branch with only merge commits) — approve.

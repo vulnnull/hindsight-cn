@@ -92,7 +92,10 @@ jobs:
           # ANTHROPIC_MODEL: claude-opus-5-5
           JWT: ${{ steps.oidc.outputs.jwt }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: python .github/scripts/ai_review.py
+        # -I (isolated): don't put the script's own dir or cwd on sys.path, so a PR
+        # that adds e.g. .github/scripts/json.py can't shadow a stdlib import and run
+        # with the JWT in the environment. The script is stdlib-only, so -I is safe.
+        run: python -I .github/scripts/ai_review.py
 
       - name: Submit the PR review
         # always() && !cancelled(): even if the gate step errored, it pre-seeds
