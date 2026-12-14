@@ -11,39 +11,40 @@ already write to.
 
 ## Install
 
-Hindsight's OpenMausBot marketplace listing is still in review (its PR is open). Until it
-lands, use the manual path below.
+Hindsight isn't in OpenMausBot's hosted-apps catalog — that catalog is limited to partner
+apps — so you add it yourself as a custom MCP server under **Settings → MCP**. It takes
+about a minute and uses the same browser sign-in.
 
-### Marketplace (recommended, once the listing lands)
+### Multi-bank, browser sign-in (recommended)
 
-Open OpenMausBot's **Apps / Connect** panel, search for **Hindsight**, and click
-**Connect**. A browser opens Hindsight's OAuth sign-in — approve it. There is no API key
-to copy. Then grant the connection to each Bot that should share memory with the card's
-**Bot access** toggle: the connection adds the memory tools, but a Bot only reaches them
-once it is enabled under Bot access.
+Add a server with no API key:
 
-### Manual / self-host
+- **URL**: `https://api.hindsight.ai/mcp`
 
-Add Hindsight as a custom MCP server with OpenMausBot's **"Connect to a URL"** option,
-scoped to a single bank:
+OpenMausBot connects, Hindsight asks you to sign in, and a browser opens Hindsight's
+sign-in page — approve it. This is the **multi-bank** address, so Bots also get
+`list_banks`, `create_bank` and `get_bank_stats`, and every memory tool takes an optional
+`bank_id`.
+
+### Single bank, API key / self-host
+
+Scope one connection to exactly one bank:
 
 - **URL**: `https://api.hindsight.ai/mcp/<bank>/`
 - **Header**: `Authorization: Bearer hsk_…` (a key from the
   [Connect page](https://ui.hindsight.ai/connect))
 
+Either way, grant the server to each Bot that should share memory with the **Bot access**
+toggle: the connection adds the memory tools, but a Bot only reaches them once it is
+enabled under Bot access.
+
 You can also drive setup from a prompt. Paste [`connect-prompt.md`](connect-prompt.md) to
 any Bot. It tells the Bot to add Hindsight as a custom connector, walks it through the
-OAuth sign-in, and then carries the same rules the skills carry: which bank to write to,
+sign-in, and then carries the same rules the skills carry: which bank to write to,
 when to recall, how to hand work to another Bot, and which tools never to call.
 
 Name the Bot first. Its name becomes its bank id, so a Bot still called "OpenMausBot" is
 asked for a name before setup continues.
-
-### After the marketplace listing lands
-
-Installing from the marketplace will replace the manual path above: search for
-**Hindsight** in OpenMausBot's **Apps / Connect** panel, connect over OAuth, and enable
-it under **Bot access** for each Bot. This README will be updated when that happens.
 
 ## Configuration
 

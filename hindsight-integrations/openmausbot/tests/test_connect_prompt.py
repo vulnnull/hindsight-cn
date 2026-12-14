@@ -1,4 +1,4 @@
-"""The manual setup prompt, used until the marketplace listing is approved.
+"""The manual setup prompt pasted to a Bot to connect Hindsight as a custom MCP server.
 
 The prompt carries the same rules as the skills, so it has to name the same
 tools and keep the same prohibitions.
@@ -73,6 +73,6 @@ def test_prompt_drops_all_cursor_content() -> None:
 def test_readme_documents_the_manual_path() -> None:
     readme = (Path(__file__).resolve().parents[1] / "README.md").read_text()
     assert "connect-prompt.md" in readme
-    assert "still in review" in readme
+    assert "custom MCP server" in readme
     assert "Bot access" in readme
     assert "cursor" not in readme.lower()
