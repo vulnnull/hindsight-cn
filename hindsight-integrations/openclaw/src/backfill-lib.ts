@@ -7,6 +7,7 @@ import {
   isOperationalSessionKey,
   prepareRetentionTranscript,
   resolveSessionIdentity,
+  withoutPluginSteering,
 } from "./index.js";
 import { compileSessionPatterns, matchesSessionPattern } from "./session-patterns.js";
 import type { PluginConfig, PluginHookAgentContext } from "./types.js";
@@ -366,7 +367,11 @@ export function buildBackfillPlan(
       skippedFiltered += 1;
       continue;
     }
-    const retention = prepareRetentionTranscript(parsed.messages, pluginConfig, true);
+    const retention = prepareRetentionTranscript(
+      withoutPluginSteering(parsed.messages),
+      pluginConfig,
+      true
+    );
     if (!retention) {
       skippedEmpty += 1;
       continue;

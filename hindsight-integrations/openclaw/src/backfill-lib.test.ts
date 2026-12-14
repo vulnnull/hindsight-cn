@@ -338,4 +338,32 @@ describe("backfill planning", () => {
       expect(plan.skippedNoBank.map((s) => s.reason)).toContain("excluded provider webchat");
     });
   });
+
+  it("leaves out plugin steering messages (#6918)", () => {
+    // Gateway history keeps OpenClaw's message metadata.
+    const advisor = {
+      role: "user" as const,
+      content: "ADVISOR: stop retrying",
+      __openclaw: { pluginSteering: { pluginId: "advisor" } },
+    };
+    const plan = buildBackfillPlan(
+      { retainRoles: ["user", "assistant"] },
+      { openclawRoot: "/nowhere", includeArchive: true, bankStrategy: "agent" },
+      [
+        {
+          filePath: "gateway:s1",
+          agentId: "main",
+          sessionId: "s1",
+          sessionKey: "agent:main:telegram:direct:42",
+          messages: [
+            { role: "user", content: "My favourite city is Porto" },
+            advisor,
+            { role: "assistant", content: "Porto, noted." },
+          ],
+        },
+      ]
+    );
+    expect(plan.entries[0].transcript).toContain("My favourite city is Porto");
+    expect(plan.entries[0].transcript).not.toContain("ADVISOR");
+  });
 });

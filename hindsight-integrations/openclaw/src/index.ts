@@ -2987,7 +2987,7 @@ export default function (api: MoltbotPluginAPI) {
         setCappedMapValue(
           runStartBySession,
           runSessionKey,
-          runStartMarker(event.messages, event.currentUserMessage)
+          runStartMarker(withoutPluginSteering(event.messages), event.currentUserMessage)
         );
         if (typeof event.currentUserMessage === "string" && event.currentUserMessage.trim()) {
           setCappedMapValue(runUserTextBySession, runSessionKey, event.currentUserMessage);
@@ -3105,7 +3105,9 @@ export default function (api: MoltbotPluginAPI) {
         debug(`[Hindsight] extractRecallQuery result length: ${extracted.length}`);
         const recallContextTurns = pluginConfig.recallContextTurns ?? 1;
         const recallMaxQueryChars = pluginConfig.recallMaxQueryChars ?? 800;
-        const sessionMessages = event.context?.sessionEntry?.messages ?? event.messages ?? [];
+        const sessionMessages = withoutPluginSteering(
+          event.context?.sessionEntry?.messages ?? event.messages ?? []
+        );
         const messageCount = sessionMessages.length;
         debug(
           `[Hindsight] event.messages count: ${messageCount}, roles: ${sessionMessages.map((m: any) => m.role).join(",")}`
@@ -3439,7 +3441,7 @@ ${memoriesFormatted}
 
         // Chunked retention: skip non-Nth turns and use a sliding window when firing
         const retainEveryN = pluginConfig.retainEveryNTurns ?? 1;
-        const allMessages = eventMessages;
+        const allMessages = withoutPluginSteering(eventMessages);
         let messagesToRetain = allMessages;
         let retainFullWindow = false;
 
@@ -3966,6 +3968,18 @@ function messageFingerprint(message: unknown): string {
   return createHash("sha256")
     .update(JSON.stringify(message) ?? "")
     .digest("hex");
+}
+
+/**
+ * Drops the messages a host plugin pushed into a running turn (OpenClaw's Advisor
+ * steering a run off course): role "user", but text no user wrote. Kept, they were
+ * stored as the user's words, moved where a run's retention starts, and counted as
+ * turns (#6918). OpenClaw stamps them with `__openclaw.pluginSteering`. `display:
+ * false` and `internal_system` provenance are not used as signals: OpenClaw also sets
+ * them on real requests (goal resumes, cron prompts, agent-run prompts).
+ */
+export function withoutPluginSteering<T>(messages: T[]): T[] {
+  return messages.filter((m: any) => m?.__openclaw?.pluginSteering === undefined);
 }
 
 function messageText(message: any): string {
