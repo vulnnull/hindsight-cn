@@ -166,6 +166,7 @@ def test_only_the_resolver_and_the_file_level_checks_read_the_config_file():
         "__init__.initialize",  # -> resolve_chat_config; everything else reads its result
         "__init__.is_available",  # whether the plugin is configured at all: the top level decides
         "__init__.unavailable_reason",
+        "__init__._recheck_endpoint",  # re-reads api_url through resolve_chat_config once it is wrong (#7468)
         "setup.run_setup",  # edits the file, so it must see the file
     }
 

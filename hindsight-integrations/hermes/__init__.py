@@ -313,6 +313,12 @@ def _hermes_session_cwd(session_id: str) -> str:
     return cwd if os.path.isabs(cwd) else ""
 
 
+def _configured_api_url(config: dict, mode: str) -> str:
+    """The API URL a non-embedded provider talks to: config, then env, then the mode's default."""
+    default_url = _DEFAULT_LOCAL_URL if mode in {"local_embedded", "local_external"} else _DEFAULT_API_URL
+    return config.get("api_url") or get_secret("HINDSIGHT_API_URL", "") or default_url
+
+
 def _cloud_api_key(config: dict) -> str:
     return config.get("apiKey") or config.get("api_key") or get_secret("HINDSIGHT_API_KEY", "")
 
@@ -493,6 +499,23 @@ class _PendingRetain(BaseModel):
     # Where turns go when the bank refuses append (#5599); fixed so a resend reuses it.
     own_document_id: str | None = None
     track_ops: bool = True
+    # A single-bank copy for an extra bank that missed the fan-out write (#7038).
+    extra_bank: bool = False
+
+
+class _UnsettledOp(BaseModel):
+    """An async retain operation the server had not settled when its session exited (#7038)."""
+
+    bank_id: str
+    operation_id: str
+    retries: int = 0
+
+
+class _SpoolFile(BaseModel):
+    """One file of unsent retains. Before #7038 a file was a bare list of retains."""
+
+    retains: List[_PendingRetain] = []
+    unsettled_ops: List[_UnsettledOp] = []
 
 
 @dataclass
@@ -503,14 +526,46 @@ class _QueuedRetain:
     failures: int = 0
 
 
-# Retains still unsent when a provider shut down, one JSON file per shutdown, sent by the next initialize().
+# Retains still unsent when a provider shut down, or given up on while the server or its config was
+# wrong (#7467): one JSON file per batch, sent by the next initialize(). Private (0700/0600), and the
+# oldest files go first past this many: each holds at most a backlog's worth.
 _UNSENT_RETAINS_DIR = ("hindsight", "unsent-retains")
+_UNSENT_RETAINS_FILE_LIMIT = 200
+_CLAIMED_FILE_MAX_AGE_S = 3600.0
+# Answers that mean the endpoint or its key is wrong, not the retain (#7467): a server that is not a
+# Hindsight API 404s every route (#7466), a bad key gets 401/403. They pass once the config is fixed.
+_ENDPOINT_ERROR_STATUSES = (401, 403, 404)
+# This many failed retains in a row with the same error log one ERROR, at most once per window: one
+# WARNING per lost save over 12 hours was all an operator got (#7467). Process-wide, because the
+# gateway makes one provider per chat session and each would start counting from zero.
+_RETAIN_ESCALATE_AFTER = 5
+_RETAIN_ESCALATE_EVERY_S = 3600.0
+
+
+@dataclass
+class _FailureStreak:
+    """Failed retains in a row with one error signature (type, status, endpoint)."""
+
+    signature: str | None = None
+    count: int = 0
+    logged_at: float | None = None  # monotonic time of the last ERROR
+
+
+_retain_failure_lock = threading.Lock()
+_retain_failure_streak = _FailureStreak()
+# After this many 404s in a row on retain, the endpoint is asked whether it is a Hindsight API at all;
+# if not, the cached client is dropped so the endpoint is resolved again (#7468).
+_ENDPOINT_RECHECK_AFTER = 3
+# ...and asked again at most this often while it stays wrong: the probe blocks the writer thread.
+_ENDPOINT_RECHECK_EVERY_S = 60.0
 
 
 def _retain_error_is_permanent(exc: BaseException) -> bool:
-    """A 4xx other than timeout/rate limit: the same request fails the same way every time."""
+    """A 4xx the retain itself causes (any 4xx but those below: a 400 or 422, say), which fails the
+    same way every time. Timeouts, rate limits and endpoint/key errors are not permanent: they pass
+    once the server or the config is fixed."""
     status = getattr(exc, "status", None)
-    return isinstance(status, int) and 400 <= status < 500 and status not in (408, 429)
+    return isinstance(status, int) and 400 <= status < 500 and status not in (408, 429, *_ENDPOINT_ERROR_STATUSES)
 
 
 def _is_append_without_document_text(exc: BaseException) -> bool:
@@ -896,6 +951,11 @@ class HindsightMemoryProvider(MemoryProvider):
         # already reported (turn path). Lets the indicator tell the truth instead of "saving…" (#6819).
         self._retains_dropped = 0
         self._retains_dropped_shown = 0
+        # Retains given up on for now but kept on disk for the next session (#7467), same scheme.
+        self._retains_parked = 0
+        self._retains_parked_shown = 0
+        self._route_misses = 0  # 404s in a row on retain (#7468)
+        self._endpoint_checked_at: float | None = None  # monotonic time of the last endpoint check
         # Set once the primary bank rejects append because it keeps no document text (#5599).
         self._append_unsupported = False
         self._apply_retain_policy({})
@@ -1452,38 +1512,194 @@ class HindsightMemoryProvider(MemoryProvider):
         turn buffer moved on (#5218), and a down server costs one timeout per turn rather
         than one per queued retain. Resending is safe for async retains: each carries its
         own operation_id, which the server answers as a replay rather than new work. A sync
-        retain whose reply was lost may be stored twice; that beats losing it."""
+        retain whose reply was lost may be stored twice; that beats losing it.
+
+        A failure holds back only the retains for the same first bank, so an extra bank that is
+        down never stalls the primary (#7038). A retain given up on is kept on disk for the next
+        session (#7467), unless the server refused the retain itself (a 400/422, say)."""
         self._settle_retain_ops()
         with self._retain_backlog_lock:
             self._retain_backlog.extend(_QueuedRetain(retain) for retain in retains)
-            if (excess := len(self._retain_backlog) - _RETAIN_BACKLOG_LIMIT) > 0:
-                logger.warning("Hindsight retain backlog full; dropping the %d oldest unsent retain(s)", excess)
-                del self._retain_backlog[:excess]
-                self._retains_dropped += excess
+            overflow = self._take_backlog_overflow()
+        if overflow:
+            self._park_retains(overflow, "the retain backlog is full")
+        held: set[str] = set()  # banks that failed in this pass
         while True:
             with self._retain_backlog_lock:
                 # Once shutdown() took the backlog to disk, the next session sends it instead.
-                if not self._retain_backlog or self._unsent_spooled.is_set():
+                if self._unsent_spooled.is_set():
                     return
-                entry = self._retain_backlog[0]
+                entry = next(
+                    (
+                        e
+                        for e in self._retain_backlog
+                        if e.retain.bank_ids[0] not in held
+                        and self._extra_bank_available("retain", e.retain.bank_ids[0])
+                    ),
+                    None,
+                )
+            if entry is None:
+                return
             try:
                 self._send_retain(entry.retain)
             except Exception as exc:
                 entry.failures += 1
-                if not (_retain_error_is_permanent(exc) or entry.failures >= _RETAIN_MAX_ATTEMPTS):
+                keep = not _retain_error_is_permanent(exc) and entry.failures < _RETAIN_MAX_ATTEMPTS
+                if _retain_error_is_permanent(exc):
                     logger.warning(
-                        "Hindsight retain failed (attempt %d), will resend it with the next retain: %s",
+                        "Hindsight refused a retain to %s, dropping it: %s", self._endpoint(), exc, exc_info=True
+                    )
+                    self._retains_dropped += 1
+                elif not keep:
+                    self._park_retains([entry.retain], f"it failed {entry.failures} times ({exc})")
+                else:
+                    logger.warning(
+                        "Hindsight retain to %s failed (attempt %d), will resend it with the next retain: %s",
+                        self._endpoint(),
                         entry.failures,
                         exc,
                     )
-                    return
-                logger.warning(
-                    "Hindsight retain failed after %d attempt(s), dropping it: %s", entry.failures, exc, exc_info=True
-                )
-                self._retains_dropped += 1
+                    held.add(entry.retain.bank_ids[0])
+                if not _retain_error_is_permanent(exc) and (extra_bank := self._extra_bank_of(entry.retain)):
+                    self._log_bank_failure("retain", extra_bank, exc)  # cooldown, as for a fan-out write
+                # Last: it may switch the endpoint, and the lines above name the one that failed. A save
+                # the server refused is dropped, so it is not one the streak's ERROR says is kept.
+                # An extra bank's resend stays out of the streak, so a flapping mirror never resets or
+                # inflates the count the primary's ERROR is based on.
+                if not _retain_error_is_permanent(exc) and not entry.retain.extra_bank:
+                    self._note_retain_failure(exc)
+                if keep:
+                    continue
+            else:
+                if extra_bank := self._extra_bank_of(entry.retain):
+                    self._mark_bank_ok("retain", extra_bank)
+                else:  # a mirror answering says nothing about the primary's streak
+                    self._note_retain_success()
             with self._retain_backlog_lock:
-                if self._retain_backlog and self._retain_backlog[0] is entry:
-                    self._retain_backlog.pop(0)
+                self._retain_backlog = [e for e in self._retain_backlog if e is not entry]
+
+    def _extra_bank_of(self, retain: _PendingRetain) -> str:
+        """The extra bank a re-queued single-bank entry is for (#7038), else ''. Its writes go
+        through the same cooldown bookkeeping as the fan-out write that missed it."""
+        return retain.bank_ids[0] if retain.extra_bank else ""
+
+    def _take_backlog_overflow(self) -> list[_PendingRetain]:
+        """Remove and return the oldest backlog entries past the limit (caller holds the lock). From
+        _send_retain this can take the entry being sent; if that send then succeeds, the next
+        session sends it again: a replay for an async retain, accepted over more bookkeeping."""
+        excess = len(self._retain_backlog) - _RETAIN_BACKLOG_LIMIT
+        if excess <= 0:
+            return []
+        taken, self._retain_backlog = self._retain_backlog[:excess], self._retain_backlog[excess:]
+        return [entry.retain for entry in taken]
+
+    def _park_retains(self, retains: list[_PendingRetain], why: str) -> None:
+        """Keep retains the writer gives up on on disk for the next session (#7467): an endpoint
+        or key that is wrong for hours otherwise loses every save made meanwhile."""
+        if path := self._write_spool_file(retains, []):
+            logger.warning(
+                "Hindsight could not save %d retain(s) to %s because %s; kept them in %s for the next session",
+                len(retains),
+                self._endpoint(),
+                why,
+                path,
+            )
+            self._retains_parked += len(retains)
+        else:
+            self._retains_dropped += len(retains)
+
+    def _endpoint(self) -> str:
+        """The URL calls go to: the embedded daemon's resolved port, else the configured api_url."""
+        url = self._embedded_url if self._mode == "local_embedded" else None
+        return str(url) if url else (self._api_url or "")
+
+    def _note_retain_failure(self, exc: Exception) -> None:
+        """Count failures in a row with the same error, process-wide, and log one ERROR (at most
+        once an hour) when they pile up (#7467). Repeated 404s also recheck the endpoint (#7468)."""
+        status = getattr(exc, "status", None)
+        signature = f"{type(exc).__name__} {status or ''} {self._endpoint()}"
+        now = time.monotonic()
+        with _retain_failure_lock:
+            streak = _retain_failure_streak
+            streak.count = streak.count + 1 if streak.signature == signature else 1
+            streak.signature = signature
+            escalate = streak.count >= _RETAIN_ESCALATE_AFTER and (
+                streak.logged_at is None or now - streak.logged_at >= _RETAIN_ESCALATE_EVERY_S
+            )
+            if escalate:
+                streak.logged_at = now
+            count = streak.count
+        if escalate:
+            logger.error(
+                "Hindsight memory saves are failing: %d in a row to %s with %s: %s. They are kept and sent "
+                "again once the server or the config is fixed.",
+                count,
+                self._endpoint(),
+                type(exc).__name__,
+                _api_error_detail(exc),
+            )
+        self._route_misses = self._route_misses + 1 if status == 404 else 0
+        checked_at = self._endpoint_checked_at
+        if self._route_misses >= _ENDPOINT_RECHECK_AFTER and (
+            checked_at is None or time.monotonic() - checked_at >= _ENDPOINT_RECHECK_EVERY_S
+        ):
+            self._route_misses = 0
+            self._endpoint_checked_at = time.monotonic()
+            self._recheck_endpoint()
+
+    def _note_retain_success(self) -> None:
+        self._route_misses = 0
+        with _retain_failure_lock:
+            streak = _retain_failure_streak
+            if streak.count >= _RETAIN_ESCALATE_AFTER:
+                logger.info("Hindsight memory saves to %s are working again", self._endpoint())
+            streak.signature, streak.count, streak.logged_at = None, 0, None
+
+    def _recheck_endpoint(self) -> None:
+        """Every save got a 404: ask the endpoint whether it is a Hindsight API at all (#7468). A
+        server that answers /health but is something else (#7466) kept a running process failing
+        until restart, even after the config was fixed. If it is not one, drop the cached client so
+        the endpoint is resolved again: the profile env's port for local_embedded, else the
+        config's api_url. Retains kept on disk meanwhile are sent once it changed."""
+        old = self._endpoint()
+        # A blocking probe (up to 5s) on the writer thread, so saves queued behind it wait: accepted,
+        # as for the append probe, because it runs at most once a minute and only after 404s in a row.
+        try:
+            if _fetch_hindsight_api_version(old, self._api_key):
+                return  # a real Hindsight API: these 404s mean something else
+        except _VersionProbeUnreachable:
+            return  # down, not wrong: the connection retry handles that
+        with self._client_lock:
+            stale, self._client, self._embedded_url = self._client, None, None
+        if stale is not None:
+            with contextlib.suppress(Exception):
+                self._run_sync(stale.aclose())
+        # Key and URL are swapped without a lock: a recall on another thread may pair them wrong for
+        # one call, or hold the old client as it closes, and fail once. Accepted: this runs only
+        # after the endpoint was found wrong, where every call was failing anyway.
+        if self._mode != "local_embedded":
+            cfg = resolve_chat_config(_load_config(), ChatScope(self._platform, self._chat_id, self._thread_id)).values
+            self._api_key = _cloud_api_key(cfg)
+            self._api_url = _configured_api_url(cfg, self._mode)
+        try:
+            self._get_client()  # local_embedded: resolves the daemon's URL again
+        except Exception as exc:
+            logger.warning("Hindsight could not reconnect after the endpoint check: %s", exc)
+        new = self._endpoint()
+        if new == old:
+            # A WARNING: this repeats every few failed saves until the config is fixed, and the
+            # failure streak already logs its hourly ERROR.
+            logger.warning(
+                "Hindsight at %s is not a Hindsight API (no version, every save gets 404); the config still "
+                "points there. Saves are kept until it is fixed.",
+                old,
+            )
+            return
+        # The one loud line for the switch, either way it goes: a fixed config or a newly broken one.
+        logger.error("Hindsight at %s is not a Hindsight API (every save got 404); now using %s", old, new)
+        # Runs on the writer thread and queues onto the queue it drains: fine because _retain_queue
+        # is unbounded, so the put never blocks. A maxsize there would deadlock this.
+        self._resend_unsent_retains()
 
     def _atexit_shutdown(self) -> None:
         try:
@@ -1659,12 +1875,10 @@ class HindsightMemoryProvider(MemoryProvider):
         minted at initialize / switch time) and don't pass ``update_mode`` at all — that's the only way the
         resume-overwrite fix (#6654) keeps working on legacy servers.
         """
-        url = self._embedded_url if self._mode == "local_embedded" else None
-        probe_url = str(url) if url else (self._api_url or "")
         if self._append_unsupported:
             return fallback_document_id, None
         stable_id = self._kanban_document_id() or self._session_id
-        if stable_id and _check_api_supports_update_mode_append(probe_url, self._api_key):
+        if stable_id and _check_api_supports_update_mode_append(self._endpoint(), self._api_key):
             return stable_id, "append"
         return fallback_document_id, None
 
@@ -1815,24 +2029,29 @@ class HindsightMemoryProvider(MemoryProvider):
                 ordered.append(bank)
         return ordered
 
-    def _write_to_banks(self, bank_ids: list[str], write: Callable[[str], Any]) -> None:
+    def _write_to_banks(self, bank_ids: list[str], write: Callable[[str], Any]) -> list[str]:
         """Write to the primary bank, then to each extra bank with failures isolated.
 
         A failing primary raises straight away, before any extra bank is touched, so a
         failed retain is reported exactly as on the single-bank path and a retry cannot
         duplicate the item in the extra banks. A failing extra bank is logged and skipped,
-        then left out for the cooldown; it misses the writes made during that time.
+        then left out for the cooldown. Returns the extra banks that missed this write, which
+        the retain writer keeps for a resend (#7038).
         """
         write(bank_ids[0])
+        missed: list[str] = []
         for bank_id in bank_ids[1:]:
             if not self._extra_bank_available("retain", bank_id):
+                missed.append(bank_id)
                 continue
             try:
                 write(bank_id)
             except Exception as exc:
                 self._log_bank_failure("retain", bank_id, exc)
+                missed.append(bank_id)
             else:
                 self._mark_bank_ok("retain", bank_id)
+        return missed
 
     def _extra_bank_available(self, operation: str, bank_id: str) -> bool:
         """False while an extra bank is cooling down after a failed *operation* on it."""
@@ -1900,8 +2119,7 @@ class HindsightMemoryProvider(MemoryProvider):
     def _apply_connection_settings(self, cfg: dict) -> None:
         """Endpoint, bank and mode selectors from *cfg* (env fallbacks where documented)."""
         self._api_key = _cloud_api_key(cfg)
-        default_url = _DEFAULT_LOCAL_URL if self._mode in {"local_embedded", "local_external"} else _DEFAULT_API_URL
-        self._api_url = cfg.get("api_url") or get_secret("HINDSIGHT_API_URL", "") or default_url
+        self._api_url = _configured_api_url(cfg, self._mode)
 
         banks = cfg_get(cfg, "banks", "hermes", default={})
         self._bank_id_template = cfg.get("bank_id_template", "") or ""
@@ -2590,7 +2808,20 @@ class HindsightMemoryProvider(MemoryProvider):
             if retain.retain_async:
                 self._track_retain_ops(resp, bank_id, wait=retain.track_ops and self._prefetch_waits_for_retain)
 
-        self._write_to_banks(retain.bank_ids, _write)
+        if missed := self._write_to_banks(retain.bank_ids, _write):
+            # Each missed extra bank gets its own entry, sent once that bank answers again. Same
+            # operation_id, so a write the bank did get before failing is a replay (#7038). In that
+            # entry the extra bank is bank_ids[0], so a failure raises like a primary's and counts
+            # toward the entry's attempts; _run_retains' held set and cooldown check keep it from
+            # stalling other banks' entries.
+            with self._retain_backlog_lock:
+                self._retain_backlog.extend(
+                    _QueuedRetain(retain.model_copy(update={"bank_ids": [bank_id], "extra_bank": True}))
+                    for bank_id in missed
+                )
+                overflow = self._take_backlog_overflow()
+            if overflow:
+                self._park_retains(overflow, "the retain backlog is full")
         logger.debug("Hindsight %s succeeded", retain.label)
 
     def sync_turn(
@@ -2718,6 +2949,9 @@ class HindsightMemoryProvider(MemoryProvider):
         if (dropped := self._retains_dropped - self._retains_dropped_shown) > 0:
             self._retains_dropped_shown += dropped
             return f"{dropped} earlier save(s) to memory failed and were dropped (see the Hermes log)"
+        if (parked := self._retains_parked - self._retains_parked_shown) > 0:
+            self._retains_parked_shown += parked
+            return f"{parked} save(s) to memory keep failing; kept on disk for the next session (see the Hermes log)"
         with self._retain_backlog_lock:  # the writer pops from it
             waiting = sum(1 for entry in self._retain_backlog if entry.failures)
         if waiting:
@@ -3004,7 +3238,9 @@ class HindsightMemoryProvider(MemoryProvider):
     def _spool_unsent_retains(self) -> None:
         """Write the retains not sent yet (failed, in flight, or still queued) to disk for the
         next session, and say so once (#6915). The one in flight may still land; resending it
-        is a replay for an async retain, and a possible second copy beats a lost turn."""
+        is a replay for an async retain, and a possible second copy beats a lost turn. Async
+        retain operations the server has not settled go along, so the next session still asks
+        the server to retry one that fails after this process is gone (#7038)."""
         with self._retain_backlog_lock:
             self._unsent_spooled.set()
             unsent = [entry.retain for entry in self._retain_backlog]
@@ -3017,23 +3253,63 @@ class HindsightMemoryProvider(MemoryProvider):
             self._retain_queue.task_done()  # taken here instead of by the writer
             if job is not _WRITER_SENTINEL:
                 unsent.append(job)
-        if not unsent:
+        with self._pending_retain_ops_lock:
+            ops = [
+                _UnsettledOp(bank_id=bank_id, operation_id=op_id, retries=retries)
+                for (bank_id, op_id), retries in self._unsettled_retain_ops.items()
+            ]
+            self._unsettled_retain_ops = {}
+        if not unsent and not ops:
             return
-        folder = get_hermes_home().joinpath(*_UNSENT_RETAINS_DIR)
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"{time.time_ns()}-{uuid.uuid4().hex[:8]}.json"
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps([r.model_dump() for r in unsent], ensure_ascii=False), encoding="utf-8")
-            tmp.replace(path)  # a half-written file is never picked up
-        except OSError as exc:
-            logger.warning("Hindsight could not save %d unsent retain(s), they are lost: %s", len(unsent), exc)
+        path = self._write_spool_file(unsent, ops)
+        if path is None or not unsent:
             return
         msg = f"Hindsight: {len(unsent)} memory save(s) not sent yet, will send them next time."
         logger.warning("%s (%s)", msg, path)
         if self._warning_callback is not None:
             with contextlib.suppress(Exception):
                 self._warning_callback(msg)
+
+    def _write_spool_file(self, retains: list[_PendingRetain], ops: list[_UnsettledOp]) -> Path | None:
+        """Write *retains* and unsettled *ops* to one file the next initialize() sends; None when
+        the disk refused it. Owner-only: it holds the user's conversation. Past
+        _UNSENT_RETAINS_FILE_LIMIT files the oldest go, so a long outage stays bounded (#7038)."""
+        folder = get_hermes_home().joinpath(*_UNSENT_RETAINS_DIR)
+        payload = _SpoolFile(retains=retains, unsettled_ops=ops)
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with contextlib.suppress(OSError):
+                folder.chmod(0o700)  # one an older version made with the umask
+            path = folder / f"{time.time_ns()}-{uuid.uuid4().hex[:8]}.json"
+            tmp = path.with_suffix(".tmp")
+            with open(tmp, "w", encoding="utf-8", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+                f.write(payload.model_dump_json())
+            tmp.replace(path)  # a half-written file is never picked up
+        except OSError as exc:
+            logger.warning("Hindsight could not save %d unsent retain(s), they are lost: %s", len(retains), exc)
+            return None
+        # Names start with the write time, so sorted is oldest first. A claimed file (one a session
+        # could not read, kept for inspection) or a .tmp a crash left behind counts only once it has
+        # sat for an hour: a fresh one is being read or written right now. Renaming sets ctime.
+        now = time.time()
+        try:
+            files = sorted(
+                f
+                for f in folder.iterdir()
+                if f.suffix == ".json"
+                or ((".claimed-" in f.name or f.suffix == ".tmp") and now - f.stat().st_ctime > _CLAIMED_FILE_MAX_AGE_S)
+            )
+            excess = files[:-_UNSENT_RETAINS_FILE_LIMIT]
+            for old in excess:
+                old.unlink(missing_ok=True)
+        except OSError as exc:
+            # Another session claimed or sent a file while we looked: the file above is written,
+            # so skip pruning this time rather than fail the save that got us here.
+            logger.debug("Hindsight skipped pruning unsent retains: %s", exc)
+            return path
+        if excess:
+            logger.warning("Hindsight unsent-retains folder is full; deleted the %d oldest file(s)", len(excess))
+        return path
 
     def _resend_unsent_retains(self) -> None:
         """Queue the retains an earlier session could not send before it exited (#6915). Each
@@ -3046,16 +3322,21 @@ class HindsightMemoryProvider(MemoryProvider):
             except OSError:
                 continue  # another session took it
             try:
-                retains = [
-                    _PendingRetain.model_validate(raw) for raw in json.loads(claimed.read_text(encoding="utf-8"))
-                ]
-            # ValueError covers bad JSON and pydantic's ValidationError; TypeError, JSON that is no list.
-            except (OSError, ValueError, TypeError) as exc:
+                raw = json.loads(claimed.read_text(encoding="utf-8"))
+                spooled = _SpoolFile.model_validate({"retains": raw} if isinstance(raw, list) else raw)
+            # ValueError covers bad JSON and pydantic's ValidationError (any JSON of the wrong shape).
+            except (OSError, ValueError) as exc:
                 # Left in place under its claimed name: never retried, but there to inspect.
                 logger.warning("Hindsight could not read unsent retains in %s, skipping them: %s", claimed, exc)
                 continue
-            logger.info("Hindsight: sending %d memory save(s) left over from an earlier session", len(retains))
-            for retain in retains:
+            if spooled.retains:
+                logger.info(
+                    "Hindsight: sending %d memory save(s) left over from an earlier session", len(spooled.retains)
+                )
+            with self._pending_retain_ops_lock:
+                for op in spooled.unsettled_ops:
+                    self._unsettled_retain_ops.setdefault((op.bank_id, op.operation_id), op.retries)
+            for retain in spooled.retains:
                 self._enqueue_retain(retain)
             claimed.unlink(missing_ok=True)  # queued now; a new shutdown spools them again if needed
 
