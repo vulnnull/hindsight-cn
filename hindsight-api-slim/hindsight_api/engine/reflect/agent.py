@@ -814,18 +814,20 @@ async def _run_reflect_agent_inner(
         # counting, cache work. Parallel tools overlap, so this can go negative.
         other_ms = elapsed_ms - total_llm_ms - total_tools_ms
 
-        answer_preview = answer[:100] + "..." if len(answer) > 100 else answer
+        # The query, the answer and the tool queries are the user's words or echo them:
+        # this INFO line carries only their lengths, DEBUG adds the previews (#7428).
         logger.info(
             f"[REFLECT {reflect_id}] {mode} | "
-            f"query='{query[:50]}...' | "
+            f"query_length={len(query)} | "
             f"iterations={iterations} | "
             f"llm=[{llm_summary}] ({total_llm_ms}ms) | "
             f"tools=[{tools_summary}] ({total_tools_ms}ms) | "
             f"other={other_ms}ms | "
             f"tokens=in:{total_input_tokens},out:{total_output_tokens} | "
-            f"answer='{answer_preview}' | "
+            f"answer_length={len(answer)} | "
             f"total={elapsed_ms}ms"
         )
+        logger.debug(f"[REFLECT {reflect_id}] query preview: {query[:50]!r} | answer preview: {answer[:100]!r}")
 
     if on_interrupt is not None:
         # A wall-clock timeout or a cancel ends the run at whatever await it is in; the
@@ -3009,7 +3011,7 @@ def _summarize_tool_query(args: dict[str, Any]) -> str:
     query = args.get("query") or ""
     if not isinstance(query, str):
         query = str(query)
-    return f"'{query[:30]}...'" if len(query) > 30 else f"'{query}'"
+    return f"query_length={len(query)}"
 
 
 def _summarize_input(
@@ -3024,11 +3026,11 @@ def _summarize_input(
     what the tool actually ran with rather than what the model asked for.
     """
     if tool_name == "search_mental_models":
-        query_preview = _summarize_tool_query(args)
+        query_summary = _summarize_tool_query(args)
         max_results = _summarize_tool_int_arg(args, "max_results", default=5)
-        return f"(query={query_preview}, max_results={max_results})"
+        return f"({query_summary}, max_results={max_results})"
     elif tool_name == "search_observations":
-        query_preview = _summarize_tool_query(args)
+        query_summary = _summarize_tool_query(args)
         max_tokens = _summarize_tool_int_arg(
             args,
             "max_tokens",
@@ -3036,9 +3038,9 @@ def _summarize_input(
             minimum=_TOOL_ARG_MIN_TOKENS,
             maximum=ceiling,
         )
-        return f"(query={query_preview}, max_tokens={max_tokens})"
+        return f"({query_summary}, max_tokens={max_tokens})"
     elif tool_name == "recall":
-        query_preview = _summarize_tool_query(args)
+        query_summary = _summarize_tool_query(args)
         max_tokens = _summarize_tool_int_arg(
             args,
             "max_tokens",
@@ -3053,18 +3055,18 @@ def _summarize_input(
             minimum=_TOOL_ARG_MIN_TOKENS,
             maximum=ceiling,
         )
-        return f"(query={query_preview}, max_tokens={max_tokens}, max_chunk_tokens={max_chunk_tokens})"
+        return f"({query_summary}, max_tokens={max_tokens}, max_chunk_tokens={max_chunk_tokens})"
     elif tool_name == "expand":
         memory_ids = _expand_memory_ids(args)
         depth = args.get("depth", "chunk")
         return f"(memory_ids=[{len(memory_ids)} ids], depth={depth})"
     elif tool_name == "done":
         answer = args.get("markdown") or args.get("answer", "")
-        answer_preview = f"'{answer[:30]}...'" if len(answer) > 30 else f"'{answer}'"
         memory_ids = args.get("memory_ids", [])
         mental_model_ids = args.get("mental_model_ids", [])
         observation_ids = args.get("observation_ids", [])
         return (
-            f"(answer={answer_preview}, mem={len(memory_ids)}, mm={len(mental_model_ids)}, obs={len(observation_ids)})"
+            f"(answer_length={len(answer)}, mem={len(memory_ids)}, "
+            f"mm={len(mental_model_ids)}, obs={len(observation_ids)})"
         )
     return str(args)

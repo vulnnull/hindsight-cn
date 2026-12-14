@@ -476,6 +476,57 @@ class TestReflectAgentMocked:
         assert all("[REFLECT engine-id]" in m for m in tagged), tagged
 
     @pytest.mark.asyncio
+    async def test_info_log_carries_lengths_not_the_users_words(self, mock_llm, mock_functions, caplog):
+        """The query, the tool queries and the answer are personal data (#7428)."""
+        mock_functions["search_mental_models_fn"].return_value = {
+            "mental_models": [{"id": "mm-1", "name": "P", "content": "Fresh.", "is_stale": False}]
+        }
+        mock_llm.call_with_tools.side_effect = [
+            self._mm_call(query="knee pain"),
+            LLMToolCallResult(
+                tool_calls=[
+                    LLMToolCall(
+                        id="2",
+                        name="done",
+                        arguments={"answer": "Your knee pain answer.", "mental_model_ids": ["mm-1"]},
+                    )
+                ],
+                finish_reason="tool_calls",
+            ),
+        ]
+
+        async def run(level: int) -> str:
+            caplog.clear()
+            with caplog.at_level(level, logger="hindsight_api.engine.reflect.agent"):
+                await run_reflect_agent(
+                    llm_config=mock_llm,
+                    bank_id="test-bank",
+                    query="my private knee pain question",
+                    bank_profile={"name": "Test", "mission": "Testing"},
+                    has_mental_models=True,
+                    budget="low",
+                    max_iterations=5,
+                    reflect_id="engine-id",
+                    **mock_functions,
+                )
+            return "\n".join(r.getMessage() for r in caplog.records if r.levelno >= level)
+
+        info = await run(logging.INFO)
+        assert "knee" not in info
+        assert "query_length=29" in info
+        assert "answer_length=" in info
+        assert "search_mental_models((query_length=9," in info
+
+        mock_llm.call_with_tools.side_effect = [
+            self._mm_call(),
+            LLMToolCallResult(
+                tool_calls=[LLMToolCall(id="2", name="done", arguments={"answer": "Your knee pain answer."})],
+                finish_reason="tool_calls",
+            ),
+        ]
+        assert "my private knee pain question" in await run(logging.DEBUG)
+
+    @pytest.mark.asyncio
     async def test_stale_mental_model_gets_no_answer_now_guidance(self, mock_llm, mock_functions):
         mock_functions["search_mental_models_fn"].return_value = {
             "mental_models": [{"id": "mm-1", "name": "P", "content": "Old.", "is_stale": True}]

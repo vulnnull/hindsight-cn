@@ -10165,7 +10165,9 @@ class MemoryEngine(MemoryEngineInterface):
         # Log recall start with tags if present (skip if quiet mode for internal operations)
         if not _quiet:
             tags_info = f", tags={tags} ({tags_match})" if tags else ""
-            logger.info(f"[RECALL {recall_id}] Starting recall for query: {query[:50]}...{tags_info}")
+            # The query is the user's words: INFO carries only its length, DEBUG the preview (#7428).
+            logger.info(f"[RECALL {recall_id}] Starting recall, query_length={len(query)}{tags_info}")
+            logger.debug(f"[RECALL {recall_id}] query preview: {query[:50]!r}")
 
         # Create parent span for recall operation
         from ..tracing import get_tracer
@@ -10485,7 +10487,8 @@ class MemoryEngine(MemoryEngineInterface):
         log_buffer = []
         tags_info = f", tags={request.tags}, tags_match={request.tags_match}" if request.tags else ""
         log_buffer.append(
-            f"[RECALL {request.recall_id}] Query: '{request.query[:50]}...' (budget={request.thinking_budget}, max_tokens={request.max_tokens}{tags_info})"
+            f"[RECALL {request.recall_id}] query_length={len(request.query)} "
+            f"(budget={request.thinking_budget}, max_tokens={request.max_tokens}{tags_info})"
         )
 
         # Import tracing utilities
@@ -16723,7 +16726,9 @@ class MemoryEngine(MemoryEngineInterface):
         # one bank started in the same millisecond the same id.
         reflect_id = f"{bank_id[:8]}-{int(time.time() * 1000) % 100000}-{uuid.uuid4().hex[:6]}"  # noqa: TID251
         tags_info = f", tags={tags} ({tags_match})" if tags else ""
-        logger.info(f"[REFLECT {reflect_id}] Starting agentic reflect for query: {query[:50]}...{tags_info}")
+        # The query is the user's words: INFO carries only its length, DEBUG the preview (#7428).
+        logger.info(f"[REFLECT {reflect_id}] Starting agentic reflect, query_length={len(query)}{tags_info}")
+        logger.debug(f"[REFLECT {reflect_id}] query preview: {query[:50]!r}")
 
         # Get bank profile for agent identity
         _mark("validate")
@@ -17063,7 +17068,7 @@ class MemoryEngine(MemoryEngineInterface):
                 total_time = time.perf_counter() - reflect_start
                 _mark("agent")
                 logger.error(
-                    "[REFLECT %s] Wall-clock timeout after %.1fs (limit: %ss) | %s | for query: %.50s...",
+                    "[REFLECT %s] Wall-clock timeout after %.1fs (limit: %ss) | %s | query_length=%d",
                     reflect_id,
                     total_time,
                     wall_timeout,
@@ -17071,7 +17076,7 @@ class MemoryEngine(MemoryEngineInterface):
                         f"{step}={int((at - before) * 1000)}ms"
                         for (_, before), (step, at) in zip(_timeline, _timeline[1:])
                     ),
-                    query,
+                    len(query),
                 )
                 raise TimeoutError(
                     f"Reflect operation timed out after {wall_timeout} seconds. "

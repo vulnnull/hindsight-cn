@@ -493,7 +493,7 @@ def test_summarize_input_never_raises_for_invalid_tool_limit_strings() -> None:
             _LIMITS,
             _CEILING,
         )
-        == "(query='deployment failures', max_tokens=5000)"
+        == "(query_length=19, max_tokens=5000)"
     )
 
     assert (
@@ -503,7 +503,7 @@ def test_summarize_input_never_raises_for_invalid_tool_limit_strings() -> None:
             _LIMITS,
             _CEILING,
         )
-        == "(query='deployment failures', max_tokens=invalid:'bogus', max_chunk_tokens=1000)"
+        == "(query_length=19, max_tokens=invalid:'bogus', max_chunk_tokens=1000)"
     )
 
     assert (
@@ -513,7 +513,7 @@ def test_summarize_input_never_raises_for_invalid_tool_limit_strings() -> None:
             _LIMITS,
             _CEILING,
         )
-        == "(query='deployment failures', max_tokens=invalid:inf)"
+        == "(query_length=19, max_tokens=invalid:inf)"
     )
 
     assert (
@@ -523,7 +523,7 @@ def test_summarize_input_never_raises_for_invalid_tool_limit_strings() -> None:
             _LIMITS,
             _CEILING,
         )
-        == "(query='', max_tokens=5000)"
+        == "(query_length=0, max_tokens=5000)"
     )
 
 
@@ -670,7 +670,7 @@ def test_configured_default_above_the_ceiling_is_honoured() -> None:
     )
     assert (
         _summarize_input("recall", {"query": "q"}, limits, _CEILING)
-        == "(query='q', max_tokens=40000, max_chunk_tokens=1000)"
+        == "(query_length=1, max_tokens=40000, max_chunk_tokens=1000)"
     )
 
 
