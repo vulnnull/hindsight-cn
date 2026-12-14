@@ -49,7 +49,6 @@ from hindsight_api.engine.llm_interface import (
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
 from hindsight_api.engine.llm_transport import build_sdk_timeout, describe_llm_error
-from hindsight_api.engine.llm_wrapper import validate_reply
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
 from hindsight_api.engine.providers.openai_compatible_headers import with_openai_compatible_user_agent
 
@@ -58,8 +57,8 @@ from hindsight_api.engine.providers.openai_compatible_headers import with_openai
 from hindsight_api.engine.providers.openai_compatible_llm import (
     _ensure_json_word_in_user_message,
     _raise_provider_quota_defer,
-    _strip_code_fences,
     _strip_reasoning_tags,
+    parse_json_reply,
     record_retried_attempt,
 )
 from hindsight_api.engine.remote_retry import jittered_backoff
@@ -551,8 +550,9 @@ class OpenAIResponsesLLM(LLMInterface):
             content = _strip_reasoning_tags(_reply_text(response))
 
             if response_format is not None:
-                json_data = json.loads(_strip_code_fences(content))
-                result: Any = json_data if skip_validation else validate_reply(response_format, json_data)
+                # _raise_if_incomplete above already failed a cut-off reply, so this one is whole
+                # and a small slip in it is repaired rather than retried (#7231).
+                result: Any = parse_json_reply(content, response_format, skip_validation=skip_validation)
             else:
                 result = content
 

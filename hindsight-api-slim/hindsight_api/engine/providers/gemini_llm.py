@@ -27,9 +27,8 @@ from hindsight_api.engine.llm_interface import (
     ProviderContentPolicyError,
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
-from hindsight_api.engine.llm_wrapper import parse_llm_json, validate_reply
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
-from hindsight_api.engine.providers.openai_compatible_llm import record_retried_attempt
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.providers.tools_via_schema import SchemaFormat
 from hindsight_api.engine.remote_retry import jittered_backoff
 from hindsight_api.engine.response_models import (
@@ -538,13 +537,21 @@ class GeminiLLM(LLMInterface):
                             f"Gemini returned empty response after {max_retries + 1} attempts (reason: {block_reason})"
                         )
 
-                # Parse structured output if requested
+                finish_reason = None
+                if hasattr(response, "candidates") and response.candidates:
+                    if hasattr(response.candidates[0], "finish_reason"):
+                        finish_reason = str(response.candidates[0].finish_reason)
+
+                # Parse structured output if requested. A small slip is repaired rather than
+                # retried, but a reply cut at MAX_TOKENS is parsed strictly: repairing it would
+                # close its brackets and return the cut-off half as a whole reply (#7231).
                 if response_format is not None:
-                    json_data = parse_llm_json(content)
-                    if skip_validation:
-                        result = json_data
-                    else:
-                        result = validate_reply(response_format, json_data)
+                    result = parse_json_reply(
+                        content,
+                        response_format,
+                        skip_validation=skip_validation,
+                        complete=not (finish_reason and "MAX_TOKENS" in finish_reason),
+                    )
                 else:
                     result = content
 
@@ -584,11 +591,6 @@ class GeminiLLM(LLMInterface):
 
                 # Record trace span
                 from hindsight_api.tracing import get_span_recorder
-
-                finish_reason = None
-                if hasattr(response, "candidates") and response.candidates:
-                    if hasattr(response.candidates[0], "finish_reason"):
-                        finish_reason = str(response.candidates[0].finish_reason)
 
                 # Surface silent truncation. A non-empty response that stopped on
                 # MAX_TOKENS was cut off (often mid-word) yet still returns as a

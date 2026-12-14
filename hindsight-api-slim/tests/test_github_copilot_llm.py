@@ -255,6 +255,24 @@ async def test_structured_call_asks_for_the_schema_in_the_prompt(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_trailing_comma_is_repaired_without_a_retry(monkeypatch):
+    """#7231: a small slip is repaired and validated, not paid for with another session."""
+    provider, client = _provider(monkeypatch, [_assistant_event('{"answer": "captured",}'), _usage_event()])
+
+    result = (
+        await provider.call(
+            messages=[{"role": "user", "content": "Return an answer."}],
+            response_format=_StructuredAnswer,
+            max_retries=2,
+            initial_backoff=0,
+        )
+    ).content
+
+    assert result == _StructuredAnswer(answer="captured")
+    assert client.create_count == 1
+
+
+@pytest.mark.asyncio
 async def test_schema_format_reply_is_returned_as_the_dict(monkeypatch):
     """A tool turn's schema (``tools_via_schema.schema_format``) is asked for in the prompt."""
     tools = [

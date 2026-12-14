@@ -1592,6 +1592,20 @@ async def test_structured_output_keeps_a_fence_marker_inside_a_json_value(tmp_pa
     assert result.answer == "wrap it in ```json fences"
 
 
+async def test_a_trailing_comma_is_repaired_without_a_retry(tmp_path, monkeypatch):
+    """#7231: a small slip is repaired and validated, not paid for with another request."""
+    llm = _make_llm(tmp_path, monkeypatch, replies=[_ok_reply('{"answer": "42",}')])
+
+    result = (
+        await llm.call(
+            messages=[{"role": "user", "content": "hi"}], response_format=_Answer, max_retries=2, initial_backoff=0
+        )
+    ).content
+
+    assert result == _Answer(answer="42")
+    assert len(llm._client.calls) == 1
+
+
 async def test_a_tool_turn_schema_is_sent_as_the_strict_response_format(tmp_path, monkeypatch):
     """Reflect's tool turns go through ``call`` with a raw JSON schema; no tools are sent."""
     schema = {

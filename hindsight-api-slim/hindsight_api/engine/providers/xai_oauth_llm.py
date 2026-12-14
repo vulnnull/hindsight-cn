@@ -62,8 +62,7 @@ from hindsight_api.engine.cache_affinity import XAI_CONV_ID_HEADER, cache_affini
 from hindsight_api.engine.llm_interface import LLMInterface, ProviderContentPolicyError
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
 from hindsight_api.engine.llm_transport import build_aiohttp_timeout
-from hindsight_api.engine.llm_wrapper import validate_reply
-from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.providers.xai_oauth_auth import (
     DEFAULT_REFRESH_SKEW_SECONDS,
     LOGIN_COMMAND,
@@ -761,7 +760,14 @@ class XaiOAuthLLM(LLMInterface):
 
                 if response_format is not None:
                     try:
-                        json_data = json.loads(_strip_code_fences(content))
+                        # A small slip is repaired rather than retried (#7231); a reply the
+                        # token cap cut ("length") is parsed strictly, never repaired.
+                        result = parse_json_reply(
+                            content,
+                            response_format,
+                            skip_validation=skip_validation,
+                            complete=completion_content.finish_reason != "length",
+                        )
                     except json.JSONDecodeError as json_err:
                         logger.warning(
                             "xai-oauth JSON parse error (attempt %d/%d, scope=%s, %d chars): %s",
@@ -784,7 +790,6 @@ class XaiOAuthLLM(LLMInterface):
                             last_exception = json_err
                             continue
                         raise
-                    result = json_data if skip_validation else validate_reply(response_format, json_data)
                 else:
                     result = content
 

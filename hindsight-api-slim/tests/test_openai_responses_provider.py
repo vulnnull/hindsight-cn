@@ -392,3 +392,23 @@ async def test_call_omits_the_reasoning_object_when_no_effort_is_configured():
     kwargs = create.await_args.kwargs
     assert "reasoning" not in kwargs
     assert "temperature" not in kwargs
+
+
+class _Facts(BaseModel):
+    facts: list[str]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw", "facts"),
+    [('{"facts": ["alpha",]}', ["alpha"]), ('{"facts": ["row one\nrow two"]}', ["row one\nrow two"])],
+    ids=["trailing-comma", "raw-newline"],
+)
+async def test_a_small_json_slip_is_repaired_without_a_retry(raw, facts):
+    """#7231: the slips from the issue are repaired and validated, not paid for with a retry."""
+    llm = _make_llm()
+    create = _mock_create(llm, _fake_response(output_text=raw))
+    with patch("hindsight_api.engine.providers.openai_responses_llm.get_metrics_collector"):
+        result = await llm.call(messages=[{"role": "user", "content": "hi"}], response_format=_Facts, max_retries=2)
+    assert result.content == _Facts(facts=facts)
+    assert create.await_count == 1

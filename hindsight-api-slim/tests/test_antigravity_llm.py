@@ -140,6 +140,15 @@ async def test_structured_output_wins_over_a_reply_that_repeats_the_json():
 
 
 @pytest.mark.asyncio
+async def test_a_trailing_comma_is_repaired_without_a_retry():
+    """#7231: a reply with a small slip (and no structured_output) is repaired, not re-run."""
+    spawned = _Spawned()
+    result = await _call(_stream('{"answer": "42",}'), response_format=_Answer, spawned=spawned, max_retries=2)
+    assert result.content == _Answer(answer="42")
+    assert len(spawned.procs) == 1
+
+
+@pytest.mark.asyncio
 async def test_error_result_raises():
     with pytest.raises(RuntimeError, match="quota exceeded"):
         await _call(_stream("", status="ERROR", error="quota exceeded"), spawned=_Spawned())

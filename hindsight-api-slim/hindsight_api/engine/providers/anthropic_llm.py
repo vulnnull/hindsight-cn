@@ -23,9 +23,8 @@ from hindsight_api.engine.llm_interface import (
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
 from hindsight_api.engine.llm_transport import build_sdk_timeout, describe_llm_error
-from hindsight_api.engine.llm_wrapper import validate_reply
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
-from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.remote_retry import jittered_backoff
 from hindsight_api.engine.response_models import (
     BatchRequest,
@@ -46,6 +45,8 @@ logger = logging.getLogger(__name__)
 
 
 _REFUSAL_STOP_REASONS = ("refusal", "content_filter")
+# Stop reasons of a reply the model wrote to its end; only those get their JSON repaired.
+_FINISHED_STOP_REASONS = ("end_turn", "stop_sequence")
 
 
 def _rejects_output_format(error: Exception) -> bool:
@@ -448,13 +449,15 @@ class AnthropicLLM(LLMInterface):
                 if response_format is not None:
                     # Models may wrap JSON in markdown code blocks. The shared stripper only
                     # treats a fence on its own line as one, so a code block inside a JSON
-                    # string value is not mistaken for the reply (#6640).
-                    json_data = json.loads(_strip_code_fences(content))
-
-                    if skip_validation:
-                        result = json_data
-                    else:
-                        result = validate_reply(response_format, json_data)
+                    # string value is not mistaken for the reply (#6640). A small slip in a
+                    # finished reply is repaired rather than retried (#7231); a reply that hit
+                    # max_tokens is not, since repair would return its cut-off half as whole.
+                    result = parse_json_reply(
+                        content,
+                        response_format,
+                        skip_validation=skip_validation,
+                        complete=getattr(response, "stop_reason", None) in _FINISHED_STOP_REASONS,
+                    )
                 else:
                     result = content
 

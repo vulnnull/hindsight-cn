@@ -27,8 +27,7 @@ from hindsight_api.engine.llm_interface import (
     ProviderRateLimitResetError,
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
-from hindsight_api.engine.llm_wrapper import parse_llm_json, validate_reply
-from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.response_models import TokenUsage
 from hindsight_api.engine.structured_output import provider_json_schema
 from hindsight_api.metrics import get_metrics_collector
@@ -500,9 +499,14 @@ class ClaudeCodeLLM(LLMInterface):
                 if response_format is not None:
                     # Models may wrap JSON in markdown; the shared helper strips
                     # fences line-based, so a JSON value that itself contains the
-                    # text "```json" is no longer truncated (#4819).
+                    # text "```json" is no longer truncated (#4819). It also repairs a
+                    # small slip before any retry: a quotation copied verbatim leaves an
+                    # unescaped inner '"' that every retry reproduces (#5472), and until
+                    # #7231 the repair waited for the retry budget to run out. We only get
+                    # here after the CLI's ResultMessage arrived without an error, so the
+                    # body is complete and safe to repair.
                     try:
-                        json_data = json.loads(_strip_code_fences(full_text))
+                        result = parse_json_reply(full_text, response_format, skip_validation=skip_validation)
                     except json.JSONDecodeError as e:
                         logger.warning(f"Claude Code JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {e}")
                         if attempt < max_retries:
@@ -518,18 +522,7 @@ class ClaudeCodeLLM(LLMInterface):
                             await asyncio.sleep(backoff)
                             last_exception = e
                             continue
-                        # Retry budget spent: structural repair as a last resort, as
-                        # openai_compatible_llm.py does since #3935. A quotation copied
-                        # verbatim leaves an unescaped inner '"' that every retry
-                        # reproduces (#5472). We only get here after the CLI's
-                        # ResultMessage arrived without an error, so the body is complete.
-                        # Raises JSONDecodeError again if unrecoverable.
-                        json_data = parse_llm_json(full_text)
-
-                    if skip_validation:
-                        result = json_data
-                    else:
-                        result = validate_reply(response_format, json_data)
+                        raise
                 else:
                     result = full_text
 

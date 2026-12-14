@@ -3,9 +3,9 @@ Malformed-JSON recovery on the LiteLLM provider parse path (#2547/#2544).
 
 When a structured-output response is malformed JSON (``json.loads`` cannot parse
 it at all — trailing commas, unterminated strings, invalid ``\\escape``), the
-provider prefers a clean re-roll first and only falls back to a structural
-``json_repair`` pass once the retry budget is exhausted. Unrecoverable output
-still fails loudly through the existing retry ladder.
+provider repairs it before paying for a retry (#7231; until then the repair
+waited for the retry budget to run out). Output the repair cannot save still
+gets its fresh generation, and fails loudly once the ladder is spent.
 """
 
 from unittest.mock import MagicMock
@@ -40,15 +40,15 @@ def _make_response(content: str) -> MagicMock:
     return response
 
 
-async def test_malformed_json_repaired_after_retries_exhausted(monkeypatch):
-    """Persistently malformed JSON: retry ladder runs, then repair rescues it."""
+async def test_a_trailing_comma_is_repaired_without_a_retry(monkeypatch):
+    """#7231: the slip is repaired on the first reply and still validated, not re-rolled."""
     provider = _make_provider()
     calls = 0
 
     async def _fake(**kwargs):
         nonlocal calls
         calls += 1
-        return _make_response('{"a": 1,}')  # trailing comma — never valid
+        return _make_response('{"a": 1,}')
 
     monkeypatch.setattr(provider, "_acompletion", _fake)
 
@@ -56,22 +56,20 @@ async def test_malformed_json_repaired_after_retries_exhausted(monkeypatch):
         await provider.call(
             messages=[{"role": "user", "content": "hi"}],
             response_format=_Facts,
-            skip_validation=True,
             max_retries=1,
             initial_backoff=0.01,
             max_backoff=0.01,
         )
     ).content
 
-    # A clean re-roll is preferred first: attempt 0 raises, attempt 1 repairs.
-    assert calls == 2
-    assert result == {"a": 1}
+    assert calls == 1
+    assert result == _Facts(a=1)
 
 
-async def test_clean_reroll_preferred_over_repair(monkeypatch):
-    """A malformed first response is retried; a valid re-roll wins (no repair)."""
+async def test_unrecoverable_reply_gets_a_fresh_generation(monkeypatch):
+    """A reply the repair cannot save is retried, and the valid re-roll wins."""
     provider = _make_provider()
-    responses = [_make_response('{"a": 1,}'), _make_response('{"a": 2}')]
+    responses = [_make_response("not json at all !!!"), _make_response('{"a": 2}')]
 
     async def _fake(**kwargs):
         return responses.pop(0)
@@ -89,7 +87,7 @@ async def test_clean_reroll_preferred_over_repair(monkeypatch):
         )
     ).content
 
-    assert result == {"a": 2}  # the clean re-roll, not a repair of the first
+    assert result == {"a": 2}
 
 
 async def test_unrecoverable_json_raises_after_retries(monkeypatch):

@@ -44,7 +44,7 @@ from hindsight_api.engine.llm_interface import (
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
 from hindsight_api.engine.llm_transport import build_aiohttp_timeout
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
-from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.providers.openai_responses_llm import _reply_message_index, _to_responses_content
 from hindsight_api.engine.providers.tools_via_schema import with_schema_on_turn
 from hindsight_api.engine.response_models import TokenUsage
@@ -52,7 +52,6 @@ from hindsight_api.engine.structured_output import provider_json_schema, strict_
 from hindsight_api.metrics import get_metrics_collector
 from hindsight_api.worker.stage import set_stage
 
-from ..llm_wrapper import validate_reply
 from ..response_models import LLMCallResult
 from .codex_auth import (
     _CODEX_CLIENT_ID,
@@ -82,46 +81,6 @@ logger = logging.getLogger(__name__)
 # Use a neutral version because Hindsight must not claim a specific Codex release.
 _CODEX_ORIGINATOR = "codex_cli_rs"
 _CODEX_USER_AGENT = "codex_cli_rs/0.0.0 (Hindsight)"
-
-# Valid JSON string escape characters (the char that may follow a backslash).
-_VALID_JSON_ESCAPE_CHARS = set('"\\/bfnrtu')
-
-
-def _repair_invalid_json_escapes(text: str) -> str:
-    """Best-effort repair of invalid ``\\escape`` sequences in a JSON string.
-
-    Escape-heavy content (code, serial/CLI commands, Windows paths, regexes)
-    makes weaker models emit backslashes that aren't valid JSON escapes (e.g.
-    ``\\d``, ``\\s``, ``C:\\Users``), so ``json.loads`` fails deterministically
-    and every retry re-fails the same way (issue #2504). This doubles any
-    backslash that isn't part of a valid escape so the payload parses. It is a
-    lenient fallback only — the strict_schema ``text.format`` path is the real fix.
-    """
-    result: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "\\" and i + 1 < n:
-            nxt = text[i + 1]
-            if nxt in _VALID_JSON_ESCAPE_CHARS:
-                # Preserve the valid escape (both chars) verbatim.
-                result.append(ch)
-                result.append(nxt)
-                i += 2
-                continue
-            # Invalid escape: escape the lone backslash so JSON parses.
-            result.append("\\\\")
-            i += 1
-            continue
-        if ch == "\\" and i + 1 == n:
-            # Trailing lone backslash — escape it.
-            result.append("\\\\")
-            i += 1
-            continue
-        result.append(ch)
-        i += 1
-    return "".join(result)
 
 
 def _prompt_cache_key(messages: Any) -> str:
@@ -321,6 +280,8 @@ class _CodexStreamReply:
     text: str
     # None when the stream ended without a ``response.completed`` usage block.
     usage: TokenUsage | None
+    # True when the stream ended on ``response.incomplete`` (e.g. the token cap): its text is cut off.
+    incomplete: bool = False
 
 
 class CodexLLM(LLMInterface):
@@ -737,38 +698,32 @@ class CodexLLM(LLMInterface):
                     # Models may wrap JSON in markdown; the shared helper strips
                     # fences line-based, so a JSON value that itself contains the
                     # text "```json" is no longer truncated (#4819).
-                    clean_content = _strip_code_fences(content)
-
+                    #
+                    # Small slips are repaired before burning a retry (#7231). Escape-heavy
+                    # content (``\d``, ``C:\Users``) deterministically re-fails every retry
+                    # (#2504); a codex-only invalid-escape fixer handled that before the shared
+                    # repair, which covers it, took over. A stream that ended on
+                    # ``response.incomplete`` (token cap) is parsed strictly, never repaired.
                     try:
-                        json_data = json.loads(clean_content)
+                        result = parse_json_reply(
+                            content, response_format, skip_validation=skip_validation, complete=not reply.incomplete
+                        )
                     except json.JSONDecodeError as e:
-                        # Escape-heavy content deterministically re-fails every
-                        # retry (issue #2504). Try a lenient invalid-escape repair
-                        # before burning a retry / re-raising.
-                        try:
-                            json_data = json.loads(_repair_invalid_json_escapes(clean_content))
-                            logger.info("Codex JSON parsed after repairing invalid escape sequences")
-                        except json.JSONDecodeError:
-                            logger.warning(f"Codex JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {e}")
-                            if attempt < max_retries:
-                                record_retried_attempt(
-                                    provider=self.provider,
-                                    model=self.model,
-                                    scope=scope,
-                                    messages=messages,
-                                    error=e,
-                                    started=attempt_started,
-                                )
-                                backoff = min(initial_backoff * (2**attempt), max_backoff)
-                                await asyncio.sleep(backoff)
-                                attempt += 1
-                                continue
-                            raise
-
-                    if skip_validation:
-                        result = json_data
-                    else:
-                        result = validate_reply(response_format, json_data)
+                        logger.warning(f"Codex JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {e}")
+                        if attempt < max_retries:
+                            record_retried_attempt(
+                                provider=self.provider,
+                                model=self.model,
+                                scope=scope,
+                                messages=messages,
+                                error=e,
+                                started=attempt_started,
+                            )
+                            backoff = min(initial_backoff * (2**attempt), max_backoff)
+                            await asyncio.sleep(backoff)
+                            attempt += 1
+                            continue
+                        raise
                 else:
                     result = content
 
@@ -1003,6 +958,7 @@ class CodexLLM(LLMInterface):
         streamed: set[Any] = set()
         phases: dict[Any, str] = {}
         usage: TokenUsage | None = None
+        incomplete = False
         event_type = None
         reply_chars = 0
 
@@ -1024,6 +980,7 @@ class CodexLLM(LLMInterface):
                     data = json.loads(data_str)
                     _raise_on_sse_failure(event_type, data)
                     _raise_on_content_filter(event_type, data)
+                    incomplete = incomplete or event_type == "response.incomplete"
                     usage = _usage_from_completed_event(event_type, data) or usage
 
                     if (
@@ -1065,10 +1022,10 @@ class CodexLLM(LLMInterface):
                     pass
 
         if not texts:
-            return _CodexStreamReply(text="", usage=usage)
+            return _CodexStreamReply(text="", usage=usage, incomplete=incomplete)
         keys = list(texts)
         reply_key = keys[_reply_message_index([phases.get(key) for key in keys])]
-        return _CodexStreamReply(text=texts[reply_key], usage=usage)
+        return _CodexStreamReply(text=texts[reply_key], usage=usage, incomplete=incomplete)
 
     async def cleanup(self) -> None:
         """Clean up HTTP sessions."""
