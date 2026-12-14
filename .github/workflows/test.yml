@@ -2467,7 +2467,9 @@ jobs:
 
     - name: Run Python client tests
       working-directory: ./hindsight-clients/python
-      run: uv run pytest tests -v
+      # 960s, above pyproject's 300s: the server retries a busy (429) CI LLM for about
+      # 10 minutes, and the client waits 900s (#7333, #7344).
+      run: uv run pytest tests -v --timeout 960
 
     - name: Show API server logs
       if: always()
@@ -2809,8 +2811,9 @@ jobs:
       working-directory: ./hindsight-clients/python
       # -n0 overrides the "-n auto" default in pyproject.toml. Oracle's
       # row-level locking deadlocks (ORA-00060) under concurrent retain
-      # cleanup — same reason test-api-oracle runs sequentially.
-      run: uv run pytest tests -v -n0
+      # cleanup — same reason test-api-oracle runs sequentially. --timeout 960: see
+      # test-python-client (#7333, #7344).
+      run: uv run pytest tests -v -n0 --timeout 960
 
     - name: Show API server logs
       if: always()
@@ -5461,6 +5464,14 @@ jobs:
     - name: Run unit tests
       working-directory: ./hindsight-all
       run: uv run pytest tests/ -v
+
+    - name: Show embedded daemon logs
+      if: failure()
+      run: |
+        for f in $(find ~/.hindsight -name '*.log' 2>/dev/null); do
+          echo "=== $f ==="
+          tail -n 200 "$f"
+        done
 
   test-doc-examples:
     needs: [detect-changes]

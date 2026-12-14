@@ -46,7 +46,8 @@ log_cli_format = "%(asctime)s %(levelname)s %(message)s"
 log_cli_date_format = "%Y-%m-%d %H:%M:%S"
 # 300s, not 120s: CI's shared inference endpoint answers HTTP 429 under load, and the server's
 # configured LLM retries (8, backoff from 2s) can legitimately spend minutes on one retain,
-# so a lower per-test budget times out a healthy run (#6393). Matches the client's HTTP timeout.
+# so a lower per-test budget times out a healthy run (#6393). CI passes --timeout 960 on top:
+# since #7151 the server retries a busy LLM for ~10 min and the tests' client waits 900s.
 addopts = "--timeout 300 -n auto --durations=10 -v"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
