@@ -274,6 +274,9 @@ describe("retain queue idempotent replay", () => {
     const api = makeApi(queuePath, 1_000);
     const service = api.service();
     await service.start();
+    // The start probe retries an unanswered /version (1 s apart) before it
+    // gives up; run those timers before the turn waits on init.
+    await vi.advanceTimersByTimeAsync(5_000);
 
     server.failRetains(1);
     const { event, ctx } = conversation("Remember this while /version is down.", "integration");

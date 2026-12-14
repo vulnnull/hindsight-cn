@@ -98,7 +98,8 @@ let usingExternalApi = false; // Track if using external API (skip daemon manage
 // retain falls back to a per-turn document id so prior turns aren't silently
 // overwritten or rejected by text-disabled deployments.
 let supportsUpdateModeAppend = false;
-let appendCapabilityProbed = false;
+// "unanswered": every probe so far failed to reach the server (#7066).
+let appendCapabilityState: "unprobed" | "unanswered" | "answered" = "unprobed";
 const MIN_VERSION_FOR_UPDATE_MODE_APPEND = "0.5.0";
 
 /** Whether retain is currently using session-scoped documents + `update_mode: 'append'`. */
@@ -2025,52 +2026,89 @@ export function createAsyncRetainOperationId(): string {
 }
 
 /**
- * Probe `<apiUrl>/version` once at service.start to learn the running
- * Hindsight API capabilities. Returns `null` (treated as "no append support")
- * if the endpoint is unreachable or returns malformed payload — conservative
- * fallback path is the right call when we can't be sure.
+ * What a `<apiUrl>/version` probe learned. `answered` is false when the server
+ * gave no answer (network error, timeout, 5xx): that says nothing about its
+ * capabilities, unlike a 4xx or a payload without `api_version`, which mean a
+ * legacy server. `failure` says why `capabilities` is null.
+ */
+interface HindsightApiCapabilityProbe {
+  capabilities: HindsightApiCapabilities | null;
+  answered: boolean;
+  failure?: string;
+}
+
+const CAPABILITY_PROBE_RETRY_DELAY_MS = 1000;
+
+/**
+ * Probe `<apiUrl>/version` to learn the running Hindsight API capabilities.
+ * `capabilities` is `null` (treated as "no append support") when the endpoint
+ * is unreachable or returns a malformed payload — the conservative fallback is
+ * the right call when we can't be sure.
+ *
+ * Only a missing answer is retried, up to `attempts` tries: a 4xx or a parsed
+ * payload is the server's answer. The (re)connect callers pass 3, like the
+ * health check before them, because one blip there used to leave append off
+ * until restart (#7066). The per-retain and queue-flush callers keep 1: they
+ * run again on the next turn or timer, and retries would stall a turn.
  */
 async function fetchHindsightApiCapabilities(
   apiUrl: string,
   apiToken?: string | null,
-  serviceSignal?: globalThis.AbortSignal
-): Promise<HindsightApiCapabilities | null> {
+  serviceSignal?: globalThis.AbortSignal,
+  attempts = 1
+): Promise<HindsightApiCapabilityProbe> {
   const versionUrl = `${apiUrl.replace(/\/$/, "")}/version`;
-  try {
-    const headers: Record<string, string> = { "User-Agent": USER_AGENT };
-    if (apiToken) headers["Authorization"] = `Bearer ${apiToken}`;
-    const timeoutSignal = AbortSignal.timeout(5000);
-    const response = await fetch(versionUrl, {
-      signal: serviceSignal ? AbortSignal.any([serviceSignal, timeoutSignal]) : timeoutSignal,
-      headers,
-    });
-    if (!response.ok) {
-      debug(`[Hindsight] /version returned HTTP ${response.status}; assuming legacy`);
-      return null;
+  let failure = "aborted";
+  for (let attempt = 1; attempt <= attempts && !serviceSignal?.aborted; attempt++) {
+    if (attempt > 1) {
+      debug(`[Hindsight] /version probe failed (${failure}), retrying...`);
+      await new Promise((resolve) => setTimeout(resolve, CAPABILITY_PROBE_RETRY_DELAY_MS));
+      if (serviceSignal?.aborted) break;
     }
-    const data = await response.json();
-    const capabilities = parseHindsightApiCapabilities(data);
-    if (!capabilities) {
-      debug(`[Hindsight] /version payload missing api_version; assuming legacy`);
+    try {
+      const headers: Record<string, string> = { "User-Agent": USER_AGENT };
+      if (apiToken) headers["Authorization"] = `Bearer ${apiToken}`;
+      const timeoutSignal = AbortSignal.timeout(5000);
+      const response = await fetch(versionUrl, {
+        signal: serviceSignal ? AbortSignal.any([serviceSignal, timeoutSignal]) : timeoutSignal,
+        headers,
+      });
+      if (!response.ok) {
+        failure = `HTTP ${response.status}`;
+        if (response.status >= 500) continue;
+        debug(`[Hindsight] /version returned ${failure}; assuming legacy`);
+        return { capabilities: null, answered: true, failure };
+      }
+      const capabilities = parseHindsightApiCapabilities(await response.json());
+      if (!capabilities) {
+        debug(`[Hindsight] /version payload missing api_version; assuming legacy`);
+        return { capabilities: null, answered: true, failure: "no api_version in payload" };
+      }
+      return { capabilities, answered: true };
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
     }
-    return capabilities;
-  } catch (error) {
-    debug(`[Hindsight] /version probe failed: ${String(error)}; assuming legacy`);
-    return null;
   }
+  debug(`[Hindsight] /version probe got no answer: ${failure}`);
+  return { capabilities: null, answered: false, failure };
 }
 
+/**
+ * Re-read `/version` and return the async-retain operation-id capability. The
+ * same answer updates append support too (see `detectAppendCapability`): this
+ * runs before a retain while the capability is unknown and on queue flushes,
+ * which is how a start probe that got no answer recovers without a restart.
+ * It used to update the operation-id flag only, so append stayed off (#7066).
+ */
 export async function refreshAsyncRetainOperationIdCapability(
   apiUrl: string,
   apiToken?: string | null,
   expectedGeneration = serviceGeneration,
   signal: globalThis.AbortSignal | undefined = serviceAbortController?.signal
 ): Promise<AsyncRetainOperationIdCapability> {
-  const capabilities = await fetchHindsightApiCapabilities(apiUrl, apiToken, signal);
-  const capability = asyncRetainOperationIdCapabilityFromCapabilities(capabilities);
+  await detectAppendCapability(apiUrl, apiToken, expectedGeneration, signal, 1);
   if (expectedGeneration !== serviceGeneration || signal?.aborted) return "unknown";
-  asyncRetainOperationIdCapability = capability;
-  return capability;
+  return asyncRetainOperationIdCapability;
 }
 
 async function refreshQueueOperationIdCapability(
@@ -2107,38 +2145,55 @@ async function refreshQueueOperationIdCapability(
  * daemon. It used to hang off the `checkExternalApiHealth` call sites only,
  * which is why local-daemon mode never probed at all and silently retained
  * with per-turn document ids. (#3686)
+ *
+ * A probe that got no answer leaves append as it was: it says nothing about
+ * the server, and the operation-id flag it leaves "unknown" makes the next
+ * retain probe again. It used to count as "older than 0.5.0", which pinned
+ * append off until restart after one blip at start (#7066).
  */
 async function detectAppendCapability(
   apiUrl: string,
   apiToken?: string | null,
   expectedGeneration = serviceGeneration,
-  signal: globalThis.AbortSignal | undefined = serviceAbortController?.signal
+  signal: globalThis.AbortSignal | undefined = serviceAbortController?.signal,
+  attempts = 3
 ): Promise<void> {
-  const capabilities = await fetchHindsightApiCapabilities(apiUrl, apiToken, signal);
+  const probe = await fetchHindsightApiCapabilities(apiUrl, apiToken, signal, attempts);
   if (expectedGeneration !== serviceGeneration || signal?.aborted) return;
-  const supported = supportsAppendFromCapabilities(capabilities);
+  const { capabilities } = probe;
   asyncRetainOperationIdCapability = asyncRetainOperationIdCapabilityFromCapabilities(capabilities);
-  const transitionedToUnsupported = supportsUpdateModeAppend && !supported;
-  const firstProbe = !appendCapabilityProbed;
-  appendCapabilityProbed = true;
-  supportsUpdateModeAppend = supported;
-  if (supported && capabilities) {
-    debug(
-      `[Hindsight] API version ${capabilities.version} supports update_mode=append with stored document text`
+  if (!probe.answered) {
+    if (appendCapabilityState !== "unprobed") return;
+    appendCapabilityState = "unanswered";
+    log.warn(
+      `[Hindsight] ⚠️  API at ${apiUrl} did not answer /version (${probe.failure}). ` +
+        `Retaining with per-turn document ids until it does; the next retain asks again.`
     );
     return;
   }
-  // Warn on the first probe when unsupported, and on any transition from
+  const supported = supportsAppendFromCapabilities(capabilities);
+  const transitionedToUnsupported = supportsUpdateModeAppend && !supported;
+  const firstAnswer = appendCapabilityState !== "answered";
+  const recovered = appendCapabilityState === "unanswered";
+  appendCapabilityState = "answered";
+  supportsUpdateModeAppend = supported;
+  if (supported && capabilities) {
+    const message = `API version ${capabilities.version} supports update_mode=append with stored document text`;
+    if (recovered) log.info(`/version answered: ${message}`);
+    else debug(`[Hindsight] ${message}`);
+    return;
+  }
+  // Warn on the first answer when unsupported, and on any transition from
   // supported -> unsupported. Stay silent on subsequent re-probes that
   // confirm the same unsupported state.
-  if (!firstProbe && !transitionedToUnsupported) return;
-  const version = capabilities?.version ?? null;
+  if (!firstAnswer && !transitionedToUnsupported) return;
   const reason =
-    capabilities !== null &&
-    meetsMinimumVersion(capabilities.version, MIN_VERSION_FOR_UPDATE_MODE_APPEND) &&
-    !capabilities.storeDocumentText
-      ? `reports version "${capabilities.version}" but has features.store_document_text disabled`
-      : `reports version "${version ?? "unknown"}", which is older than ${MIN_VERSION_FOR_UPDATE_MODE_APPEND}`;
+    capabilities === null
+      ? `gave no version (${probe.failure}), so it is treated as older than ${MIN_VERSION_FOR_UPDATE_MODE_APPEND}`
+      : meetsMinimumVersion(capabilities.version, MIN_VERSION_FOR_UPDATE_MODE_APPEND) &&
+          !capabilities.storeDocumentText
+        ? `reports version "${capabilities.version}" but has features.store_document_text disabled`
+        : `reports version "${capabilities.version}", which is older than ${MIN_VERSION_FOR_UPDATE_MODE_APPEND}`;
   log.warn(
     `[Hindsight] ⚠️  API at ${apiUrl} ${reason}. ` +
       `Falling back to per-turn document ids — each retain becomes its own document instead of accumulating into one per-session document. ` +
@@ -3425,6 +3480,20 @@ ${memoriesFormatted}
         // Get client configured for this context's bank (async to handle mission setup)
         const client = await clientGlobal.getClientForContext(resolvedCtxForRetain);
         if (!retainLifecycleIsCurrent()) return;
+
+        // Use the cached capability, and only pay for a /version round trip while
+        // it is still unknown. Probing on every retain would put an extra
+        // request in front of every turn, and the answer changes at most once
+        // per server restart — the queue flush re-probes on its own timer.
+        // The probe also refreshes append support, so it runs before the request
+        // is built: once a start probe that got no answer is answered here, this
+        // turn already goes to the session document (#7066). No client means
+        // the API is down and the turn is queued, so there is nothing to ask.
+        const retainOperationIdCapability =
+          client && asyncRetainOperationIdCapability === "unknown"
+            ? await refreshQueueOperationIdCapability(retainGeneration, retainSignal)
+            : asyncRetainOperationIdCapability;
+        if (!retainLifecycleIsCurrent()) return;
         const retainNow = Date.now();
         const retainRequest = buildRetainRequest(
           transcript,
@@ -3456,16 +3525,6 @@ ${memoriesFormatted}
           }
           return;
         }
-
-        // Use the cached capability, and only pay for a /version round trip while
-        // it is still unknown. Probing on every retain would put an extra
-        // request in front of every turn, and the answer changes at most once
-        // per server restart — the queue flush re-probes on its own timer.
-        const retainOperationIdCapability =
-          asyncRetainOperationIdCapability === "unknown"
-            ? await refreshQueueOperationIdCapability(retainGeneration, retainSignal)
-            : asyncRetainOperationIdCapability;
-        if (!retainLifecycleIsCurrent()) return;
 
         // Retain to Hindsight
         debug(
