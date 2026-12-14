@@ -264,6 +264,11 @@ bank_id = "acme-billing"
 
 The lookup stops at the repository root. Only `bank_id` is read.
 
+The folder is the one the Hermes session runs in, for `{project}` too. Sessions the gateway hosts (Desktop, Webapp,
+`hermes -z`, Kanban workers) take it from the session, and the init log says `folder from session cwd`. A session with
+no folder, such as a Telegram chat or an API-server call, keeps the static `bank_id`: the folder the gateway was started
+in never counts.
+
 ### Per-chat settings — `chats`
 
 One profile often serves several places at once: Telegram topics, a Discord DM, a capture channel, the CLI. `chats`

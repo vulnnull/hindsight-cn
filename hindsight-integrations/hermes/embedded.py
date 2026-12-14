@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import importlib.machinery
+import importlib.util
 import json
 import logging
 import os
@@ -80,7 +82,7 @@ _LOCAL_RUNTIME_MODULES = (*_CLIENT_MODULES, "hindsight_embed.daemon_embed_manage
 
 
 def _check_local_runtime(modules: tuple[str, ...] = _LOCAL_RUNTIME_MODULES) -> LocalRuntimeStatus:
-    """Whether what local_embedded needs IN THIS PROCESS imports cleanly: an HTTP client and
+    """Whether what local_embedded needs IN THIS PROCESS is installed: an HTTP client and
     the daemon manager. Nothing else belongs here.
 
     The server itself (``hindsight-api``, its embedding/reranking stack, pg0) runs as a separate
@@ -92,6 +94,33 @@ def _check_local_runtime(modules: tuple[str, ...] = _LOCAL_RUNTIME_MODULES) -> L
     protobuf<7.0, and otel-semconv>=0.65b0 against mistralai's <0.61. Both packages probed here
     are declared in this plugin's pyproject and conflict with nothing.
     """
+    try:
+        for module in modules:
+            if not _module_is_installed(module):
+                return LocalRuntimeStatus(available=False, reason=f"No module named '{module}'")
+        return LocalRuntimeStatus(available=True)
+    except Exception as exc:
+        return LocalRuntimeStatus(available=False, reason=str(exc))
+
+
+def _module_is_installed(name: str) -> bool:
+    """Whether *name* can be found, WITHOUT running it. Importing to check cost ~850 ms on every
+    availability check (aiohttp, the generated client, hindsight_embed), and imported
+    ``daemon_embed_manager`` before ``initialize()`` could export the health grace timeout it
+    reads at import time (#7353). A dotted name is looked up in its package's folder, so the
+    package's ``__init__`` does not run either; ``_import_local_runtime`` does the real import."""
+    parent = name.rpartition(".")[0]
+    if not parent:
+        return importlib.util.find_spec(name) is not None
+    spec = importlib.util.find_spec(parent)
+    locations = spec.submodule_search_locations if spec is not None else None
+    return bool(locations) and importlib.machinery.PathFinder.find_spec(name, list(locations)) is not None
+
+
+def _import_local_runtime(modules: tuple[str, ...]) -> LocalRuntimeStatus:
+    """Import *modules* now, in order. ``initialize()`` calls this on its own thread, after the
+    health grace export, so no worker thread is the first to import them (see its comment).
+    Unlike the spec check, it also catches a package that is there but fails to import."""
     try:
         for module in modules:
             importlib.import_module(module)

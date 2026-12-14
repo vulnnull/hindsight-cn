@@ -41,6 +41,7 @@ from utils import read_json_or_empty
 
 from .embedded import (
     _CLIENT_MODULES,
+    _LOCAL_RUNTIME_MODULES,
     _RETRIABLE_CONNECTION_MARKERS,
     _build_embedded_profile_env,
     _check_local_runtime,
@@ -48,6 +49,7 @@ from .embedded import (
     _embedded_llm_api_key,
     _embedded_profile_env_path,
     _export_port_health_grace_timeout,
+    _import_local_runtime,
     _installed_api_binary_exists,
     _load_simple_env,
     _local_runtime_hint,
@@ -288,6 +290,27 @@ def _scoped_flag(name: str, default: bool) -> bool:
     set is off; unset keeps *default*."""
     value = str(_scoped_setting(name, "") or "").strip().lower()
     return default if not value else value in {"true", "1", "yes", "on"}
+
+
+def _hermes_session_cwd(session_id: str) -> str:
+    """The folder Hermes binds to this session when it passed ``initialize()`` no ``cwd``.
+
+    Gateway-hosted sessions (Desktop, Webapp, ``hermes -z``, Kanban workers) build the agent
+    before Hermes knows a folder, so ``cwd`` never arrives, yet the turn runs inside the
+    session's folder scope (#7040, #7042). Hermes' Relay resolver reads it the way Hermes
+    itself does: the scoped session cwd, then the cwd recorded for the session key, then
+    ``TERMINAL_CWD``. A non-cli platform keeps it off its last step, the process's own
+    directory, which in a gateway is wherever the gateway was launched. Absolute paths only;
+    no folder, or a Hermes without the resolver, is ``""`` and the static bank stays.
+    """
+    try:
+        from agent.relay_cwd import resolve_relay_scope_cwds
+
+        cwd, _turn_cwd = resolve_relay_scope_cwds(None, "", session_id, "memory")
+    except Exception:
+        logger.debug("Hindsight: no session cwd from Hermes", exc_info=True)
+        return ""
+    return cwd if os.path.isabs(cwd) else ""
 
 
 def _cloud_api_key(config: dict) -> str:
@@ -819,6 +842,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._mirror_to_own_bank = False
         self._static_bank_id = "hermes"
         self._project, self._bank_source = "", "bank_id"
+        self._cwd_from_session = False
         self._chat_route = ResolvedConfig({}, "")
         self._extra_bank_down_until: dict[tuple[str, str], float] = {}
         self._additional_bank_ids: list[str] = []
@@ -1697,15 +1721,18 @@ class HindsightMemoryProvider(MemoryProvider):
         if self._mode == "local_embedded":
             # Must precede the daemon_embed_manager import, which reads it at import time.
             _export_port_health_grace_timeout(cfg)
-            status = _check_local_runtime()
-            if not status.available:
-                logger.warning(
-                    "Hindsight local mode disabled because its runtime could not be imported: %s.%s",
-                    status.reason,
-                    _local_runtime_hint(status.reason),
-                )
-                self._mode = "disabled"
-                return
+        # is_available() only finds these modules (#7353); they load here, on the thread that
+        # initializes, before the writer and prefetch threads exist. Left to those threads, two of
+        # them importing the client for the first time at once deadlock on its module locks.
+        status = _import_local_runtime(_LOCAL_RUNTIME_MODULES if self._mode == "local_embedded" else _CLIENT_MODULES)
+        if not status.available:
+            logger.warning(
+                "Hindsight disabled because its runtime could not be imported: %s.%s",
+                status.reason,
+                _local_runtime_hint(status.reason),
+            )
+            self._mode = "disabled"
+            return
         self._apply_connection_settings(cfg)
         self._apply_retain_settings(cfg)
         self._apply_recall_settings(cfg)
@@ -1723,7 +1750,8 @@ class HindsightMemoryProvider(MemoryProvider):
             self._mode,
             self._api_url,
             self._bank_id,
-            self._bank_source,
+            # Name the fallback: a bank picked from a folder Hermes did not pass is one grep away.
+            f"{self._bank_source}, folder from session cwd" if self._cwd_from_session else self._bank_source,
             self._budget,
             self._memory_mode,
             self._prefetch_method,
@@ -1896,6 +1924,10 @@ class HindsightMemoryProvider(MemoryProvider):
             "project" in _template_fields(tag) for value in tag_settings for tag in _normalize_string_list(value)
         )
         root, cwd_bank, self._project = None, None, ""
+        self._cwd_from_session = False
+        if not self._cwd and (trusted_dirs or uses_project):
+            self._cwd = _hermes_session_cwd(self._session_id)
+            self._cwd_from_session = bool(self._cwd)
         if self._cwd and (trusted_dirs or uses_project):
             try:
                 root = _repository_root(self._cwd)

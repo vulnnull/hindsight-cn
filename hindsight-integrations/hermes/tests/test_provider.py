@@ -3,6 +3,8 @@ sends to Hindsight (a recording fake client stands in for the real SDK)."""
 
 import asyncio
 import json
+import logging
+import os
 import sys
 import threading
 import time
@@ -1017,12 +1019,50 @@ def test_a_client_that_cannot_import_makes_the_provider_unavailable(hermes_env, 
     provider = plugin.HindsightMemoryProvider()
     assert provider.is_available() is True and provider.unavailable_reason() == ""
 
-    def _missing(name):
-        raise ModuleNotFoundError(f"No module named '{name}'")
-
-    monkeypatch.setattr(plugin.embedded.importlib, "import_module", _missing)
+    monkeypatch.setattr(plugin.embedded, "_module_is_installed", lambda name: False)
     assert provider.is_available() is False
     assert "hermes gateway restart" in provider.unavailable_reason()
+
+
+def test_initialize_imports_the_runtime_before_any_worker_thread(hermes_env, monkeypatch):
+    """#7353 moved the import out of is_available(). Left to the writer and prefetch threads, two
+    of them importing hindsight_client for the first time at once deadlocked on its module locks
+    (seen in the Hermes compat run), so initialize() imports it on its own thread. In
+    local_embedded the daemon manager comes after the health grace export it reads at import time."""
+    seen = []
+
+    def _record(name):
+        seen.append(
+            (name, threading.current_thread().name, os.environ.get("HINDSIGHT_EMBED_PORT_HEALTH_GRACE_TIMEOUT"))
+        )
+
+    monkeypatch.setattr(plugin.embedded.importlib, "import_module", _record)
+    monkeypatch.delenv("HINDSIGHT_EMBED_PORT_HEALTH_GRACE_TIMEOUT", raising=False)
+    (hermes_env / "hindsight").mkdir(parents=True, exist_ok=True)
+    config_path = hermes_env / "hindsight" / "config.json"
+    config_path.write_text(json.dumps({"mode": "cloud", "api_key": "hsk-1"}))
+    plugin.HindsightMemoryProvider().initialize("s1")
+    me = threading.current_thread().name
+    assert seen == [("hindsight_client", me, None)]
+
+    seen.clear()
+    config_path.write_text(json.dumps({"mode": "local_embedded", "port_health_grace_timeout": 9}))
+    monkeypatch.setattr(plugin.HindsightMemoryProvider, "_start_embedded_daemon", lambda self: None)
+    plugin.HindsightMemoryProvider().initialize("s1")
+    assert seen == [("hindsight_client", me, "9.0"), ("hindsight_embed.daemon_embed_manager", me, "9.0")]
+
+
+def test_a_client_that_fails_to_import_disables_the_provider(provider, monkeypatch, caplog):
+    """The spec check finds a package that is there but broken; initialize() is where it shows."""
+
+    def _broken(name):
+        raise ModuleNotFoundError("No module named 'hindsight_client'")
+
+    monkeypatch.setattr(plugin.embedded.importlib, "import_module", _broken)
+    with caplog.at_level(logging.WARNING):
+        instance, _ = provider({})
+    assert instance._mode == "disabled"
+    assert "hermes pm repair" in caplog.text
 
 
 def test_desktop_panel_offers_every_mode_the_plugin_runs():

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sys
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,6 +90,62 @@ def test_provider_uses_trusted_repository_config_over_the_template(tmp_path: Pat
     with patch.object(plugin, "_load_config", return_value=config):
         provider.initialize(session_id="s1", cwd=str(sub))
     assert provider._bank_id == "project-x-bank"
+
+
+def _hermes_resolves_session_cwd(monkeypatch, cwd: str) -> list:
+    """Stand in for Hermes' Relay resolver: *cwd* is the folder the session's turn is scoped to."""
+    asked = []
+
+    def _resolve(agent, task_id, session_id, platform):
+        asked.append((session_id, platform))
+        return cwd, cwd
+
+    monkeypatch.setitem(sys.modules, "agent.relay_cwd", SimpleNamespace(resolve_relay_scope_cwds=_resolve))
+    return asked
+
+
+def test_a_gateway_session_without_cwd_uses_its_session_folder(tmp_path: Path, monkeypatch, caplog):
+    """#7040/#7042: Desktop, Webapp, ``hermes -z`` and Kanban sessions get no ``cwd`` kwarg, yet run
+    in a folder Hermes knows. Its repository config and {project} apply, and the log says why."""
+    sub = _repo_with_config(tmp_path / "work" / "acme", "acme-bank")
+    asked = _hermes_resolves_session_cwd(monkeypatch, str(sub))
+    config = {"bank_id": "personal", "trusted_project_dirs": str(tmp_path / "work")}
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value=config), caplog.at_level(logging.INFO):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "acme-bank"
+    # A non-cli platform: the resolver must never fall back to the gateway's launch directory.
+    assert asked == [("s1", "memory")]
+    assert "bank=acme-bank (from repository config, folder from session cwd)" in caplog.text
+
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal", "bank_id_template": "{project}"}):
+        provider.initialize(session_id="s2")
+    assert provider._bank_id == "acme"
+
+
+def test_the_session_folder_is_not_consulted_when_nothing_needs_it(tmp_path: Path, monkeypatch):
+    asked = _hermes_resolves_session_cwd(monkeypatch, str(tmp_path))
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal"}):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "personal" and asked == []
+
+
+@pytest.mark.parametrize("cwd", ["", "relative/dir"])
+def test_no_absolute_session_folder_keeps_the_static_bank(monkeypatch, cwd):
+    _hermes_resolves_session_cwd(monkeypatch, cwd)
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal", "bank_id_template": "{project}"}):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "personal"
+
+
+def test_an_older_hermes_without_the_resolver_keeps_the_static_bank(monkeypatch):
+    monkeypatch.setitem(sys.modules, "agent.relay_cwd", None)  # makes the import raise ImportError
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal", "bank_id_template": "{project}"}):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "personal"
 
 
 def _bank_for(cwd: str, template: str, **session) -> str:

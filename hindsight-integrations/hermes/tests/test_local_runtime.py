@@ -26,17 +26,14 @@ def test_the_probe_requires_only_the_client_and_the_daemon_manager(monkeypatch):
     """Probing for in-process ``hindsight`` / ``sentence_transformers`` is what dragged the whole
     server into Hermes' venv. Both are gone; neither may come back by accident."""
     asked = []
-    monkeypatch.setattr(embedded.importlib, "import_module", lambda name: asked.append(name))
+    monkeypatch.setattr(embedded, "_module_is_installed", lambda name: asked.append(name) or True)
 
     assert embedded._check_local_runtime() == embedded.LocalRuntimeStatus(available=True)
     assert asked == ["hindsight_client", "hindsight_embed.daemon_embed_manager"]
 
 
 def test_a_missing_plugin_package_reports_it_with_the_repair_hint(monkeypatch):
-    def _boom(name):
-        raise ModuleNotFoundError("No module named 'hindsight_embed'")
-
-    monkeypatch.setattr(embedded.importlib, "import_module", _boom)
+    monkeypatch.setattr(embedded, "_module_is_installed", lambda name: name != "hindsight_embed.daemon_embed_manager")
     status = embedded._check_local_runtime()
     assert status.available is False and "hindsight_embed" in status.reason
     hint = embedded._local_runtime_hint(status.reason)
@@ -44,15 +41,35 @@ def test_a_missing_plugin_package_reports_it_with_the_repair_hint(monkeypatch):
     assert "hindsight-all" not in hint
 
 
-def test_an_unrelated_import_failure_gets_no_install_hint(monkeypatch):
+def test_an_unrelated_probe_failure_gets_no_install_hint(monkeypatch):
     """An old CPU raising inside NumPy is not a missing-package problem."""
-    monkeypatch.setattr(
-        embedded.importlib,
-        "import_module",
-        lambda name: (_ for _ in ()).throw(RuntimeError("numpy: this CPU lacks AVX support")),
-    )
+
+    def _boom(name):
+        raise RuntimeError("numpy: this CPU lacks AVX support")
+
+    monkeypatch.setattr(embedded, "_module_is_installed", _boom)
     status = embedded._check_local_runtime()
+    assert status.available is False
     assert embedded._local_runtime_hint(status.reason) == ""
+
+
+def test_the_probe_finds_modules_without_running_them(tmp_path, monkeypatch):
+    """#7353: importing to check cost ~850 ms per agent start and imported daemon_embed_manager
+    before initialize() exported the health grace timeout it reads at import time. Neither the
+    module nor, for a dotted name, its package's __init__ may run."""
+    pkg = tmp_path / "probe_pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("raise RuntimeError('package __init__ ran')\n")
+    (pkg / "child.py").write_text("raise RuntimeError('module ran')\n")
+    (tmp_path / "probe_top.py").write_text("raise RuntimeError('module ran')\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    assert embedded._module_is_installed("probe_top")
+    assert embedded._module_is_installed("probe_pkg.child")
+    assert not embedded._module_is_installed("probe_pkg.missing")
+    assert not embedded._module_is_installed("probe_absent.child")
+    assert not embedded._module_is_installed("probe_absent")
+    assert not {"probe_top", "probe_pkg", "probe_pkg.child"} & set(sys.modules)
 
 
 def _fake_embed_module(monkeypatch, *, running=True, url="http://127.0.0.1:54321", scrubs=True):
