@@ -271,29 +271,61 @@ def test_no_picture_is_shown_without_vision_or_to_a_model_that_takes_none():
     assert _client("openai", "https://example.invalid", "m", vision=True).shown([_png()]) == {}
 
 
+@pytest.mark.parametrize("flag", ["HINDSIGHT_API_LLM_SEND_BANK_AS_USER", "HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER"])
 @pytest.mark.parametrize("provider", ["typesafe", "cloudflare", "openai"])
-async def test_extra_headers_go_on_that_request(provider):
+async def test_every_decision_request_names_its_bank_when_attribution_is_on(monkeypatch, provider, flag):
+    """A gateway books decision-model spend per bank like the LLM's and the reranker's (#6554):
+    any request (here a plain ask, as triage and the page gate send) carries the bank header
+    under either attribution switch, and none without a bank in context or with both off."""
+    from hindsight_api.config import clear_config_cache
+    from hindsight_api.schema_context import _current_bank_id
+
     reply = {"answers": []} if provider == "openai" else _SYSTEM_ONE_ANSWERS
     upstream = _Upstream(reply={"result": reply} if provider == "cloudflare" else reply)
-    async with stub_server(upstream.handle) as base_url:
-        client = _client(provider, base_url, "m")
-        await client.ask("x", _QUESTIONS, scope="decision_test", headers={"X-Hindsight-Bank-Id": "b1"})
-        await client.ask("x", _QUESTIONS, scope="decision_test")
+    monkeypatch.setenv(flag, "true")
+    clear_config_cache()
+    try:
+        async with stub_server(upstream.handle) as base_url:
+            client = _client(provider, base_url, "m")
+            token = _current_bank_id.set("bank-7")
+            try:
+                await client.ask("x", _QUESTIONS, scope="decision_test")
+            finally:
+                _current_bank_id.reset(token)
+            await client.ask("x", _QUESTIONS, scope="decision_test")
+            monkeypatch.delenv(flag)
+            clear_config_cache()
+            token = _current_bank_id.set("bank-7")
+            try:
+                await client.ask("x", _QUESTIONS, scope="decision_test")
+            finally:
+                _current_bank_id.reset(token)
+    finally:
+        clear_config_cache()
 
-    assert upstream.headers[0]["X-Hindsight-Bank-Id"] == "b1"
-    assert "X-Hindsight-Bank-Id" not in upstream.headers[1]
-    assert upstream.auth == ["Bearer k", "Bearer k"]
+    assert [h.get("X-Hindsight-Bank-Id") for h in upstream.headers] == ["bank-7", None, None]
+    assert upstream.auth == ["Bearer k"] * 3
 
 
-async def test_extra_headers_and_the_image_header_go_together():
+async def test_the_bank_header_and_the_image_header_go_together(monkeypatch):
+    from hindsight_api.config import clear_config_cache
+    from hindsight_api.schema_context import _current_bank_id
+
     upstream = _Upstream(reply=_SYSTEM_ONE_ANSWERS)
-    async with stub_server(upstream.handle) as base_url:
-        client = _client("typesafe", base_url, "m", vision=True)
-        assets = as_assets(client.shown([_png()]))
-        await client.ask("Sign: [[picture-1]]", _QUESTIONS, scope="decision_test", assets=assets, headers={"X-A": "1"})
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER", "true")
+    clear_config_cache()
+    token = _current_bank_id.set("bank-7")
+    try:
+        async with stub_server(upstream.handle) as base_url:
+            client = _client("typesafe", base_url, "m", vision=True)
+            assets = as_assets(client.shown([_png()]))
+            await client.ask("Sign: [[picture-1]]", _QUESTIONS, scope="decision_test", assets=assets)
+    finally:
+        _current_bank_id.reset(token)
+        clear_config_cache()
 
     assert upstream.headers[0]["TypeSafe-Danger-Zone-Images"] == "true"
-    assert upstream.headers[0]["X-A"] == "1"
+    assert upstream.headers[0]["X-Hindsight-Bank-Id"] == "bank-7"
     assert list(upstream.bodies[0]["assets"]) == ["[[picture-1]]"]
 
 

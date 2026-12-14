@@ -42,7 +42,7 @@ from .._cross_loop import CrossLoopSemaphore
 from ..config import HINDSIGHT_INFERENCE_URL, DecisionModelConfig, DecisionModelOperation
 from ..tracing import get_span_recorder
 from .aiohttp_session import LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
-from .bank_attribution import reranker_bank_attribution_headers
+from .bank_attribution import decision_bank_attribution_headers
 from .decision_rerank_interface import MAX_QUERY_TOKENS, DecisionRerank, EvidenceImage
 from .remote_retry import RetryPolicy, acall_with_retry, is_transient_remote_error, status_code_of
 from .token_encoding import count_tokens, truncate_to_tokens
@@ -430,7 +430,6 @@ class DecisionModel:
         *,
         scope: str,
         assets: dict[str, DecisionAsset] | None = None,
-        headers: Mapping[str, str] | None = None,
     ) -> DecisionResponse:
         """Ask ``questions`` (keyed by caller-chosen ids) about ``state`` in one request.
 
@@ -438,12 +437,12 @@ class DecisionModel:
         endpoint replica returns as soon as a few recalls overlap. A request the endpoint
         finds longer than its window is asked again in two halves, until one question
         alone is too long, which raises. Every attempt is traced under ``scope``, a
-        ``decision_*`` name for what the caller is deciding. ``headers`` go on this request
-        on top of the client's own (reflect's bank attribution).
+        ``decision_*`` name for what the caller is deciding. Each request carries the bank
+        attribution header when it is on (see ``_ask_once``).
         """
         try:
             return await acall_with_retry(
-                lambda: self._ask_guarded(state, questions, scope, assets, headers),
+                lambda: self._ask_guarded(state, questions, scope, assets),
                 policy=self.retry_policy,
                 budget=self.retry_policy.new_budget(),
                 provider=f"decision_model:{self.provider}",
@@ -463,8 +462,8 @@ class DecisionModel:
         half = len(items) // 2
         logger.warning(f"Decision model: {len(items)} questions overflowed the window, asking them in two halves")
         first, second = await asyncio.gather(
-            self.ask(state, dict(items[:half]), scope=scope, assets=assets, headers=headers),
-            self.ask(state, dict(items[half:]), scope=scope, assets=assets, headers=headers),
+            self.ask(state, dict(items[:half]), scope=scope, assets=assets),
+            self.ask(state, dict(items[half:]), scope=scope, assets=assets),
         )
         return DecisionResponse(
             answers={**first.answers, **second.answers},
@@ -503,7 +502,6 @@ class DecisionModel:
         questions: dict[str, DecisionQuestion],
         scope: str,
         assets: dict[str, DecisionAsset] | None,
-        headers: Mapping[str, str] | None,
     ) -> DecisionResponse:
         """One attempt, refused at once while the endpoint is marked down.
 
@@ -511,7 +509,7 @@ class DecisionModel:
         marks the endpoint down, and again in _post once a request slot is free.
         """
         self._refuse_if_down()
-        return await self._ask_traced(state, questions, scope, assets, headers)
+        return await self._ask_traced(state, questions, scope, assets)
 
     async def ask_all(
         self,
@@ -761,10 +759,8 @@ class DecisionModel:
         scope: str,
         assets: dict[str, DecisionAsset] | None = None,
     ) -> DecisionAnswer:
-        """One listwise question in its own request, carrying the bank attribution header."""
-        response = await self.ask(
-            state, {key: question}, scope=scope, assets=assets or None, headers=reranker_bank_attribution_headers()
-        )
+        """One listwise question in its own request."""
+        response = await self.ask(state, {key: question}, scope=scope, assets=assets or None)
         return response.answers[key]
 
     async def _within_window(self, build: Callable[[int], Awaitable[_T]]) -> _T:
@@ -909,13 +905,12 @@ class DecisionModel:
         questions: dict[str, DecisionQuestion],
         scope: str,
         assets: dict[str, DecisionAsset] | None = None,
-        headers: Mapping[str, str] | None = None,
     ) -> DecisionResponse:
         started = time.monotonic()
         answer: DecisionResponse | None = None
         error: BaseException | None = None
         try:
-            answer = await self._ask_once(state, questions, assets, headers)
+            answer = await self._ask_once(state, questions, assets)
             return answer
         except _EndpointDown:
             # Refused before it was sent (marked down while it waited for a slot): no call to trace.
@@ -948,8 +943,9 @@ class DecisionModel:
         state: str | dict[str, Any],
         questions: dict[str, DecisionQuestion],
         assets: dict[str, DecisionAsset] | None = None,
-        extra_headers: Mapping[str, str] | None = None,
     ) -> DecisionResponse:
+        # Every request names its bank when attribution is on, whatever operation sent it (#6554).
+        headers = decision_bank_attribution_headers()
         if self.provider == "openai":
             if assets:
                 raise ValueError("the openai decision model takes no images; use a System One provider")
@@ -960,7 +956,7 @@ class DecisionModel:
                 "input": text,
                 "questions": [_openai_question(name, q).model_dump(exclude_none=True) for name, q in questions.items()],
             }
-            raw = await self._post("/v1/decisions", body, dict(extra_headers) if extra_headers else None)
+            raw = await self._post("/v1/decisions", body, headers)
             return _from_openai(_OpenAIResponse.model_validate(raw))
 
         body: dict[str, Any] = {
@@ -968,7 +964,6 @@ class DecisionModel:
             "state": state,
             "questions": {name: q.system_one() for name, q in questions.items()},
         }
-        headers: dict[str, str] = dict(extra_headers or {})
         if assets:
             body["assets"] = {name: asset.model_dump() for name, asset in assets.items()}
             headers.update(JEV_IMAGES_HEADER)
