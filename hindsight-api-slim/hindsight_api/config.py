@@ -190,6 +190,10 @@ ENV_LLM_DEFAULT_HEADERS = "HINDSIGHT_API_LLM_DEFAULT_HEADERS"
 # "openai_prompt_cache_key" sends OpenAI's prompt_cache_key field. See
 # engine/cache_affinity.py. Per-operation variants override the global one.
 ENV_LLM_CACHE_AFFINITY = "HINDSIGHT_API_LLM_CACHE_AFFINITY"
+# Extra hosts (comma-separated, exact or parent domain) treated like opencode.ai, so a
+# self-hosted gateway fronting OpenCode also gets the required x-opencode-session
+# header (#4071, #7434). Added on top of the built-in opencode.ai.
+ENV_LLM_OPENCODE_DOMAINS = "HINDSIGHT_API_LLM_OPENCODE_DOMAINS"
 # Grammar-enforced structured output. The global flag applies to every internal
 # LLM call; the per-operation variants override it for a single operation, so an
 # operator can enable strict schema where it fixes malformed/truncated JSON
@@ -4457,6 +4461,11 @@ class HindsightConfig:
     webhook_allowed_hosts: list[str] = field(default_factory=list)
     webhook_expose_response_body: bool = DEFAULT_WEBHOOK_EXPOSE_RESPONSE_BODY
 
+    # Extra OpenCode hosts (static, server-level): which hosts are OpenCode upstreams
+    # is a fact about the deployment's network, not a per-bank behaviour.
+    # See ENV_LLM_OPENCODE_DOMAINS and engine/cache_affinity.is_opencode_host.
+    llm_opencode_domains: list[str] = field(default_factory=list)
+
     # Headers forwarded to extensions via RequestContext.extra_headers (static,
     # server-level only — deliberately NOT per-bank configurable: a tenant must
     # not be able to widen the set of request headers its own extension code
@@ -6556,6 +6565,9 @@ class HindsightConfig:
                 if t.strip()
             ],
             webhook_allowed_hosts=[h.strip() for h in os.getenv(ENV_WEBHOOK_ALLOWED_HOSTS, "").split(",") if h.strip()],
+            llm_opencode_domains=[
+                d.strip().lower() for d in os.getenv(ENV_LLM_OPENCODE_DOMAINS, "").split(",") if d.strip()
+            ],
             webhook_expose_response_body=_parse_boolean_env(
                 ENV_WEBHOOK_EXPOSE_RESPONSE_BODY, DEFAULT_WEBHOOK_EXPOSE_RESPONSE_BODY
             ),
