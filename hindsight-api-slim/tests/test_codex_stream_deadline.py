@@ -22,7 +22,7 @@ import pytest
 
 from hindsight_api.engine.aiohttp_session import UpstreamHTTPError
 from hindsight_api.engine.providers.codex_llm import (
-    _MAX_SSE_BODY_CHARS,
+    _MAX_REPLY_CHARS,
     CodexLLM,
     CodexRunawayStreamError,
 )
@@ -102,18 +102,39 @@ async def test_runaway_is_retryable_transport_error():
     assert is_transient_remote_error(CodexRunawayStreamError("runaway"))
 
 
-async def test_oversized_body_is_abandoned_before_the_deadline():
+async def test_oversized_reply_is_abandoned_before_the_deadline():
     """The size guard cuts off a fast runaway stream without waiting out the clock."""
     server, base_url = await _sse_server(chunks_per_second=2000)
-    # Generous deadline: only the byte ceiling can end this call.
+    # Generous deadline: only the reply-size ceiling can end this call.
     llm = _build_llm(base_url, timeout=120.0)
     try:
         started = time.monotonic()
         with pytest.raises(CodexRunawayStreamError) as excinfo:
             await llm.call(messages=[{"role": "user", "content": "hi"}], max_retries=0)
         elapsed = time.monotonic() - started
-        assert str(_MAX_SSE_BODY_CHARS) in str(excinfo.value)
+        assert str(_MAX_REPLY_CHARS) in str(excinfo.value)
         assert elapsed < 60.0, f"size guard did not fire ({elapsed:.1f}s)"
+    finally:
+        await llm.cleanup()
+        server.close()
+
+
+async def test_long_reply_with_large_event_envelopes_completes():
+    """A legitimate long reply is not cut off by the size of its SSE wrapping (#7430).
+
+    Each streamed token arrives in a JSON event of ~300 bytes, so the guard used to fire
+    on the raw body (4 MiB) at ~13k output tokens, failing a reply that was about to
+    finish. Here the body is over 4 MiB but the reply text is small.
+    """
+    event = b'event: response.output_text.delta\ndata: {"pad": "' + b"z" * 300 + b'", "delta": "ab"}\n\n'
+    count = 15_000
+    body = event * count + b"data: [DONE]\n\n"
+    assert len(body) > 4 * 1024 * 1024
+    server, base_url = await _sse_server(chunks_per_second=1, body=body, finite=True)
+    llm = _build_llm(base_url, timeout=60.0)
+    try:
+        result = await llm.call(messages=[{"role": "user", "content": "hi"}], max_retries=0)
+        assert result.content == "ab" * count
     finally:
         await llm.cleanup()
         server.close()

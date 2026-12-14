@@ -140,14 +140,14 @@ def _prompt_cache_key(messages: Any) -> str:
 # ``llm_timeout`` / the per-operation override.
 _DEFAULT_CODEX_TIMEOUT = 120.0
 
-# Hard ceiling on one SSE response body, counted in decoded characters (so a
-# multi-byte body is cut off a little later than the name suggests, which is
-# fine for a backstop). The Codex backend can wedge
-# into runaway generation and emit megabytes of deltas for a request whose real
-# answer is a few hundred bytes (issue #3898); a structured-output call bounded
-# by ``max_completion_tokens`` never approaches this, so blowing past it means
-# the stream is not going to end on its own.
-_MAX_SSE_BODY_CHARS = 4 * 1024 * 1024
+# Ceiling on the reply text one stream may carry, in characters. A backstop for a
+# backend wedged into runaway generation (issue #3898); the per-request deadline
+# in ``_stream_request`` is the main bound. It used to count the raw SSE body
+# (4 MiB), but every streamed token arrives wrapped in a JSON event of ~300 bytes,
+# so a legitimate reply of ~13k output tokens hit it, failed, and was retried and
+# paid for again (#7430). Counting only the reply text lets real long replies
+# through: 1M characters is ~250k tokens, far past any output limit.
+_MAX_REPLY_CHARS = 1_000_000
 
 
 # The characters ``str.splitlines`` breaks a line on.
@@ -652,17 +652,22 @@ class CodexLLM(LLMInterface):
                 else:
                     system_instruction += schema_msg
 
-        # Build Codex request payload
+        # The system text goes in as the first input message (role ``developer``), not in
+        # ``instructions``. The backend does not reuse ``instructions`` as a cached prefix
+        # once the input after it changes (on gpt-6.2-sol: 0 cached tokens across calls
+        # sharing a 3.6k-token system prompt), while the same text as the first input
+        # message is cached (#6564). ``instructions`` is sent empty, which the backend accepts.
+        input_messages = [{"role": "developer", "content": system_instruction}] if system_instruction else []
         payload = {
             "model": self.model,
-            "instructions": system_instruction,
+            "instructions": "",
             "input": [
                 {
                     "type": "message",
                     "role": msg.get("role", "user"),
                     "content": _to_responses_content(msg.get("content", ""), msg.get("role", "user")),
                 }
-                for msg in user_messages
+                for msg in input_messages + user_messages
             ],
             "reasoning": self._reasoning_payload(),
             "store": False,  # Codex uses stateless mode
@@ -953,12 +958,7 @@ class CodexLLM(LLMInterface):
             ) from e
 
     async def _iter_sse_lines(self, response: aiohttp.ClientResponse) -> AsyncIterator[str]:
-        """Yield SSE lines, abandoning the response if the body runs away.
-
-        The deadline in ``_stream_request`` already bounds wall time; this bounds
-        volume, so a backend generating at speed is cut off in seconds rather than
-        held onto until the deadline expires. Volume is counted as the body
-        arrives, so a runaway that never emits a line break is caught too.
+        """Yield SSE lines as the body arrives.
 
         Lines split the way ``str.splitlines`` does (what httpx's ``aiter_lines``
         did), including a ``\\r\\n`` that straddles two chunks. aiohttp's own line
@@ -966,15 +966,8 @@ class CodexLLM(LLMInterface):
         """
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         pending: list[str] = []
-        seen_chars = 0
         async for chunk in response.content.iter_any():
             text = decoder.decode(chunk)
-            seen_chars += len(text)
-            if seen_chars > _MAX_SSE_BODY_CHARS:
-                raise CodexRunawayStreamError(
-                    f"Codex response exceeded {_MAX_SSE_BODY_CHARS} characters without completing; "
-                    "abandoning the stream"
-                )
             if not _LINE_BREAK_RE.search(text):
                 # Still inside one line: defer the join so a long line costs linear time.
                 pending.append(text)
@@ -1011,6 +1004,7 @@ class CodexLLM(LLMInterface):
         phases: dict[Any, str] = {}
         usage: TokenUsage | None = None
         event_type = None
+        reply_chars = 0
 
         async for line in self._iter_sse_lines(response):
             if not line:
@@ -1040,6 +1034,12 @@ class CodexLLM(LLMInterface):
                         key = data.get("output_index", data.get("item_id"))
                         texts[key] = texts.get(key, "") + data["delta"]
                         streamed.add(key)
+                        reply_chars += len(data["delta"])
+                        if reply_chars > _MAX_REPLY_CHARS:
+                            raise CodexRunawayStreamError(
+                                f"Codex reply exceeded {_MAX_REPLY_CHARS} characters without completing; "
+                                "abandoning the stream"
+                            )
                     # Only message items are the reply: a reasoning item can carry content too.
                     elif (
                         isinstance(data.get("item"), dict)
