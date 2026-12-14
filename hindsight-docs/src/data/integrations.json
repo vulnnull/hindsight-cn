@@ -749,6 +749,16 @@
       "category": "framework",
       "link": "https://github.com/TinkeringDao/CiMind",
       "icon": "/img/icons/cimind.png"
+    },
+    {
+      "id": "architxt",
+      "name": "architxt",
+      "description": "IT architecture knowledge workbench that turns source documents into an explorable graph, and syncs documents, entities, mental models and directives with a Hindsight bank.",
+      "type": "community",
+      "by": "architxt Labs",
+      "category": "tool",
+      "link": "https://architxtlabs.com/",
+      "icon": "/img/icons/architxt.svg"
     }
   ]
 }
