@@ -355,6 +355,9 @@ export type IdentitySkipReason =
 const sessionIdentityBySession = new Map<string, SessionIdentityRecord>();
 const skipHindsightTurnBySession = new Map<string, IdentitySkipReason>();
 const documentSequenceBySession = new Map<string, number>();
+// The reset window the last agent_end retained into, per session key. session_end
+// flushes those same turns, after the host may already have opened the next window.
+const resetIdBySession = new Map<string, string | undefined>();
 
 // Random token minted once per host process and mixed into fallback (non-append)
 // document ids. `documentSequenceBySession` lives only in memory, so it restarts
@@ -604,6 +607,89 @@ export async function sessionEndMessages(
     return messages.length > 0 ? [...messages] : undefined;
   } catch (error) {
     log.warn(`session_end: could not read the ended transcript: ${error}`);
+    return undefined;
+  }
+}
+
+/** One page of OpenClaw's `readSessionTranscriptVisibleMessageDelta`, as far as we use it. */
+type TranscriptPage =
+  | { kind: "page"; entries: readonly { entryId: string }[]; hasMore: boolean }
+  | { kind: "reset" | "unavailable" | "missing" };
+export type TranscriptPageReader = (params: {
+  agentId?: string;
+  sessionKey: string;
+  sessionId: string;
+  start: "transcript" | "reset-window";
+  maxMessages: number;
+  maxBytes: number;
+}) => Promise<TranscriptPage>;
+
+// `openclaw` is a peer the host links into the plugin's node_modules at install time,
+// not a build dependency, so the specifier stays in a variable that tsc does not
+// resolve. Older hosts and unlinked installs fail the import and keep the old ids.
+const TRANSCRIPT_RUNTIME = "openclaw/plugin-sdk/context-engine-transcript-runtime";
+let transcriptPageReader: Promise<TranscriptPageReader | undefined> | undefined;
+function loadTranscriptPageReader(): Promise<TranscriptPageReader | undefined> {
+  transcriptPageReader ??= import(TRANSCRIPT_RUNTIME).then(
+    (mod) =>
+      typeof mod.readSessionTranscriptVisibleMessageDelta === "function"
+        ? mod.readSessionTranscriptVisibleMessageDelta
+        : undefined,
+    () => undefined
+  );
+  return transcriptPageReader;
+}
+
+/** The session's current reset window, as far as a retain needs it. */
+export interface ResetWindow {
+  /**
+   * Stable transcript id of the window's first message: names the document for this
+   * reset generation. `undefined` while the session was never reset.
+   */
+  resetId: string | undefined;
+  /** Messages in the window; `undefined` when there are more than were read. */
+  messageCount: number | undefined;
+}
+
+/**
+ * Where the last `/new` or `/reset` left the session (#4622).
+ *
+ * OpenClaw keeps the session id across a reset and only writes a boundary row into the
+ * same transcript, so neither the hook payload nor the session key changes. Its reader
+ * for context engines can start at that boundary (`start: "reset-window"`): the window's
+ * first message has a stable entry id, which differs from the transcript's first message
+ * exactly when a reset happened. `undefined` when the host has no such reader or the
+ * window has no message yet; the caller then keeps the pre-reset behaviour.
+ */
+export async function readResetWindow(
+  ctx: PluginHookAgentContext | undefined,
+  maxMessages: number,
+  load: () => Promise<TranscriptPageReader | undefined> = loadTranscriptPageReader
+): Promise<ResetWindow | undefined> {
+  const { sessionKey, sessionId, agentId } = ctx ?? {};
+  if (!sessionKey || !sessionId) return undefined;
+  const read = await load();
+  if (!read) return undefined;
+  const target = { agentId, sessionKey, sessionId, maxBytes: ENDED_TRANSCRIPT_MAX_BYTES };
+  try {
+    const [window, transcript] = await Promise.all([
+      read({
+        ...target,
+        start: "reset-window",
+        // The host rejects a page above 10,000 messages; a bigger window just stays uncounted.
+        maxMessages: Math.min(Math.max(1, maxMessages), ENDED_TRANSCRIPT_MAX_MESSAGES),
+      }),
+      read({ ...target, start: "transcript", maxMessages: 1 }),
+    ]);
+    if (window.kind !== "page" || transcript.kind !== "page") return undefined;
+    const windowStart = window.entries[0]?.entryId;
+    if (!windowStart) return undefined;
+    return {
+      resetId: windowStart === transcript.entries[0]?.entryId ? undefined : windowStart,
+      messageCount: window.hasMore ? undefined : window.entries.length,
+    };
+  } catch (error) {
+    debug(`[Hindsight Hook] Could not read the reset window: ${error}`);
     return undefined;
   }
 }
@@ -3418,6 +3504,37 @@ ${memoriesFormatted}
           return;
         }
 
+        // Each `/new` or `/reset` starts a new document, and a window never reaches back
+        // past it (#4622). session_end flushes the turns the last agent_end counted: on a
+        // reset the host has already opened the next window, so it reuses that agent_end's
+        // document, and its transcript (`endedTranscript`) already stops at the boundary.
+        const resetKey = effectiveCtx?.sessionKey || "session";
+        let resetId: string | undefined;
+        if (force) {
+          resetId = resetIdBySession.get(resetKey);
+          resetIdBySession.delete(resetKey);
+        } else {
+          const window = await readResetWindow(
+            resolvedCtxForRetain,
+            retainFullWindow ? messagesToRetain.length : 1
+          );
+          resetId = window?.resetId;
+          setCappedMapValue(resetIdBySession, resetKey, resetId);
+          // The window counts the transcript from the boundary on; the newest that many
+          // messages of the snapshot are the ones after it.
+          const windowSize = window?.messageCount;
+          if (
+            retainFullWindow &&
+            windowSize !== undefined &&
+            windowSize < messagesToRetain.length
+          ) {
+            debug(
+              `[Hindsight Hook] Dropping ${messagesToRetain.length - windowSize} messages from before the last reset`
+            );
+            messagesToRetain = messagesToRetain.slice(messagesToRetain.length - windowSize);
+          }
+        }
+
         const inlineRetainTags = normalizeRetainTags(
           messagesToRetain.flatMap((msg: any) => {
             if (msg?.role !== "user") {
@@ -3519,6 +3636,7 @@ ${memoriesFormatted}
             tags: inlineRetainTags,
             appendSupported: supportsUpdateModeAppend,
             operationId: createAsyncRetainOperationId(),
+            resetId,
           }
         );
 
@@ -3772,13 +3890,19 @@ export function buildRetainRequest(
     appendSupported?: boolean;
     /** Stable UUID allocated before the initial asynchronous retain request. */
     operationId?: string;
+    /** The session's reset generation (`readResetWindow`); one document per generation. */
+    resetId?: string;
   }
 ): RetainRequest {
   const resolvedCtx = resolveSessionIdentity(effectiveCtx);
   const parsedSession = resolvedCtx?.sessionKey ? parseSessionKey(resolvedCtx.sessionKey) : {};
   const turnIndex = options?.turnIndex ?? nextDocumentSequence(resolvedCtx);
   const retentionScope = options?.retentionScope || "turn";
-  const documentBase = getSessionDocumentBase(resolvedCtx);
+  // A session never reset keeps the id it always had, so upgrading does not split
+  // documents that already exist. (#4622)
+  const documentBase = options?.resetId
+    ? `${getSessionDocumentBase(resolvedCtx)}:reset:${sanitizeDocumentIdPart(options.resetId, "reset")}`
+    : getSessionDocumentBase(resolvedCtx);
   const documentKind = retentionScope === "window" ? "window" : "turn";
   // Retains are session-scoped: all turns accumulate under one document id when
   // the API can append. On legacy APIs without append support, every retain on
