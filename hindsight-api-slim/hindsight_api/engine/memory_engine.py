@@ -4694,6 +4694,21 @@ class MemoryEngine(MemoryEngineInterface):
                     f"retain {newer}, sent after it, already replaced the document"
                 )
                 return
+        # Present when the claim folded other queued retains for this document into this task;
+        # drives one post-retain hook per member.
+        fold_members = FoldMemberRef.list_from_payload(task_dict.get("_fold_members"))
+        if operation_id:
+            # An append knows which operation queued it, so that running the operation again does
+            # not append the same text twice (#7444).
+            item_operation_ids = (
+                [member.operation_id for member in fold_members for _ in range(member.items_count)]
+                if fold_members
+                else [operation_id] * len(contents)
+            )
+            contents = [
+                {**item, "append_operation_id": item_operation_id} if item.get("update_mode") == "append" else item
+                for item, item_operation_id in zip(contents, item_operation_ids, strict=True)
+            ]
         await self.retain_batch_async(
             bank_id=bank_id,
             contents=contents,
@@ -4701,9 +4716,7 @@ class MemoryEngine(MemoryEngineInterface):
             request_context=context,
             operation_id=operation_id,
             strategy=strategy,
-            # Present when the claim folded other queued retains for this
-            # document into this task; drives one post-retain hook per member.
-            fold_members=FoldMemberRef.list_from_payload(task_dict.get("_fold_members")),
+            fold_members=fold_members,
             outbox_callback_factory=self._build_retain_outbox_callback_factory(
                 bank_id=bank_id,
                 operation_id=operation_id,
@@ -7864,6 +7877,24 @@ class MemoryEngine(MemoryEngineInterface):
             max_attachments_per_chunk=config.retain_max_attachments_per_chunk,
         )
 
+    async def _is_applied_append(self, contents: list[RetainContentDict]) -> bool:
+        """Whether this is one queued append that an earlier run of its operation already stored.
+
+        One item only: an oversized item is always queued as an operation of its own, and the
+        worker folds queued appends only up to ``retain_batch_tokens`` (``worker/poller.py``), so a
+        fold never reaches the split below. Loosen that cap and a folded retry needs this check too.
+        """
+        from .retain import orchestrator
+
+        if len(contents) != 1:
+            return False
+        append_operation_id, document_id = contents[0].get("append_operation_id"), contents[0].get("document_id")
+        if not append_operation_id or not document_id:
+            return False
+        return bool(
+            await orchestrator.applied_append_operations(await self._get_backend(), [append_operation_id], document_id)
+        )
+
     async def _run_retain_execution(
         self,
         *,
@@ -7962,7 +7993,9 @@ class MemoryEngine(MemoryEngineInterface):
         # silently skipped for every other document in the retain.
         #
         # Postgres keeps splitting. Its writes really are per sub-batch, so the bound is real there.
-        if retain_session is None and total_tokens > tokens_per_batch:
+        # Except for an append whose text is stored already: what is left to do is read from the
+        # stored body, and slicing the item would put its text on that body again (#7444).
+        if retain_session is None and total_tokens > tokens_per_batch and not await self._is_applied_append(contents):
             # Split into smaller batches based on token count
             logger.info(
                 f"Large batch detected ({total_tokens:,} tokens from {len(contents)} items). Splitting into sub-batches of ~{tokens_per_batch:,} tokens each..."

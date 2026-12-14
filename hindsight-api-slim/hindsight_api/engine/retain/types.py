@@ -136,6 +136,9 @@ class RetainContentDict(TypedDict, total=False):
             is already stored (optional, default False). Internal — set by
             ``reprocess_document``, not accepted on the public retain API. See
             ``retain_batch`` for the two skips it suppresses.
+        append_operation_id: The queued operation an ``append`` item was submitted as
+            (optional). Internal — set by the worker's task handler, so that the operation
+            running again does not append the same text twice (#7444).
     """
 
     content: str  # Required
@@ -151,6 +154,7 @@ class RetainContentDict(TypedDict, total=False):
     )  # Observation scopes for consolidation
     update_mode: Literal["replace", "append"]
     force_reextract: bool
+    append_operation_id: str
 
 
 @dataclass
