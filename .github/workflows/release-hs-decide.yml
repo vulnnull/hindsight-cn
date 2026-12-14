@@ -1,0 +1,89 @@
+name: Release hs-decide image
+
+# Builds images.hindsight.ai/hs-decide-1-flash: vLLM with hs-decide-1-flash's serving plugin and
+# weights, from one release tag of the model's Hugging Face repo. Versioned by the model release,
+# not by Hindsight. To release a model tag already on Hugging Face (e.g. 1127), from main:
+#
+#   git tag models/hs-decide-1-flash/1127 && git push origin models/hs-decide-1-flash/1127
+#
+# The build fails unless the image's entrypoint loads the plugin (see the Dockerfile): runners have
+# no GPU to serve a request with.
+#
+# Images are published to ghcr.io/vectorize-io and served as images.hindsight.ai/<name>
+# (see release.yml).
+on:
+  push:
+    tags:
+      - 'models/hs-decide-1-flash/*'
+
+env:
+  IMAGE_REGISTRY: ghcr.io/vectorize-io
+  IMAGE_NAME: hs-decide-1-flash
+
+jobs:
+  release:
+    name: Release hs-decide-1-flash
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Model release from the tag
+      id: model
+      run: echo "revision=${GITHUB_REF#refs/tags/models/hs-decide-1-flash/}" >> "$GITHUB_OUTPUT"
+
+    # The CUDA vLLM base alone is over 10 GB.
+    - name: Free Disk Space
+      uses: jlumbroso/free-disk-space@main
+      with:
+        tool-cache: true
+        android: true
+        dotnet: true
+        haskell: true
+        large-packages: true
+        docker-images: true
+        swap-storage: true
+
+    - name: Set up QEMU
+      uses: docker/setup-qemu-action@v4
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+
+    - name: Log in to GitHub Container Registry
+      uses: docker/login-action@v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GHCR_PUBLISH_TOKEN || secrets.GITHUB_TOKEN }}
+
+    - name: Build and push
+      id: build
+      uses: docker/build-push-action@v7
+      with:
+        context: docker/hs-decide
+        file: docker/hs-decide/Dockerfile
+        build-args: |
+          MODEL_REVISION=${{ steps.model.outputs.revision }}
+        push: true
+        platforms: linux/amd64,linux/arm64
+        tags: |
+          ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.model.outputs.revision }}
+          ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+
+    - name: Install cosign
+      uses: sigstore/cosign-installer@v3
+
+    - name: Sign
+      env:
+        IMAGE: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+      run: |
+        cosign sign --yes "${IMAGE}@${DIGEST}"
+        cosign verify "${IMAGE}@${DIGEST}" \
+          --certificate-identity-regexp "^https://github\.com/${{ github.repository }}/\.github/workflows/release-hs-decide\.yml@.*" \
+          --certificate-oidc-issuer https://token.actions.githubusercontent.com

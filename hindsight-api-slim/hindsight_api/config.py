@@ -1820,8 +1820,8 @@ class _DecisionProviderDefaults:
 # window of the model that serves it and merges the answers, so the whole pool goes in one request.
 # It used to split at 54k tokens there too, counted on the whole JSON body: about twice the text the
 # model reads, so pools that fit were sent as 2+ calls (#6489). The 54k still applies on a custom URL,
-# where nothing fits the request: hs-decide-1-flash has a 64k window, and the margin is for counting
-# it with o200k_base, not its own vocabulary.
+# where nothing fits the request: sized for hs-decide-1-flash's 64k window (release 1103; 1127 serves
+# 131k), with a margin for counting it with o200k_base, not its own vocabulary.
 DECISION_MODEL_PROVIDER_DEFAULTS = {
     "hindsight": _DecisionProviderDefaults(
         model="hs-decide-1-flash",

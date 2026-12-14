@@ -14,6 +14,7 @@ from hindsight_api.config import DecisionModelConfig, HindsightConfig
 from hindsight_api.engine.aiohttp_session import UpstreamHTTPError
 from hindsight_api.engine.decision_model import (
     MAX_REQUEST_BYTES,
+    PLUGIN_IDENTITY_HEADER,
     DecisionAnswer,
     DecisionAsset,
     DecisionModel,
@@ -524,7 +525,11 @@ class _Answering:
             return web.json_response({"detail": {"error_type": "max_tokens_exceeded"}}, status=400)
         if self.down in body["questions"]:
             return web.json_response({"detail": "down"}, status=503)
-        return web.json_response({"answers": {key: {"noul": 0.5} for key in body["questions"]}})
+        # Stamped like hs-decide-1-flash's serving plugin stamps every answer.
+        return web.json_response(
+            {"answers": {key: {"noul": 0.5} for key in body["questions"]}},
+            headers={PLUGIN_IDENTITY_HEADER: "hs-decide-1-flash"},
+        )
 
 
 def _splitting_client(

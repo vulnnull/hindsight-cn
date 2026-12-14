@@ -18,18 +18,32 @@ from unittest.mock import patch
 import pytest
 
 from hindsight_api.engine.aiohttp_session import UpstreamHTTPError
-from hindsight_api.engine.decision_model import DecisionModel, DecisionModelUnavailableError
+from hindsight_api.config import HINDSIGHT_INFERENCE_URL
+from hindsight_api.engine.decision_model import (
+    PLUGIN_IDENTITY_HEADER,
+    DecisionModel,
+    DecisionModelUnavailableError,
+    DecisionQuestion,
+    NotServedByPluginError,
+)
 from hindsight_api.engine.remote_retry import RetryPolicy, is_transient_remote_error
 from hindsight_api.engine.token_encoding import count_tokens
 
 
 class _FakeResponse:
-    def __init__(self, payload: dict):
+    def __init__(self, payload: dict, headers: dict[str, str] | None = None):
         self._payload = payload
         self.status = 200
+        # What hs-decide-1-flash's serving plugin sends; vLLM's own /v1/systemone sends none.
+        self.headers = {PLUGIN_IDENTITY_HEADER: "hs-decide-1-flash"} if headers is None else headers
+
+    url = "http://fake/v1/systemone"
 
     async def json(self, content_type=None):
         return self._payload
+
+    async def text(self) -> str:
+        return jsonlib.dumps(self._payload)
 
     def raise_for_status(self) -> None:
         return None
@@ -533,3 +547,74 @@ class TestEndpointDown:
         with pytest.raises(UpstreamHTTPError):
             await engine.evidence_is_sufficient("q", "evidence")
         assert await engine.evidence_is_sufficient("q", "evidence") is True
+
+
+class _UnstampedSession(_FakeSession):
+    """A server that answers like vLLM's own /v1/systemone: no plugin identity header."""
+
+    def __init__(self, status: int = 200):
+        super().__init__({})
+        self.status = status
+
+    @asynccontextmanager
+    async def _post(self, url, headers=None, json: Any = None):
+        self.urls.append(url)
+        self.posted.append(json)
+        response = _FakeResponse({"answers": {}, "usage": {"input_tokens": 1, "output_tokens": 1}}, headers={})
+        response.status = self.status
+        yield response
+
+
+class TestServedByPlugin:
+    """A self-hosted hindsight endpoint must be hs-decide-1-flash's plugin, not vLLM's own route."""
+
+    QUESTION = {"q": DecisionQuestion(type="noul", instructions="Is it?")}
+
+    def _engine(self, session: _FakeSession, provider: str = "hindsight", base_url: str = "http://gpu:8000"):
+        return _engine(session, provider=provider, base_url=base_url, retry_policy=RetryPolicy(max_retries=2))
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [200, 400, 404, 422])
+    async def test_an_answer_without_the_plugin_header_is_refused_and_not_retried(self, status, caplog):
+        session = _UnstampedSession(status)
+        engine = self._engine(session)
+
+        for _ in range(2):
+            with pytest.raises(NotServedByPluginError, match="hindsight-decision serve"):
+                await engine.ask("state", self.QUESTION, scope="decision_test")
+
+        assert len(session.posted) == 2  # once per ask: permanent, so never retried
+        assert not is_transient_remote_error(NotServedByPluginError("x"))
+        logged = [r for r in caplog.records if "not served by hs-decide-1-flash's plugin" in r.getMessage()]
+        assert len(logged) == 1  # logged once per client, raised every time
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [401, 403, 429, 503])
+    async def test_failures_vllm_returns_before_the_plugin_are_left_to_the_usual_handling(self, status):
+        engine = self._engine(_UnstampedSession(status))
+        engine.retry_policy = RetryPolicy(max_retries=0)
+
+        with pytest.raises(UpstreamHTTPError):
+            await engine.ask("state", self.QUESTION, scope="decision_test")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("provider", "base_url"),
+        [
+            ("hindsight", HINDSIGHT_INFERENCE_URL),
+            ("typesafe", "https://api.typesafe.ai"),
+            ("typesafe", "http://gpu:8000"),
+        ],
+    )
+    async def test_only_a_self_hosted_hindsight_endpoint_is_checked(self, provider, base_url):
+        engine = self._engine(_UnstampedSession(), provider=provider, base_url=base_url)
+
+        assert (await engine.ask("state", self.QUESTION, scope="decision_test")).answers == {}
+
+    @pytest.mark.asyncio
+    async def test_the_plugin_answers_as_usual(self):
+        session = _FakeSession({})
+        engine = self._engine(session)
+
+        assert await engine.evidence_is_sufficient("q", "evidence") is False
+        assert session.posted

@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field
 
 from .. import config as hindsight_config
 from .._cross_loop import CrossLoopSemaphore
-from ..config import DecisionModelConfig, DecisionModelOperation
+from ..config import HINDSIGHT_INFERENCE_URL, DecisionModelConfig, DecisionModelOperation
 from ..tracing import get_span_recorder
 from .aiohttp_session import LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
 from .bank_attribution import reranker_bank_attribution_headers
@@ -178,6 +178,22 @@ class _EndpointDown(Exception):
 
     Not transient, so the loop stops at once; ``ask`` turns it into
     DecisionModelUnavailableError for the caller.
+    """
+
+
+# Every response of hs-decide-1-flash's serving plugin carries it (hindsight_decision/identity.py).
+# vLLM's own /v1/systemone, which answers when `vllm serve` runs without the plugin, does not.
+PLUGIN_IDENTITY_HEADER = "x-hindsight-decision-model"
+
+
+class NotServedByPluginError(Exception):
+    """A self-hosted ``hindsight`` endpoint answered without hs-decide-1-flash's serving plugin.
+
+    vLLM loads an endpoint plugin only when ``VLLM_PLUGINS`` names it, so plain ``vllm serve``
+    skips it, and vLLM's own ``/v1/systemone`` answers in its place: with its own limits (64
+    questions, 10 to 26 options) and a prompt the model was not trained on. Its 400s made reflect
+    prune nothing, and its answers are not the model's. Permanent: the server has to be restarted
+    with ``hindsight-decision serve``, or run as the hs-decide-1-flash image.
     """
 
 
@@ -362,6 +378,8 @@ class DecisionModel:
         # for the process): once a request has failed through all its retries, nothing is sent
         # for DOWN_COOLDOWN_SECONDS (see _refuse_if_down).
         self._down_until = 0.0
+        # Logged once per client: every request to the wrong server raises NotServedByPluginError.
+        self._warned_not_plugin = False
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -966,8 +984,38 @@ class DecisionModel:
             # must not go out once the slot frees.
             self._refuse_if_down()
             async with self._session.get().post(f"{self.base_url}{path}", json=body, headers=headers) as response:
+                self._check_served_by_plugin(path, response.status, response.headers)
                 await raise_for_status(response)
                 return await response.json(content_type=None)
+
+    def _check_served_by_plugin(self, path: str, status: int, headers: Mapping[str, str]) -> None:
+        """Refuse an answer from vLLM's own /v1/systemone (see NotServedByPluginError).
+
+        Only on a self-hosted ``hindsight`` endpoint: Hindsight Inference serves the model behind
+        its own gateway. Not on 5xx, 429 or auth failures, which vLLM can return before the
+        plugin sees the request; 404 counts, since it is the route missing altogether.
+        """
+        if (
+            self.provider != "hindsight"
+            or path != "/v1/systemone"
+            or self.base_url == HINDSIGHT_INFERENCE_URL
+            or status >= 500
+            or status in (401, 403, 429)
+            or PLUGIN_IDENTITY_HEADER in headers
+        ):
+            return
+        message = (
+            f"Decision model at {self.base_url} is not served by hs-decide-1-flash's plugin: "
+            "vLLM's own /v1/systemone answered, which refuses most of Hindsight's requests and "
+            "answers in a format the model was not trained on. Start it with "
+            "`hindsight-decision serve <model folder>` (not plain `vllm serve`), or run the "
+            "images.hindsight.ai/hs-decide-1-flash image. A proxy in front of the plugin must pass "
+            f"its {PLUGIN_IDENTITY_HEADER} response header through."
+        )
+        if not self._warned_not_plugin:
+            self._warned_not_plugin = True
+            logger.error(message)
+        raise NotServedByPluginError(message)
 
 
 #: Which decision model an operation asks, or None for none: :func:`decision_engine`, or one injected
