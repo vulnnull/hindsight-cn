@@ -15,7 +15,10 @@ export interface MoltbotPluginAPI {
   // OpenClaw hook handler signature: (event, ctx?) where ctx contains channel/sender info
   on(
     event: string,
-    handler: (event: any, ctx?: any) => void | Promise<void | PluginPromptHookResult>
+    handler: (event: any, ctx?: any) => void | Promise<void | PluginPromptHookResult>,
+    // How long the host waits for this handler. Operator overrides in
+    // `plugins.entries.<id>.hooks.timeouts` still win over this value.
+    opts?: { timeoutMs?: number }
   ): void;
   // OpenClaw >= 2026.10: the memory-slot owner's native read runtime. Absent on older hosts.
   registerMemoryCapability?(capability: {

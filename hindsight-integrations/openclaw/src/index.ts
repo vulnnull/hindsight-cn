@@ -334,6 +334,12 @@ export function isActiveMemoryChildSession(sessionKey: string): boolean {
 }
 const MAX_TRACKED_SESSIONS = 10_000;
 const DEFAULT_RECALL_TIMEOUT_MS = 10_000;
+// OpenClaw stops waiting for `before_prompt_build` after 15 s unless the plugin
+// declares its own budget, which silently capped `recallTimeoutMs`. The hook is
+// given the recall deadline plus this margin, so the recall's own deadline fires
+// first, and the hook also has room to wait for startup and bank setup before
+// the recall starts. At the default 10 s deadline this keeps the host's 15 s. (#7024)
+const RECALL_HOOK_TIMEOUT_MARGIN_MS = 5_000;
 
 type SessionIdentityRecord = Pick<
   PluginHookAgentContext,
@@ -2880,7 +2886,7 @@ export default function (api: MoltbotPluginAPI) {
 
     // Auto-recall: Inject relevant memories before agent processes the message
     // Hook signature: (event, ctx) where event has {prompt, messages?} and ctx has agent context
-    api.on("before_prompt_build", async (event: any, ctx?: PluginHookAgentContext) => {
+    const autoRecall = async (event: any, ctx?: PluginHookAgentContext) => {
       const recallLifecycle = captureHookLifecycle();
       const isCurrentRecall = recallLifecycle.isCurrent;
       if (!isCurrentRecall()) return;
@@ -3185,6 +3191,10 @@ ${memoriesFormatted}
         }
         return;
       }
+    };
+    api.on("before_prompt_build", autoRecall, {
+      timeoutMs:
+        (pluginConfig.recallTimeoutMs ?? DEFAULT_RECALL_TIMEOUT_MS) + RECALL_HOOK_TIMEOUT_MARGIN_MS,
     });
 
     // Shared retain path for `agent_end` (per-turn cadence) and `session_end`

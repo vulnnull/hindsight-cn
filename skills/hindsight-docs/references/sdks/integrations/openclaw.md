@@ -147,6 +147,7 @@ Optional settings in `~/.openclaw/openclaw.json`:
 - `recallMinScores` - Optional score floors for auto-recall, keyed by stage (for example `{"reranker": 0.3}`). Missing fields impose no floor; memories with missing or `null` scores pass. Reranker scores are query-local, so use this as a garbage gate rather than a calibrated relevance dial.
 - `recallContextTurns` - Number of prior user turns to include in the recall query (default: `1`).
 - `recallMaxQueryChars` - Max characters for the composed recall query (default: `800`).
+- `recallTimeoutMs` - Deadline for the auto-recall request, in ms (default: `10000`, minimum `1000`). Raise it if recall times out with a high `recallBudget`. The plugin gives OpenClaw's `before_prompt_build` hook this value plus 5 s, so values above OpenClaw's default 15 s take effect; a `plugins.entries.hindsight-openclaw.hooks.timeouts.before_prompt_build` override, if set, still takes precedence.
 - `recallPromptPreamble` - Custom preamble text placed above recalled memories. Overrides the built-in guidance text.
 - `recallInjectionPosition` - Where to inject recalled memories: `"user"` (default), `"prepend"`, or `"append"`. The default injects before the user message and preserves the system prompt cache. Use `"prepend"` or `"append"` when memories need system-level context.
 - `recallRoles` - Which message roles to include when composing the contextual recall query (default: `["user", "assistant"]`).
