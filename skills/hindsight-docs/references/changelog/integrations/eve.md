@@ -10,6 +10,14 @@ For the source code, see [`hindsight-integrations/eve`](https://github.com/vecto
 
 ← [Back to main changelog](../index.md)
 
+## [0.4.0](https://github.com/vectorize-io/hindsight/tree/integrations/eve/v0.4.0)
+
+[Commits in this release →](https://github.com/vectorize-io/hindsight/commits/integrations/eve/v0.4.0)
+
+**Bug Fixes**
+
+- Restored compatibility with the Eve 1.x memory provider contract.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/11db2ac60" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>11db2ac60</a>
+
 ## [0.3.1](https://github.com/vectorize-io/hindsight/tree/integrations/eve/v0.3.1)
 
 [Commits in this release →](https://github.com/vectorize-io/hindsight/commits/integrations/eve/v0.3.1)
