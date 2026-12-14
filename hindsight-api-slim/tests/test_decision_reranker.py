@@ -34,6 +34,7 @@ class _Client:
         self.scopes: list[str] = []
         self.max_request_tokens = 26_000
         self.tokenizer = None
+        self.max_questions = 700
 
     rerank_interface = DecisionModel.rerank_interface
 

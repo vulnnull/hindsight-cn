@@ -43,7 +43,7 @@ from ..config import HINDSIGHT_INFERENCE_URL, DecisionModelConfig, DecisionModel
 from ..tracing import get_span_recorder
 from .aiohttp_session import LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
 from .bank_attribution import decision_bank_attribution_headers
-from .decision_rerank_interface import MAX_QUERY_TOKENS, DecisionRerank, EvidenceImage
+from .decision_rerank_interface import MAX_QUERY_TOKENS, MAX_QUESTIONS, DecisionRerank, EvidenceImage
 from .remote_retry import RetryPolicy, acall_with_retry, is_transient_remote_error, status_code_of
 from .token_encoding import count_tokens, truncate_to_tokens
 
@@ -349,9 +349,9 @@ _UNCUT = sys.maxsize
 
 
 class DecisionModel:
-    # A request holds at most decision_rerank_interface.MAX_QUESTIONS questions. The token
-    # ceiling is ``max_request_tokens``: it belongs to the model the endpoint serves, not to
-    # this client, so it is a setting. None when the endpoint fits each request to its model's
+    # A request holds at most ``max_questions`` questions, and its token ceiling is
+    # ``max_request_tokens``: both belong to the endpoint and the model it serves, not to
+    # this client, so they are settings. None when the endpoint fits each request to its model's
     # window itself (Hindsight Inference): then only the body size is bounded.
     def __init__(
         self,
@@ -365,8 +365,11 @@ class DecisionModel:
         retry_policy: RetryPolicy | None = None,
         tokenizer: str | None = None,
         vision: bool = False,
+        max_questions: int | None = None,
     ):
         self.provider = provider
+        # None: the System One default, MAX_QUESTIONS.
+        self.max_questions = MAX_QUESTIONS if max_questions is None else max_questions
         # Whether it is shown pictures (HINDSIGHT_API_DECISION_MODEL_VISION); see shown().
         self.vision = vision
         self.max_request_tokens = max_request_tokens
@@ -409,6 +412,7 @@ class DecisionModel:
             max_request_tokens=config.max_request_tokens,
             tokenizer=config.tokenizer,
             vision=config.vision,
+            max_questions=config.max_questions,
         )
 
     def shown(self, pictures: Sequence[EvidenceImage]) -> dict[str, EvidenceImage]:
@@ -567,6 +571,7 @@ class DecisionModel:
             truncate=lambda text, max_tokens: truncate_to_tokens(text, max_tokens, self.tokenizer).text,
             # None when the endpoint fits requests itself: then nothing in a request is cut.
             max_request_tokens=self.max_request_tokens,
+            max_questions=self.max_questions,
         )
 
     # --- The listwise questions (see _RANK_INSTRUCTIONS_PREFIX), counted in ``tokenizer``.

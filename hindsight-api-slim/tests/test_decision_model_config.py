@@ -526,6 +526,7 @@ def test_the_default_request_ceiling_fits_a_32k_window(monkeypatch):
         "HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS=500",
         "HINDSIGHT_API_DECISION_MODEL_MAX_CONCURRENT=-1",
         "HINDSIGHT_API_DECISION_MODEL_TIMEOUT=-5",
+        "HINDSIGHT_API_DECISION_MODEL_MAX_QUESTIONS=0",
     ],
 )
 def test_a_setting_no_request_can_work_with_fails_at_startup(monkeypatch, setting):
@@ -603,6 +604,41 @@ async def test_a_pool_over_the_question_cap_is_split():
     async with stub_server(upstream.handle) as base_url:
         await _splitting_client(base_url).ask_all("q", _nouls(MAX_QUESTIONS + 5, "x"), scope="decision_test")
     assert sorted(len(body["questions"]) for body in upstream.bodies) == [5, MAX_QUESTIONS]
+
+
+def test_the_question_cap_is_a_setting_and_clef_defaults_to_its_own(monkeypatch):
+    """Clef refuses a request of more than 64 questions (#7355); others take System One's default."""
+    assert _config(monkeypatch, _GLOBAL).decision_model_config("recall").max_questions is None
+    clef = {
+        "HINDSIGHT_API_DECISION_MODEL_PROVIDER": "cloudflare",
+        "HINDSIGHT_API_DECISION_MODEL_API_KEY": "k",
+        "HINDSIGHT_API_DECISION_MODEL_BASE_URL": "https://api.cloudflare.com/client/v4/accounts/a/ai/run",
+    }
+    assert _config(monkeypatch, clef).decision_model_config("recall").max_questions == 64
+    monkeypatch.setenv("HINDSIGHT_API_DECISION_MODEL_MAX_QUESTIONS", "32")
+    assert _config(monkeypatch, _GLOBAL).decision_model_config("recall").max_questions == 32
+
+
+@pytest.mark.parametrize("max_request_tokens", [26_000, None])
+async def test_an_endpoint_capped_at_64_questions_gets_at_most_64_a_request(max_request_tokens):
+    """A recall pool of 300 went out whole and came back 400 from Clef (#7355): split at the cap,
+    with or without a token ceiling, and every question is still answered once."""
+    upstream = _Answering()
+    async with stub_server(upstream.handle) as base_url:
+        client = DecisionModel(
+            provider="typesafe",
+            api_key="k",
+            model="clef:27b",
+            base_url=base_url,
+            timeout=5.0,
+            max_concurrent=2,
+            max_request_tokens=max_request_tokens,
+            max_questions=64,
+        )
+        answers = await client.ask_all("q", _nouls(300, "x"), scope="decision_test")
+    assert max(len(body["questions"]) for body in upstream.bodies) == 64
+    assert len(upstream.bodies) == 5
+    assert len(answers) == 300
 
 
 async def test_hindsight_sends_a_recall_pool_in_one_request():

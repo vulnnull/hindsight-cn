@@ -820,6 +820,7 @@ ENV_DECISION_MODEL_BASE_URL = "HINDSIGHT_API_DECISION_MODEL_BASE_URL"
 ENV_DECISION_MODEL_TIMEOUT = "HINDSIGHT_API_DECISION_MODEL_TIMEOUT"
 ENV_DECISION_MODEL_MAX_CONCURRENT = "HINDSIGHT_API_DECISION_MODEL_MAX_CONCURRENT"
 ENV_DECISION_MODEL_MAX_REQUEST_TOKENS = "HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS"
+ENV_DECISION_MODEL_MAX_QUESTIONS = "HINDSIGHT_API_DECISION_MODEL_MAX_QUESTIONS"
 ENV_DECISION_MODEL_VISION = "HINDSIGHT_API_DECISION_MODEL_VISION"
 ENV_DECISION_MODEL_TOKENIZER = "HINDSIGHT_API_DECISION_MODEL_TOKENIZER"
 ENV_RECALL_DECISION_MODEL_PRUNE = "HINDSIGHT_API_RECALL_DECISION_MODEL_PRUNE"
@@ -1808,6 +1809,8 @@ class _DecisionProviderDefaults:
     #: Most tokens one request may carry, sized for the model's window; None takes
     #: DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS.
     max_request_tokens: int | None = None
+    #: Most questions one request may carry; None takes the System One default (700).
+    max_questions: int | None = None
     #: ``base_url`` fits each request to the window of the model serving it, so on that URL the
     #: client does not split by tokens. Any other URL (the model served on your own vLLM) does not.
     default_url_fits_requests: bool = False
@@ -1830,7 +1833,8 @@ DECISION_MODEL_PROVIDER_DEFAULTS = {
         default_url_fits_requests=True,
     ),
     "typesafe": _DecisionProviderDefaults(model="jev-latest", base_url="https://api.typesafe.ai", tokenizer="jev"),
-    "cloudflare": _DecisionProviderDefaults(model="clef", base_url=None),
+    # Clef refuses a request of more than 64 questions ("questions must contain 1-64 fields", #7355).
+    "cloudflare": _DecisionProviderDefaults(model="clef", base_url=None, max_questions=64),
     "openai": _DecisionProviderDefaults(model="gpt-6-luna", base_url="https://api.openai.com"),
 }
 DECISION_MODEL_PROVIDERS = ("none", *DECISION_MODEL_PROVIDER_DEFAULTS)
@@ -3643,6 +3647,8 @@ class DecisionModelConfig:
     max_concurrent: int
     #: None: the endpoint fits requests itself, so they are split only to stay under its body-size limit.
     max_request_tokens: int | None
+    #: Most questions one request may carry; None: the System One default (MAX_QUESTIONS).
+    max_questions: int | None = None
     #: The vocabulary ``max_request_tokens`` and the reranker's caps are counted in; None
     #: counts with HINDSIGHT_API_TOKENIZER_ENCODING.
     tokenizer: str | None = None
@@ -4519,6 +4525,8 @@ class HindsightConfig:
     decision_model_max_concurrent: int = DEFAULT_DECISION_MODEL_MAX_CONCURRENT
     # None: the provider's default (DecisionModelConfig.max_request_tokens holds the resolved value).
     decision_model_max_request_tokens: int | None = None
+    # None: the provider's default (DecisionModelConfig.max_questions holds the resolved value).
+    decision_model_max_questions: int | None = None
     #: Whether the decision model is shown pictures (reflect's knowledge-bank pictures, when it
     #: asks "is this enough?"). Server-wide, for the System One providers only.
     decision_model_vision: bool = DEFAULT_DECISION_MODEL_VISION
@@ -5888,6 +5896,9 @@ class HindsightConfig:
                 if (max_request_tokens := os.getenv(ENV_DECISION_MODEL_MAX_REQUEST_TOKENS))
                 else None
             ),
+            decision_model_max_questions=(
+                int(max_questions) if (max_questions := os.getenv(ENV_DECISION_MODEL_MAX_QUESTIONS)) else None
+            ),
             decision_model_tokenizer=os.getenv(ENV_DECISION_MODEL_TOKENIZER) or None,
             decision_model_vision=os.getenv(ENV_DECISION_MODEL_VISION, str(DEFAULT_DECISION_MODEL_VISION)).lower()
             == "true",
@@ -6721,6 +6732,14 @@ class HindsightConfig:
                 f"not {max_request_tokens}"
             )
 
+        max_questions = (
+            self.decision_model_max_questions
+            if self.decision_model_max_questions is not None
+            else defaults.max_questions
+        )
+        if max_questions is not None and max_questions < 1:
+            raise ValueError(f"{ENV_DECISION_MODEL_MAX_QUESTIONS} must be at least 1, not {max_questions}")
+
         def required(value: str | None, env_setting: str) -> str:
             if not value:
                 raise ValueError(
@@ -6758,6 +6777,7 @@ class HindsightConfig:
             timeout=self.decision_model_timeout,
             max_concurrent=self.decision_model_max_concurrent,
             max_request_tokens=max_request_tokens,
+            max_questions=max_questions,
             tokenizer=tokenizer,
             vision=self.decision_model_vision,
         )
