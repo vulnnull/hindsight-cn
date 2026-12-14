@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import concurrent.futures
 import contextlib
+import inspect
 import json
 import logging
 import os
@@ -70,11 +72,11 @@ from .settings import (
     _VALID_BUDGETS,
     ChatScope,
     ResolvedConfig,
-    _clears_min_scores,
     _compile_line_patterns,
     _daemon_llm_provider,
     _discover_cwd_bank_id,
     _fill_tag_templates,
+    _filter_by_min_scores,
     _format_memory,
     _normalize_min_scores,
     _normalize_observation_scopes,
@@ -99,6 +101,9 @@ _EXTRA_BANK_TIMEOUT_SHARE = 0.8
 # How long an extra bank is skipped after it fails, for recall and writes alike, so an
 # unreachable bank costs one timeout per cooldown instead of one on every turn.
 _EXTRA_BANK_COOLDOWN = 300.0
+# Cap on a recall or page tool call, which the reply waits on: a hung server costs seconds, not
+# the full `timeout` (#6939). Reflect keeps `timeout`: one legitimately runs ~1 min on a big bank.
+_TOOL_TIMEOUT = 30.0
 _RETAIN_CONTEXT_DEFAULT = "conversation between Hermes Agent and the User"
 # Added after every retain context, a custom one included. Without it, a reply that repeats a
 # fetched article or video in its author's first person ("I tested...") is stored as the
@@ -472,7 +477,11 @@ def _run_sync(coro, timeout: float = _DEFAULT_TIMEOUT):
     future = safe_schedule_threadsafe(coro, _get_loop())
     if future is None:
         raise RuntimeError("Hindsight loop unavailable")
-    return future.result(timeout=timeout)
+    try:
+        return future.result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        future.cancel()  # or the request runs on, holding a connection, after the caller gave up
+        raise
 
 
 RETAIN_SCHEMA = {
@@ -1299,17 +1308,20 @@ class HindsightMemoryProvider(MemoryProvider):
                 )
             return self._client
 
-    def _run_sync(self, coro):
-        """Schedule *coro* on the shared loop using the configured timeout."""
-        return _run_sync(coro, timeout=self._timeout)
+    def _run_sync(self, coro, timeout: float | None = None):
+        """Schedule *coro* on the shared loop using *timeout*, else the configured timeout."""
+        return _run_sync(coro, timeout=timeout or self._timeout)
 
-    def _run_hindsight_operation(self, operation, *, repeatable: bool = True):
+    def _tool_timeout(self) -> float:
+        return min(float(self._timeout or _DEFAULT_TIMEOUT), _TOOL_TIMEOUT)
+
+    def _run_hindsight_operation(self, operation, *, repeatable: bool = True, timeout: float | None = None):
         """Run an async client operation, recreating the client and retrying once when its
         connection went stale: for local_embedded, a daemon that is no longer there; in any mode,
         a pooled connection the server already closed (#5734). The server may have read a request
         it dropped mid-way, so that retry is only for a *repeatable* operation."""
         try:
-            return self._run_sync(operation(self._get_client()))
+            return self._run_sync(operation(self._get_client()), timeout)
         except Exception as exc:
             text = f"{type(exc).__name__}: {exc}".lower()
             stale_daemon = self._mode == "local_embedded" and any(m in text for m in _RETRIABLE_CONNECTION_MARKERS)
@@ -1323,7 +1335,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 with contextlib.suppress(Exception):
                     self._run_sync(stale.aclose())
             client = self._get_client()
-            return self._run_sync(operation(client))
+            return self._run_sync(operation(client), timeout)
 
     # -- retain writer thread + server-side visibility -------------------------
 
@@ -2114,7 +2126,7 @@ class HindsightMemoryProvider(MemoryProvider):
             logger.debug("Prefetch: skipped (%s)", why)
         return why is not None
 
-    def _recall(self, query: str) -> list:
+    def _recall(self, query: str, timeout: float | None = None) -> list:
         """Semantic recall across the write set (primary bank first, then
         mirrors/additional banks), then any recall-only banks. A result whose text an
         earlier bank already returned is dropped.
@@ -2122,9 +2134,12 @@ class HindsightMemoryProvider(MemoryProvider):
         All banks are queried concurrently, each with the configured budget and
         ``recall_max_tokens`` (an even share of it when ``recall_max_tokens_mode``
         is ``split``). A primary-bank failure raises, exactly as the single-bank
-        recall does; a failing extra bank is skipped with a warning.
-        Single-bank configs query exactly ``_bank_id``.
+        recall does; a failing extra bank is skipped with a warning and cooled down, unless
+        only its connection dropped.
+        Single-bank configs query exactly ``_bank_id``. *timeout* caps the whole call
+        (default: the configured ``timeout``).
         """
+        timeout = timeout or float(self._timeout or _DEFAULT_TIMEOUT)
         bank_ids = [
             bank_id
             for i, bank_id in enumerate(self._build_recall_bank_ids())
@@ -2152,7 +2167,7 @@ class HindsightMemoryProvider(MemoryProvider):
             kwargs["min_scores"] = self._recall_min_scores
 
         async def _recall_all(client):
-            extra_timeout = float(self._timeout or _DEFAULT_TIMEOUT) * _EXTRA_BANK_TIMEOUT_SHARE
+            extra_timeout = timeout * _EXTRA_BANK_TIMEOUT_SHARE
             primary = asyncio.ensure_future(client.arecall(bank_id=bank_ids[0], **kwargs))
             extras = [
                 asyncio.ensure_future(asyncio.wait_for(client.arecall(bank_id=bank_id, **kwargs), extra_timeout))
@@ -2171,11 +2186,15 @@ class HindsightMemoryProvider(MemoryProvider):
             return [first, *await asyncio.gather(*extras, return_exceptions=True)]
 
         results, seen = [], set()
-        for bank_id, resp in zip(bank_ids, self._run_hindsight_operation(_recall_all)):
+        for bank_id, resp in zip(bank_ids, self._run_hindsight_operation(_recall_all, timeout=timeout)):
             is_extra = bank_id != bank_ids[0]
             if isinstance(resp, BaseException):
                 # A bank nothing was retained to answers 404: it has nothing to find, it is not down.
-                if not _bank_not_written_yet(resp):
+                # A dropped pooled connection is the connection, not the bank: every bank sharing
+                # it fails at once, and cooling each down for 300s took recall offline (#6928).
+                if _STALE_KEEPALIVE_MARKER in str(resp).lower():
+                    logger.info("Hindsight recall: bank %s skipped this turn: %r", bank_id, resp)
+                elif not _bank_not_written_yet(resp):
                     self._log_bank_failure("recall", bank_id, resp)
                 elif is_extra:
                     self._mark_bank_ok("recall", bank_id)
@@ -2184,7 +2203,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 self._mark_bank_ok("recall", bank_id)
             bank_results = resp.results or []
             if self._recall_min_scores:
-                bank_results = [r for r in bank_results if _clears_min_scores(r, self._recall_min_scores)]
+                bank_results = _filter_by_min_scores(bank_results, self._recall_min_scores)
             # Drop only what an earlier bank already returned; one bank's own answer passes
             # through untouched, so a single-bank recall is exactly the server's response.
             kept = [r for r in bank_results if getattr(r, "text", None) not in seen]
@@ -2661,7 +2680,7 @@ class HindsightMemoryProvider(MemoryProvider):
     def _tool_recall(self, args: dict) -> str:
         query = args["query"]
         logger.debug("Tool hindsight_recall: bank=%s, query_len=%d, budget=%s", self._bank_id, len(query), self._budget)
-        results = self._recall(query)
+        results = self._recall(query, timeout=self._tool_timeout())
         logger.debug("Tool hindsight_recall: %d results", len(results))
         tz = _hermes_now().tzinfo
         return (
@@ -2686,7 +2705,8 @@ class HindsightMemoryProvider(MemoryProvider):
         resp = self._run_hindsight_operation(
             lambda c: _pages_method(c, "asearch_pages", "asearch_knowledge_base")(
                 bank_id=self._bank_id, q=args["query"], limit=limit
-            )
+            ),
+            timeout=self._tool_timeout(),
         )
         lines = []
         for hit in resp.results or []:
@@ -2701,16 +2721,22 @@ class HindsightMemoryProvider(MemoryProvider):
         page = self._run_hindsight_operation(
             lambda c: _pages_method(c, "aget_page", "aget_knowledge_page")(
                 bank_id=self._bank_id, page_id=args["page_id"]
-            )
+            ),
+            timeout=self._tool_timeout(),
         )
         # The body opens with its own title, so it goes out as-is (a "# name" line doubled it).
         return (page.body or "").strip() or f"Page {page.name} is not built yet."
 
     def _tool_list_pages(self, args: dict) -> str:
-        # The pre-1.2.1 tree method takes no tag filters, so pass the bank only.
-        tree = self._run_hindsight_operation(
-            lambda c: _pages_method(c, "aget_page_tree", "aget_knowledge_base_tree")(bank_id=self._bank_id)
-        )
+        def _tree(client: Any) -> Any:
+            method = _pages_method(client, "aget_page_tree", "aget_knowledge_base_tree")
+            # detail="basic" skips the server's per-page staleness scan the list never shows (#7002);
+            # clients before 1.3.1 take no detail. No tag filters: the pre-1.2.1 method takes none.
+            if "detail" in inspect.signature(method).parameters:
+                return method(bank_id=self._bank_id, detail="basic")
+            return method(bank_id=self._bank_id)
+
+        tree = self._run_hindsight_operation(_tree, timeout=self._tool_timeout())
         lines: list[str] = []
 
         def _walk(nodes: list, depth: int) -> None:
@@ -2736,6 +2762,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 bank_id=self._bank_id, name=name, source_query=args["question"]
             ),
             repeatable=False,  # a retried create would make a second page
+            timeout=self._tool_timeout(),
         )
         return f"Created page {name} ({resp.page_id}). Hindsight builds it in the background and keeps it up to date."
 

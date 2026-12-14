@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import hindsight_hermes as plugin
-from conftest import FakeClient, FakeRecallResponse, FakeResult
+from conftest import FakeClient, FakeRecallResponse, FakeReflectResponse, FakeResult
 from hindsight_client_api.exceptions import NotFoundException
 
 
@@ -237,6 +237,45 @@ def test_recall_min_scores_is_enforced_on_each_result_the_server_returns(provide
     result = json.loads(instance.handle_tool_call("hindsight_recall", {"query": "q"}))
     assert result["result"] == "1. kept"
     assert fake.recalls[0]["min_scores"] == {"semantic": 0.5}
+    instance.shutdown()
+
+
+def test_a_memory_tool_gives_up_on_a_hung_server_after_the_tool_cap(provider, monkeypatch):
+    # The reply waits on a tool call: a server that never answers must not cost the full timeout (#6939).
+    monkeypatch.setattr(plugin, "_TOOL_TIMEOUT", 0.2)
+    cancelled = threading.Event()
+
+    class HungClient(FakeClient):
+        async def arecall(self, **kwargs):
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.set()  # the request is dropped, not left holding a connection
+                raise
+
+        async def areflect(self, **kwargs):
+            await asyncio.sleep(0.5)  # slower than the tool cap: reflect keeps the full timeout
+            return FakeReflectResponse("synthesized")
+
+    instance, _ = provider(client=HungClient())
+    started = time.monotonic()
+    result = instance.handle_tool_call("hindsight_recall", {"query": "q"})
+    assert time.monotonic() - started < 5
+    assert "Failed to search memory: TimeoutError" in result
+    assert cancelled.wait(5)
+    assert json.loads(instance.handle_tool_call("hindsight_reflect", {"query": "q"}))["result"] == "synthesized"
+    instance.shutdown()
+
+
+def test_recall_min_scores_survive_a_reranker_failover_to_rrf(provider):
+    # The server's reranker is down and it ranks by RRF: no result carries a reranker score (#7384).
+    results = [("on topic", {"semantic": 0.8, "reranker": None}), ("weak", {"semantic": 0.3, "reranker": None})]
+    instance, _ = provider(
+        {"recall_sync": True, "recall_min_scores": {"reranker": 0.25, "semantic": 0.5}},
+        client=FakeClient(recall_texts=results),
+    )
+    out = instance.prefetch("who covers supplier calls?")
+    assert "on topic" in out and "weak" not in out
     instance.shutdown()
 
 

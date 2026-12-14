@@ -33,7 +33,7 @@ def _fake_recall(provider, answers: dict, queried: list | None = None) -> None:
                 raise answer
             return SimpleNamespace(results=[SimpleNamespace(text=t) for t in answer])
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
 
 
 def _discover(start: Path, trusted: list) -> str | None:
@@ -473,6 +473,21 @@ def test_a_failing_extra_bank_is_skipped_for_the_cooldown_and_warns_once(caplog)
     assert "bank vault is answering again" in caplog.text
 
 
+def test_a_dropped_connection_does_not_cool_the_extra_banks_down():
+    # One pooled connection dropped: every extra bank fails at once with the same error (#6928).
+    provider = _provider_with({"bank_id": "primary", "recall_additional_banks": ["a", "b"]})
+    disconnected = ConnectionError("Server disconnected")
+    answers = {"primary": ["from primary"], "a": disconnected, "b": disconnected}
+    queried = []
+    _fake_recall(provider, answers, queried)
+
+    assert [r.text for r in provider._recall("q")] == ["from primary"]
+    assert provider._extra_bank_down_until == {}
+    answers.update(a=["from a"], b=["from b"])
+    assert [r.text for r in provider._recall("q")] == ["from primary", "from a", "from b"]
+    assert queried == ["primary", "a", "b"] * 2
+
+
 def test_writes_skip_an_extra_bank_while_it_cools_down():
     provider = _provider_with({"bank_id": "primary", "additional_banks": ["broken", "shared"]})
     written = _fake_retain(provider, failing={"broken"})
@@ -558,7 +573,7 @@ def test_single_bank_recall_returns_the_server_response_unchanged():
         async def arecall(self, bank_id, **kwargs):
             return SimpleNamespace(results=results)
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
     assert provider._recall("q") == results
 
 
@@ -600,7 +615,7 @@ def test_score_floors_apply_to_every_recall_bank():
                 results=[SimpleNamespace(text=t, scores=SimpleNamespace(semantic=s)) for t, s in scores[bank_id]]
             )
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
 
     assert [r.text for r in provider._recall("query")] == ["p-strong", "v-strong"]
     assert sent == [{"semantic": 0.5}] * 2
@@ -626,7 +641,7 @@ def _recalled_max_tokens(cfg: dict) -> dict:
             seen[bank_id] = kwargs["max_tokens"]
             return SimpleNamespace(results=[])
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
     provider._recall("query")
     return seen
 

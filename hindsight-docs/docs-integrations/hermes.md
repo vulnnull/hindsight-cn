@@ -240,7 +240,7 @@ Some keys also accept an older name: `apiKey` for `api_key`, `budget` for `recal
 | `mode` | `cloud` | `cloud`, `local_embedded`, or `local_external` |
 | `api_url` | `https://api.hindsight.ai` (cloud), `http://localhost:8888` (local_external) | API URL. Falls back to `HINDSIGHT_API_URL` when unset. |
 | `api_key` | — | Hindsight API key. Required for cloud, optional for local_external. Falls back to `HINDSIGHT_API_KEY` when unset; the setup wizard stores it there. |
-| `timeout` | `120` | Seconds to wait for each Hindsight API request. Falls back to `HINDSIGHT_TIMEOUT` when unset. |
+| `timeout` | `120` | Seconds to wait for each Hindsight API request. Falls back to `HINDSIGHT_TIMEOUT` when unset. The reply waits on a memory tool call, so `hindsight_recall` and the page tools give up after 30 seconds at most; `hindsight_reflect`, which can legitimately run for a minute on a big bank, keeps the full `timeout`. |
 
 ### Memory Bank
 
@@ -261,7 +261,7 @@ The primary bank is chosen in this order: a `chats` entry's `bank_id`, then a `.
 
 The three list settings take a JSON list or comma-separated text; use the JSON form for a value that contains a comma.
 
-A failing extra bank is skipped for five minutes, with one warning when it goes down and one info line when it answers again; recall and writes cool down separately, and a bank misses the writes made while its writes are cooling down. An extra bank that has not answered after 80% of `timeout` counts as failing, so it never costs the primary its results. A failing primary bank fails the call exactly as it does with a single bank, and a write stops there, before any extra bank is touched.
+A failing extra bank is skipped for five minutes (a recall that failed because the connection dropped skips the bank for that turn only: every bank sharing the connection fails at once, and none of them is down), with one warning when it goes down and one info line when it answers again; recall and writes cool down separately, and a bank misses the writes made while its writes are cooling down. An extra bank that has not answered after 80% of `timeout` counts as failing, so it never costs the primary its results. A failing primary bank fails the call exactly as it does with a single bank, and a write stops there, before any extra bank is touched.
 
 A repository that is itself inside one of the `trusted_project_dirs` (a linked worktree is judged by where the worktree is) can name its bank in `.hindsight/config.toml` at its root or in any folder below it:
 
@@ -390,7 +390,8 @@ Each recalled memory, in auto-recall and in the `hindsight_recall` tool, carries
 > into an empty recall. The server only guarantees `reranker` and `final` floors; a `semantic` or `keyword` floor
 > prunes just its own retrieval arm there, and a result found by another arm still comes back with a `null` score
 > for that stage. The plugin therefore also checks every floor against the scores each result reports, and rejects
-> a result that does not report the floored stage. Check the scores on your own bank before tuning a floor: with a
+> a result that does not report the floored stage. When no result carries a `reranker` score (the server fell back to
+> `rrf` ranking because its reranker is down), a `reranker` floor is skipped rather than rejecting everything. Check the scores on your own bank before tuning a floor: with a
 > multilingual embedding model, `{"semantic": 0.5}` separated relevant from unrelated queries better than the
 > reranker did. Unset by default, so nothing changes unless you opt in.
 
