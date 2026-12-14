@@ -1056,6 +1056,67 @@ describe("prepareRetentionTranscript", () => {
     ).toBe(true);
   });
 
+  it("drops tool discovery and Hindsight's own tools, with their results (#6893)", () => {
+    const call = (id: string, name: string, args: Record<string, unknown>) => ({
+      type: "toolCall",
+      id,
+      name,
+      arguments: args,
+    });
+    const result = (id: string, text: string) => ({
+      role: "toolResult",
+      toolCallId: id,
+      content: [{ type: "text", text }],
+    });
+    const messages = [
+      { role: "user", content: "Find a climbing gym and remember it" },
+      {
+        role: "assistant",
+        content: [
+          // Code mode: discovery inside the exec cell.
+          call("d1", "exec", { code: 'return await catalog.search("memory");' }),
+          call("d2", "exec", { code: "return await hindsight_reflect.describe();" }),
+          call("d3", "exec", { code: 'return API.read("results.d.ts");' }),
+          // Code mode: the plugin's own tool called from the cell.
+          call("d4", "exec", { code: 'return await hindsight_recall({ query: "gym" });' }),
+          // Tool-search mode and native plugin tools.
+          call("d5", "tool_search", { query: "memory" }),
+          call("d6", "tool_describe", { name: "hindsight_reflect" }),
+          call("d7", "hindsight_recall", { query: "gym" }),
+          call("d8", "mcp__hindsight__recall", { query: "gym" }),
+          // Real work: kept.
+          call("k1", "exec", { code: 'return await web_search({ query: "climbing gym" });' }),
+          call("k2", "exec", { command: "ls" }),
+          call("k3", "tool_call", { name: "web_search", input: {} }),
+        ],
+      },
+      result("d1", '["hindsight_reflect"]'),
+      result("d2", "The tool 'hindsight_reflect' synthesizes reasoned answers"),
+      result("d3", "interface Results {}"),
+      result("d4", "User climbs at Boulder Barn"),
+      result("d5", "hindsight_get_page_tree: browse the bank's pages"),
+      result("d6", "hindsight_reflect: synthesizes answers"),
+      result("d7", "User climbs at Boulder Barn"),
+      result("d8", "User climbs at Boulder Barn"),
+      result("k1", "Boulder Barn, open 7-22"),
+      result("k2", "notes.md"),
+      result("k3", "Crag Hall, open 9-21"),
+      { role: "assistant", content: [{ type: "text", text: "Boulder Barn is open 7-22." }] },
+    ];
+    const parsed = JSON.parse(prepareRetentionTranscript(messages, baseConfig)!.transcript);
+    const blocks = parsed.flatMap((m: any) => m.content);
+    expect(blocks.filter((b: any) => b.type === "tool_use").map((b: any) => b.id)).toEqual([
+      "k1",
+      "k2",
+      "k3",
+    ]);
+    expect(blocks.filter((b: any) => b.type === "tool_result").map((b: any) => b.content)).toEqual([
+      "Boulder Barn, open 7-22",
+      "notes.md",
+      "Crag Hall, open 9-21",
+    ]);
+  });
+
   it("truncates tool_result content at 2000 chars", () => {
     const big = "x".repeat(3000);
     const messages = [

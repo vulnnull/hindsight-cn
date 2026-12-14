@@ -3887,7 +3887,34 @@ export function prepareRetentionTranscript(
 // loops on Hindsight's own MCP surface. Mirrors the claude-code integration.
 const OPERATIONAL_TOOL_PATTERN =
   /(?:recall|retain|reflect|search|extract|create_|delete_|update_|get_|list_)/i;
+// OpenClaw's tool-search mode exposes discovery as tools of their own; their
+// results are tool names, descriptions and schemas — the harness, not the
+// conversation (#6893). `tool_call` is a real invocation and stays.
+const DISCOVERY_TOOL_NAMES = new Set(["tool_search", "tool_describe"]);
+// OpenClaw code mode (2026.11+) hides every tool behind one `exec` tool that
+// runs JavaScript (`arguments.code`; the shell `exec` takes `command` instead).
+// Discovery happens inside that code: `catalog.search(q)`, `<tool>.describe()`,
+// `API.read(file)`. Retaining those cells turned tool descriptions into memories
+// ("The tool 'hindsight_reflect' synthesizes…") that crowded out real facts in
+// recall (#6893). The plugin's own `hindsight_*` tools are called the same way.
+// Matching on the code also drops a cell that finds a tool and calls it in one
+// go; the assistant's reply still records what was done.
+const CODE_MODE_SKIP_PATTERN =
+  /\bcatalog\.search\s*\(|\.describe\s*\(|\bAPI\.read\s*\(|\bhindsight_\w+\s*\(/;
 const TOOL_RESULT_MAX_CHARS = 2000;
+
+/**
+ * Tool calls left out of the retained transcript, call and result both:
+ * Hindsight's own tools (operational `mcp__*` ones and the plugin's native
+ * `hindsight_*` ones — their results are memories already, so retaining them
+ * again is a feedback loop) and OpenClaw's tool discovery.
+ */
+function isUnretainedToolCall(name: string, args: unknown): boolean {
+  if (name.startsWith("mcp__")) return OPERATIONAL_TOOL_PATTERN.test(name.split("__").pop() ?? "");
+  if (name.startsWith("hindsight_") || DISCOVERY_TOOL_NAMES.has(name)) return true;
+  const code = (args as { code?: unknown } | null | undefined)?.code;
+  return name === "exec" && typeof code === "string" && CODE_MODE_SKIP_PATTERN.test(code);
+}
 
 /**
  * Build an Anthropic-shaped message array from OpenClaw's session messages.
@@ -3907,10 +3934,24 @@ function buildAnthropicStructuredMessages(
 ): Array<{ role: string; content: any[]; timestamp?: string }> {
   const allowedRoles = new Set(pluginConfig.retainRoles || ["user", "assistant"]);
   const out: Array<{ role: string; content: any[]; timestamp?: string }> = [];
+  // A result arrives as its own message, linked to its call only by id.
+  const skippedCallIds = new Set<string>();
+  for (const msg of messages) {
+    if (msg?.role !== "assistant" || !Array.isArray(msg.content)) continue;
+    for (const block of msg.content) {
+      if (
+        block?.type === "toolCall" &&
+        typeof block.id === "string" &&
+        isUnretainedToolCall(String(block.name), block.arguments)
+      )
+        skippedCallIds.add(block.id);
+    }
+  }
 
   for (const msg of messages) {
     const rawRole = msg?.role;
     if (rawRole === "toolResult") {
+      if (skippedCallIds.has(msg.toolCallId)) continue;
       const toolResultBlock = buildToolResultBlock(msg);
       if (!toolResultBlock) continue;
       // Fold tool_result into a synthetic user message (Anthropic convention),
@@ -3979,9 +4020,7 @@ function extractStructuredBlocks(content: any, role: string): any[] {
       if (cleaned) blocks.push({ type: "text", text: cleaned });
     } else if (blockType === "toolCall" && role === "assistant") {
       const name = typeof block.name === "string" ? block.name : "unknown";
-      // Skip Hindsight's own MCP operational tools to avoid feedback loops.
-      if (name.startsWith("mcp__") && OPERATIONAL_TOOL_PATTERN.test(name.split("__").pop() ?? ""))
-        continue;
+      if (isUnretainedToolCall(name, block.arguments)) continue;
       const input = block.arguments && typeof block.arguments === "object" ? block.arguments : {};
       const id = typeof block.id === "string" ? block.id : undefined;
       const toolUse: any = { type: "tool_use", name, input };
