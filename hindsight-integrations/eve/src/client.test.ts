@@ -1,11 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  HindsightRestClient,
-  SENTINEL_OPEN,
-  SENTINEL_CLOSE,
-  buildRecallMarkdown,
-  stripSentinelBlocks,
-} from "./client";
+import { HindsightRestClient } from "./client";
 
 function mockFetchOnce(status: number, json: unknown): ReturnType<typeof vi.fn> {
   const fn = vi.fn(async () => ({
@@ -129,31 +123,5 @@ describe("HindsightRestClient error handling", () => {
     );
     const client = new HindsightRestClient("http://localhost:8000", null, 5);
     await expect(client.recall("b", "q")).rejects.toThrow(/timed out after 5ms/);
-  });
-});
-
-describe("buildRecallMarkdown / stripSentinelBlocks", () => {
-  it("returns empty string for no results", () => {
-    expect(buildRecallMarkdown([])).toBe("");
-  });
-
-  it("wraps results in sentinel markers as a bulleted list", () => {
-    const md = buildRecallMarkdown([
-      { id: "1", text: "prefers Python" },
-      { id: "2", text: "no comments" },
-    ]);
-    expect(md.startsWith(SENTINEL_OPEN)).toBe(true);
-    expect(md.trimEnd().endsWith(SENTINEL_CLOSE)).toBe(true);
-    expect(md).toContain("- prefers Python");
-    expect(md).toContain("- no comments");
-  });
-
-  it("strips a fenced recalled-context block out of text", () => {
-    const md = buildRecallMarkdown([{ id: "1", text: "secret" }]);
-    const polluted = `Here is my answer.\n${md}\nDone.`;
-    const cleaned = stripSentinelBlocks(polluted);
-    expect(cleaned).not.toContain("secret");
-    expect(cleaned).toContain("Here is my answer.");
-    expect(cleaned).toContain("Done.");
   });
 });

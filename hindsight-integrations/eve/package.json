@@ -41,11 +41,11 @@
     "prepublishOnly": "npm run clean && npm run build"
   },
   "peerDependencies": {
-    "eve": ">=0.45.1"
+    "eve": "^1.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "eve": "0.66.2",
+    "eve": "^1.11.0",
     "tsup": "^8.5.1",
     "typescript": "^5.7.0",
     "vitest": "^4.1.12"
