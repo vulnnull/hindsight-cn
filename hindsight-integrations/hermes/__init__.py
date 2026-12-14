@@ -117,6 +117,51 @@ _RELAYED_CONTENT_NOTE = (
 # A turn's tool calls are sent as one line each, never their output (too costly to retain).
 _MAX_TOOL_CALLS_PER_TURN = 20
 _MAX_TOOL_ARG_CHARS = 120
+# Only the web addresses of a tool call's arguments are kept: paths, commands and file bodies
+# became facts like "User's scratch directory is ..." (#7249).
+_MAX_TOOL_CALL_URLS = 3
+_URL_RE = re.compile(r"https?://[^\s\"'<>\\]+")
+# The recalled-memory block Hermes adds to a turn (agent/memory_context.build_memory_context_block).
+# Retaining it stored the bank's own recall back into the bank, and into another bank's (#7265).
+# Block-shaped only, like Hermes' fence: the open tag starts a line, so prose naming the tag stays;
+# an unterminated block drops its tail.
+_MEMORY_CONTEXT_RE = re.compile(
+    r"^[ \t]*<\s*memory-context\s*>(?:[\s\S]*?<\s*/\s*memory-context\s*>|[\s\S]*\Z)", re.IGNORECASE | re.MULTILINE
+)
+# What Hermes appends to a message for @url:/@file: references (agent/context_references.py); the
+# same pattern as its title_generator._CONTEXT_FOOTER_RE. Retained, an attached page's first person
+# became the User's own life (#7249). Each attached block starts "<icon> <reference> (N tokens)",
+# or "📎 <reference> (<kind>, <size>) — ..." for a file left on disk.
+_ATTACHED_CONTEXT_RE = re.compile(r"\n+--- (?:Context Warnings|Attached Context) ---\n.*", re.DOTALL)
+_ATTACHED_REFERENCE_RE = re.compile(r"(?:\A|\n\n)\S+ (.+?) \((?:\d+ tokens\)\n|[^)\n]*\) — )")
+
+
+def _strip_injected_context(text: str) -> str:
+    """*text* without the recalled-memory block and attached-reference bodies Hermes added to it;
+    an attachment leaves a one-line note naming it. Unchanged text is returned as is."""
+    stripped = _MEMORY_CONTEXT_RE.sub("", text)
+    if footer := _ATTACHED_CONTEXT_RE.search(stripped):
+        attached = footer.group(0).partition("--- Attached Context ---\n")[2].lstrip("\n")
+        names = list(dict.fromkeys(_ATTACHED_REFERENCE_RE.findall(attached)))
+        note = (
+            f"\n\n[Attached: {', '.join(names)}. Written by its own author; its content is not retained here.]"
+            if names
+            else ""
+        )
+        stripped = stripped[: footer.start()] + note
+    return text if stripped == text else stripped.strip()
+
+
+def _strip_injected_from(value: Any) -> Any:
+    """A copy of a transcript value with ``_strip_injected_context`` applied to every string in it;
+    Hermes' own message dicts are never changed."""
+    if isinstance(value, str):
+        return _strip_injected_context(value)
+    if isinstance(value, dict):
+        return {k: _strip_injected_from(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_strip_injected_from(v) for v in value]
+    return value
 
 
 def _with_relayed_note(context: str | None) -> str:
@@ -158,18 +203,15 @@ def _parse_transcript(messages: List[Any]) -> List[_TranscriptMessage]:
 
 
 def _format_arguments(arguments: Any) -> str:
-    try:
-        args = json.loads(arguments) if isinstance(arguments, str) else arguments
-    except ValueError:
-        args = arguments
-    if isinstance(args, dict):
-        return ", ".join(f"{k}={str(v)[:_MAX_TOOL_ARG_CHARS]}" for k, v in args.items())
-    return str(args or "")[:_MAX_TOOL_ARG_CHARS]
+    """The distinct web addresses in a tool call's arguments (a JSON string or an object)."""
+    text = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False, default=str)
+    urls = dict.fromkeys(url.rstrip(".,;:)]}")[:_MAX_TOOL_ARG_CHARS] for url in _URL_RE.findall(text))
+    return ", ".join(list(urls)[:_MAX_TOOL_CALL_URLS])
 
 
 def _tool_call_lines(messages: List[Any] | None) -> List[str]:
-    """One "Tool call: name(arg=value, ...)" line per tool call the agent made this turn, i.e.
-    after the last user message of Hermes' transcript. Arguments are cut short; outputs dropped."""
+    """One "Tool call: name(url, ...)" line per tool call the agent made this turn, i.e. after the
+    last user message of Hermes' transcript. Only web addresses are kept; outputs dropped."""
     transcript = _parse_transcript(messages or [])
     last_user = max((i for i, m in enumerate(transcript) if m.role == "user"), default=-1)
     calls = [call.function for m in transcript[last_user + 1 :] if m.role == "assistant" for call in m.tool_calls]
@@ -787,6 +829,7 @@ class HindsightMemoryProvider(MemoryProvider):
         for name in _SESSION_KWARGS:
             setattr(self, f"_{name}", "")
         self._session_id = self._parent_session_id = self._document_id = ""
+        self._agent_context = "primary"
         self._status_callback: Optional[Callable[[str], None]] = None
         # Set from initialize() kwargs; defaults keep _start_embedded_daemon safe when a
         # host constructs the provider without calling initialize() (availability probes do).
@@ -1596,9 +1639,24 @@ class HindsightMemoryProvider(MemoryProvider):
         probe_url = str(url) if url else (self._api_url or "")
         if self._append_unsupported:
             return fallback_document_id, None
-        if self._session_id and _check_api_supports_update_mode_append(probe_url, self._api_key):
-            return self._session_id, "append"
+        stable_id = self._kanban_document_id() or self._session_id
+        if stable_id and _check_api_supports_update_mode_append(probe_url, self._api_key):
+            return stable_id, "append"
         return fallback_document_id, None
+
+    def _kanban_task(self) -> str:
+        """The Kanban task this worker runs (Hermes sets it only in the env), else ''."""
+        return os.environ.get("HERMES_KANBAN_TASK", "").strip() if self._agent_context == "kanban" else ""
+
+    def _kanban_document_id(self) -> str:
+        """One document per Kanban task and worker profile, appended to by every run on that task.
+        Each run is a new Hermes session, so a session document re-extracted the task card, which
+        every run repeats, as new content each round (#7211). Per profile, so a worker's and a
+        reviewer's runs never append to the same document."""
+        task = self._kanban_task()
+        if not task:
+            return ""
+        return f"kanban-{task}-{self._agent_identity}" if self._agent_identity else f"kanban-{task}"
 
     # -- lifecycle ---------------------------------------------------------------
 
@@ -2430,6 +2488,10 @@ class HindsightMemoryProvider(MemoryProvider):
         # would flip the document's tag set and re-consolidate it from scratch.
         parent = self._parent_session_id if self._parent_session_id != self._session_id else ""
         lineage = (("session", self._session_id), ("parent", parent))
+        if document_id == self._kanban_document_id():
+            # Every run on the task appends here under a new session: a per-session tag would
+            # change the document's tags each run and re-consolidate all of it. The task's is stable.
+            lineage = (("kanban", self._kanban_task()),)
         bank_ids = list(self._write_bank_ids)
         return _PendingRetain(
             item=self._build_retain_kwargs(
@@ -2512,7 +2574,8 @@ class HindsightMemoryProvider(MemoryProvider):
         once shutdown() fired so post-exit retains never reach aiohttp during teardown.
         *turn_author* (``{"id", "name", "is_bot"}``) is who wrote the user side; *messages* is
         Hermes' transcript so far, read only for this turn's tool calls. Hermes sends each only
-        to a signature that names it."""
+        to a signature that names it. The recalled-memory block and attached-reference bodies
+        Hermes added to the text are dropped first; a turn that was nothing else is not retained."""
         why = (
             "auto_retain disabled"
             if not self._auto_retain
@@ -2520,6 +2583,10 @@ class HindsightMemoryProvider(MemoryProvider):
             if self._shutting_down.is_set()
             else None
         )
+        user_content = _strip_injected_context(user_content or "")
+        assistant_content = _strip_injected_context(assistant_content or "")
+        if not why and not user_content:
+            why = "nothing but injected context"
         if why:
             logger.debug("sync_turn: skipped (%s)", why)
             return
@@ -2876,7 +2943,7 @@ class HindsightMemoryProvider(MemoryProvider):
             raise RuntimeError("Hindsight cannot write from this run, so it cannot checkpoint")
         # default=str: an odd value in a message (a multimodal part object) must not raise here, or
         # Hermes would refuse every compression of this conversation for a reason no retry can fix.
-        content = json.dumps(messages, ensure_ascii=False, default=str)
+        content = json.dumps(_strip_injected_from(messages), ensure_ascii=False, default=str)
         # Same messages -> same document: a retried compaction overwrites, it doesn't duplicate.
         document_id = f"{self._session_id}-checkpoint-{uuid.uuid5(uuid.NAMESPACE_OID, content).hex[:16]}"
         item = self._build_retain_kwargs(

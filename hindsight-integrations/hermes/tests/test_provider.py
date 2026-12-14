@@ -84,9 +84,8 @@ def test_a_turns_tool_calls_are_retained_by_name_and_arguments_not_output(provid
 
     retained = [json.loads(_retain_item(fake, i)["content"]) for i in range(2)]
     assert [m["role"] for m in retained[0]] == ["user", "tool", "assistant"]
-    assert retained[0][1]["content"] == (
-        "Tool call: youtube_transcript(url=https://yt/abc)\nTool call: write_file(path=a.md, body=" + "x" * 120 + ")"
-    )
+    # Only web addresses: paths and file bodies became facts about the agent's files (#7249).
+    assert retained[0][1]["content"] == "Tool call: youtube_transcript(https://yt/abc)\nTool call: write_file()"
     assert [m["role"] for m in retained[1]] == ["user", "assistant"]
     context = _retain_item(fake)["context"]
     assert context.startswith("my notes. ") and plugin._RELAYED_CONTENT_NOTE in context  # custom context kept
@@ -95,7 +94,7 @@ def test_a_turns_tool_calls_are_retained_by_name_and_arguments_not_output(provid
 def test_tool_calls_beyond_the_cap_are_counted_not_listed():
     calls = [{"function": {"name": f"t{i}", "arguments": "not json"}} for i in range(25)]
     lines = plugin._tool_call_lines([{"role": "user"}, {"role": "assistant", "tool_calls": calls}])
-    assert len(lines) == 21 and lines[0] == "Tool call: t0(not json)" and lines[-1] == "... and 5 more tool calls"
+    assert len(lines) == 21 and lines[0] == "Tool call: t0()" and lines[-1] == "... and 5 more tool calls"
 
 
 def test_a_malformed_transcript_row_is_skipped_not_fatal():
@@ -107,7 +106,7 @@ def test_a_malformed_transcript_row_is_skipped_not_fatal():
         {"role": "assistant", "tool_calls": None},
         {"role": "assistant", "tool_calls": [{"function": {"name": "search", "arguments": {"query": "x"}}}]},
     ]
-    assert plugin._tool_call_lines(messages) == ["Tool call: search(query=x)"]
+    assert plugin._tool_call_lines(messages) == ["Tool call: search()"]
     assert plugin._tool_call_lines(None) == []
 
 
@@ -1454,3 +1453,108 @@ def test_session_context_skipped_while_the_embedded_daemon_is_down(provider, mon
     monkeypatch.setattr(plugin, "_daemon_is_running", lambda profile: False)
     assert "Session Context" not in instance.system_prompt_block()
     assert client.reads == []
+
+
+def test_tool_call_lines_keep_only_distinct_web_addresses():
+    """#7249: `key=value` arguments put the agent's working paths in the bank as the User's."""
+    args = json.dumps(
+        {
+            "url": "https://a.example/x",
+            "also": "see https://a.example/x, then https://b.example/y.",
+            "path": "~/.hermes/tmp",
+        }
+    )
+    assert plugin._format_arguments(args) == "https://a.example/x, https://b.example/y"
+    urls = {f"u{i}": f"https://h{i}.example" for i in range(5)}
+    assert plugin._format_arguments(urls) == "https://h0.example, https://h1.example, https://h2.example"
+    assert plugin._format_arguments({"command": "ls ~/.hermes/cache/scratch"}) == ""
+
+
+_RECALL_BLOCK = (
+    "<memory-context>\n[System note: The following is recalled memory context, NOT new user input.]\n\n"
+    "- bank A's secret marker\n</memory-context>"
+)
+
+
+def test_the_recalled_memory_block_hermes_injected_is_not_retained(provider):
+    """#7265: the block went back into the bank, and into another isolated bank's."""
+    instance, fake = provider({"retain_every_n_turns": 3})
+    instance.sync_turn(f"what next?\n\n{_RECALL_BLOCK}", f"Quoting it:\n{_RECALL_BLOCK}")
+    instance.sync_turn(_RECALL_BLOCK, "ok")  # nothing but the block: not a turn
+    instance.sync_turn("explain the <memory-context> tag", "It fences recall.")  # prose naming it stays
+    instance.sync_turn("cut off\n<memory-context>\n- half a block", "ok")  # unterminated: tail dropped
+    instance.shutdown()
+
+    assert _messages_of(fake) == [
+        "User: what next?",
+        "Assistant: Quoting it:",
+        "User: explain the <memory-context> tag",
+        "Assistant: It fences recall.",
+        "User: cut off",
+        "Assistant: ok",
+    ]
+
+
+_ATTACHED_TURN = (
+    "audit this @url:https://yt.example/v on our setup\n\n"
+    "--- Context Warnings ---\n- @file:gone.md: file not found\n\n"
+    "--- Attached Context ---\n\n"
+    "🌐 @url:https://yt.example/v (900 tokens)\nI run a VPS with 2 cores and tested it myself.\n\n"
+    "📄 @file:notes.md (12 tokens)\n```markdown\nmy notes\n```\n\n"
+    "📎 @file:photo.png (image, 3 KB) — not inlined. It is available on disk at `/tmp/photo.png`."
+)
+
+
+def test_attached_reference_content_is_replaced_by_a_note_naming_it(provider):
+    """#7249: an attached page's first person was retained as the User's own words."""
+    instance, fake = provider({})
+    instance.sync_turn(_ATTACHED_TURN, "Done.")
+    instance.shutdown()
+
+    user = _messages_of(fake)[0]
+    assert user == (
+        "User: audit this @url:https://yt.example/v on our setup\n\n"
+        "[Attached: @url:https://yt.example/v, @file:notes.md, @file:photo.png. Written by its own author; "
+        "its content is not retained here.]"
+    )
+
+
+def test_a_checkpoint_drops_injected_context_without_changing_hermes_messages(provider):
+    """#7265/#7249: the checkpoint serialises whole messages, sidecars and multimodal parts included."""
+    instance, client = provider()
+    messages = [
+        {"role": "user", "content": "hi", "api_content": f"hi\n\n{_RECALL_BLOCK}"},
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": _ATTACHED_TURN}, {"type": "text", "text": _RECALL_BLOCK}],
+        },
+    ]
+    original = json.dumps(messages)
+    instance.on_pre_compress(messages, require_checkpoint=True)
+    instance.shutdown()
+
+    sent = client.retains[0]["items"][0]["content"]
+    assert "memory-context" not in sent and "bank A's secret marker" not in sent and "2 cores" not in sent
+    assert json.loads(sent)[0] == {"role": "user", "content": "hi", "api_content": "hi"}
+    assert json.dumps(messages) == original
+
+
+def test_every_run_on_a_kanban_task_appends_to_one_document(provider, monkeypatch):
+    """#7211: each run is a new session, so the task card every run repeats was re-extracted as new
+    content each round. One document per task and profile, with a tag that doesn't change per run."""
+    monkeypatch.setenv("HERMES_KANBAN_TASK", "t_42")
+    first, fake = provider({"retain_kanban": True}, session_id="run-1", agent_identity="worker")
+    first.sync_turn("card", "did it")
+    first.shutdown()
+    second, _ = provider({"retain_kanban": True}, client=fake, session_id="run-2", agent_identity="worker")
+    second.sync_turn("card + review comments", "fixed it")
+    second.shutdown()
+    reviewer, _ = provider({"retain_kanban": True}, client=fake, session_id="run-3", agent_identity="reviewer")
+    reviewer.sync_turn("review the card", "approved")
+    reviewer.shutdown()
+
+    assert [r["document_id"] for r in fake.retains] == ["kanban-t_42-worker"] * 2 + ["kanban-t_42-reviewer"]
+    for i in range(3):
+        item = _retain_item(fake, i)
+        assert item["update_mode"] == "append"
+        assert "kanban:t_42" in item["tags"] and not any(t.startswith("session:") for t in item["tags"])
