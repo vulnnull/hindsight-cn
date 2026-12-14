@@ -112,7 +112,7 @@ The plugin is in the **Obsidian community store**, so installing it is one click
 1. Open **Settings → Community plugins → Browse**.
 2. Search for **Hindsight**, click **Install**, then **Enable**.
 
-> Want bleeding-edge beta builds before they hit the store? You can also track them via [BRAT](https://github.com/TfTHacker/obsidian42-brat) by adding the repository [`vectorize-io/hindsight-obsidian`](https://github.com/vectorize-io/hindsight-obsidian).
+> Want bleeding-edge beta builds before they hit the store? You can also track them via [BRAT](https://github.com/TfTHacker/obsidian42-brat) by adding the repository [`hindsightai/hindsight-obsidian`](https://github.com/hindsightai/hindsight-obsidian).
 
 Then point it at Hindsight. The recommended path is **Hindsight Cloud**: [sign up free](https://ui.hindsight.ai), grab an API key, and paste it into **Settings → Hindsight**. No server to run; sync and reflect happen against Cloud.
 

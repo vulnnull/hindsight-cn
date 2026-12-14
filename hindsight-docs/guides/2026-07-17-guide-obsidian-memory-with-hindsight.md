@@ -20,7 +20,7 @@ This guide walks through installing the plugin, pointing it at your Hindsight ba
 
 > **Quick answer**
 >
-> 1. Install the plugin via [BRAT](https://github.com/TfTHacker/obsidian42-brat) from the repo `vectorize-io/hindsight-obsidian`, then enable it under **Settings → Community plugins**.
+> 1. Install the plugin via [BRAT](https://github.com/TfTHacker/obsidian42-brat) from the repo `hindsightai/hindsight-obsidian`, then enable it under **Settings → Community plugins**.
 > 2. Open **Settings → Hindsight** and set the **API URL** and **API key** (Cloud), or point the API URL at your self-hosted server.
 > 3. Run **Sync vault now** to ingest your notes as Hindsight documents.
 > 4. Open the chat panel and ask a question — answers come back grounded, with citations.
@@ -36,7 +36,7 @@ Before you start, make sure you have:
 
 ## Step 1: Install the plugin
 
-While the plugin is in beta, install it via [BRAT](https://github.com/TfTHacker/obsidian42-brat). Add the repository [`vectorize-io/hindsight-obsidian`](https://github.com/vectorize-io/hindsight-obsidian) — the dedicated plugin repo BRAT installs from — then enable it under **Settings → Community plugins**.
+While the plugin is in beta, install it via [BRAT](https://github.com/TfTHacker/obsidian42-brat). Add the repository [`hindsightai/hindsight-obsidian`](https://github.com/hindsightai/hindsight-obsidian) — the dedicated plugin repo BRAT installs from — then enable it under **Settings → Community plugins**.
 
 If you prefer to self-host Hindsight rather than use Cloud, run a local server:
 
