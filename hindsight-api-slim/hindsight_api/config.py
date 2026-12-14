@@ -749,6 +749,7 @@ ENV_RERANKER_TEI_HTTP_TIMEOUT = "HINDSIGHT_API_RERANKER_TEI_HTTP_TIMEOUT"
 ENV_RERANKER_COHERE_TIMEOUT = "HINDSIGHT_API_RERANKER_COHERE_TIMEOUT"
 ENV_RERANKER_COHERE_MAX_CONCURRENT = "HINDSIGHT_API_RERANKER_COHERE_MAX_CONCURRENT"
 ENV_RERANKER_OPENROUTER_TIMEOUT = "HINDSIGHT_API_RERANKER_OPENROUTER_TIMEOUT"
+ENV_RERANKER_OPENROUTER_EXTRA_BODY = "HINDSIGHT_API_RERANKER_OPENROUTER_EXTRA_BODY"
 ENV_RERANKER_ZEROENTROPY_TIMEOUT = "HINDSIGHT_API_RERANKER_ZEROENTROPY_TIMEOUT"
 ENV_RERANKER_SILICONFLOW_TIMEOUT = "HINDSIGHT_API_RERANKER_SILICONFLOW_TIMEOUT"
 ENV_RERANKER_ALIBABA_TIMEOUT = "HINDSIGHT_API_RERANKER_ALIBABA_TIMEOUT"
@@ -3339,6 +3340,8 @@ class RerankerMemberConfig:
     openrouter_model: str
     openrouter_base_url: str
     openrouter_timeout: float
+    # Merged into every rerank request body, e.g. {"provider": {"zdr": true}} for OpenRouter routing.
+    openrouter_extra_body: dict | None
     # flashrank
     flashrank_model: str
     flashrank_cache_dir: str | None
@@ -3510,6 +3513,7 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 openrouter_model=_member_str(base, "OPENROUTER_MODEL", DEFAULT_RERANKER_OPENROUTER_MODEL),
                 openrouter_base_url=_member_str(base, "OPENROUTER_BASE_URL", DEFAULT_RERANKER_OPENROUTER_BASE_URL),
                 openrouter_timeout=_member_float(base, "OPENROUTER_TIMEOUT", DEFAULT_RERANKER_OPENROUTER_TIMEOUT),
+                openrouter_extra_body=json.loads(os.getenv(base + "OPENROUTER_EXTRA_BODY", "null")),
                 flashrank_model=_member_str(base, "FLASHRANK_MODEL", DEFAULT_RERANKER_FLASHRANK_MODEL),
                 flashrank_cache_dir=_member_opt_str(base, "FLASHRANK_CACHE_DIR"),
                 flashrank_cpu_mem_arena=_member_bool(
@@ -4402,6 +4406,7 @@ class HindsightConfig:
     embeddings_gemini_batch_size: int = DEFAULT_EMBEDDINGS_GEMINI_BATCH_SIZE
     embeddings_openai_dimensions: int | None = None
     embeddings_openai_extra_body: dict | None = None
+    reranker_openrouter_extra_body: dict | None = None
     embeddings_query_prefix: str = DEFAULT_EMBEDDINGS_QUERY_PREFIX
     embeddings_passage_prefix: str = DEFAULT_EMBEDDINGS_PASSAGE_PREFIX
     embeddings_zeroentropy_api_key: str | None = None
@@ -4820,6 +4825,7 @@ class HindsightConfig:
             openrouter_model=self.reranker_openrouter_model,
             openrouter_base_url=self.reranker_openrouter_base_url,
             openrouter_timeout=self.reranker_openrouter_timeout,
+            openrouter_extra_body=self.reranker_openrouter_extra_body,
             # flashrank has no HindsightConfig fields — it is read from the env directly
             flashrank_model=os.environ.get(ENV_RERANKER_FLASHRANK_MODEL, DEFAULT_RERANKER_FLASHRANK_MODEL),
             flashrank_cache_dir=os.environ.get(ENV_RERANKER_FLASHRANK_CACHE_DIR, DEFAULT_RERANKER_FLASHRANK_CACHE_DIR),
@@ -5777,6 +5783,7 @@ class HindsightConfig:
             reranker_openrouter_timeout=float(
                 os.getenv(ENV_RERANKER_OPENROUTER_TIMEOUT, str(DEFAULT_RERANKER_OPENROUTER_TIMEOUT))
             ),
+            reranker_openrouter_extra_body=json.loads(os.getenv(ENV_RERANKER_OPENROUTER_EXTRA_BODY, "null")),
             # LiteLLM reranker (with backward-compatible fallback to shared config)
             reranker_litellm_api_base=os.getenv(ENV_RERANKER_LITELLM_API_BASE)
             or os.getenv(ENV_LITELLM_API_BASE, DEFAULT_LITELLM_API_BASE),

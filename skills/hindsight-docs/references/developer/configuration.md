@@ -1306,6 +1306,7 @@ ZeroEntropy's `zembed-1` supports Matryoshka dimensions: `2560`, `1280`, `640`, 
 | `HINDSIGHT_API_RERANKER_OPENROUTER_MODEL` | OpenRouter rerank model | `cohere/rerank-v3.5` |
 | `HINDSIGHT_API_RERANKER_OPENROUTER_TIMEOUT` | HTTP request timeout for OpenRouter reranker (seconds). | `60.0` |
 | `HINDSIGHT_API_RERANKER_OPENROUTER_BASE_URL` | Rerank endpoint URL (point at a Cohere-compatible gateway/proxy for metering) | `https://openrouter.ai/api/v1/rerank` |
+| `HINDSIGHT_API_RERANKER_OPENROUTER_EXTRA_BODY` | JSON dict merged into every OpenRouter rerank request — e.g. provider routing `{"provider":{"zdr":true,"data_collection":"deny"}}`. A constraint no provider meets makes the rerank fail instead of routing elsewhere. Indexed members read `HINDSIGHT_API_RERANKER_<n>_OPENROUTER_EXTRA_BODY`. Separate from the LLM and embeddings extra bodies | - |
 | `HINDSIGHT_API_RERANKER_HINDSIGHT_API_KEY` | Hindsight Inference key for reranking (`hs-rerank-1`). Without it, the key `hindsight-admin cloud login` saved | - |
 | `HINDSIGHT_API_RERANKER_COHERE_API_KEY` | Cohere API key for reranking (falls back to `HINDSIGHT_API_COHERE_API_KEY`) | - |
 | `HINDSIGHT_API_RERANKER_COHERE_MODEL` | Cohere rerank model | `rerank-english-v3.0` |

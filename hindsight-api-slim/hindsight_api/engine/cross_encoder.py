@@ -787,6 +787,7 @@ class CohereCompatibleRerankClient:
         timeout: float = 60.0,
         include_top_n: bool = True,
         include_return_documents: bool = False,
+        extra_body: dict[str, Any] | None = None,
     ):
         self.api_key = api_key
         self.model = model
@@ -794,6 +795,9 @@ class CohereCompatibleRerankClient:
         self.timeout = timeout
         self.include_top_n = include_top_n
         self.include_return_documents = include_return_documents
+        # Operator-supplied JSON merged last into every request (e.g. OpenRouter's
+        # {"provider": {"zdr": true}} routing, #7055), so it can override the fields above.
+        self.extra_body = extra_body
         self.initialized = False
         self._session = LoopLocalSession(
             timeout=per_phase_timeout(timeout),
@@ -841,6 +845,8 @@ class CohereCompatibleRerankClient:
         }
         if self.include_top_n:
             body["top_n"] = len(documents)
+        if self.extra_body:
+            body.update(self.extra_body)
 
         async with self._session.get().post(
             self.rerank_url,
@@ -870,6 +876,7 @@ class CohereCrossEncoder(CrossEncoderModel):
         base_url: str | None = None,
         timeout: float = 60.0,
         max_concurrent: int = DEFAULT_RERANKER_COHERE_MAX_CONCURRENT,
+        extra_body: dict[str, Any] | None = None,
     ):
         """
         Initialize Cohere cross-encoder client.
@@ -881,6 +888,8 @@ class CohereCrossEncoder(CrossEncoderModel):
             timeout: Request timeout in seconds (default: 60.0)
             max_concurrent: Rerank requests in flight at once across every recall in the
                 process; the rest wait here before sending.
+            extra_body: JSON merged into every request body. Only sent when base_url is set
+                (OpenRouter always sets it); the Cohere SDK path has no equivalent.
         """
         self.api_key = api_key
         self.model = model
@@ -903,6 +912,7 @@ class CohereCrossEncoder(CrossEncoderModel):
                 rerank_url=base_url,
                 timeout=timeout,
                 include_top_n=False,
+                extra_body=extra_body,
             )
             if base_url
             else None
@@ -2408,6 +2418,7 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
             model=member.openrouter_model,
             base_url=member.openrouter_base_url,
             timeout=member.openrouter_timeout,
+            extra_body=member.openrouter_extra_body,
         )
     elif provider == "flashrank":
         return FlashRankCrossEncoder(
