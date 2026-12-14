@@ -31,7 +31,7 @@ from hindsight_api.engine.llm_interface import (
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
 from hindsight_api.engine.llm_wrapper import validate_reply
-from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences
+from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
 from hindsight_api.engine.response_models import TokenUsage
 from hindsight_api.engine.structured_output import provider_json_schema
 from hindsight_api.metrics import get_metrics_collector
@@ -556,6 +556,7 @@ class GitHubCopilotLLM(LLMInterface):
         start_time = time.perf_counter()
 
         for attempt in range(max_retries + 1):
+            attempt_started = time.perf_counter()
             try:
                 system_suffix = ""
                 if response_format is not None:
@@ -630,6 +631,14 @@ class GitHubCopilotLLM(LLMInterface):
                     attempt + 1,
                     max_retries + 1,
                     error,
+                )
+                record_retried_attempt(
+                    provider=self.provider,
+                    model=self.model,
+                    scope=scope,
+                    messages=messages,
+                    error=error,
+                    started=attempt_started,
                 )
                 await asyncio.sleep(backoff)
 

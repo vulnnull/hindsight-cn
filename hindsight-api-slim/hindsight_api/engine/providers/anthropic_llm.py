@@ -518,6 +518,14 @@ class AnthropicLLM(LLMInterface):
                 last_exception = e
                 if attempt < max_retries:
                     logger.warning("Anthropic returned invalid JSON, retrying...")
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     await asyncio.sleep(backoff)
                     continue
@@ -536,6 +544,14 @@ class AnthropicLLM(LLMInterface):
                         f"falls back to schema-in-prompt from now on: {describe_llm_error(e)}"
                     )
                     self._output_format_rejected = True
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     return await self.call(
                         messages,
                         response_format=response_format,

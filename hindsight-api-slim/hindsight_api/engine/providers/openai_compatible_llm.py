@@ -416,7 +416,9 @@ def record_retried_attempt(
     error: BaseException,
     started: float,
 ) -> None:
-    """Trace an attempt that failed (an unusable reply, a timeout, a dropped connection) and is about to be retried.
+    """Trace a failed attempt that is about to be retried.
+
+    Any retried failure: an unusable or unparsable reply, a 429/5xx, a timeout, a dropped connection (#6630).
 
     The final failure is traced by the wrapper, but a retried attempt otherwise leaves
     only a log line: it was still billed (often for reasoning tokens), and counting
@@ -1546,6 +1548,14 @@ class OpenAICompatibleLLM(LLMInterface):
                             # on this path that establishes a deterministic
                             # generation.
                             if attempt < max_retries:
+                                record_retried_attempt(
+                                    provider=self.provider,
+                                    model=self.model,
+                                    scope=scope,
+                                    messages=messages,
+                                    error=json_err,
+                                    started=attempt_started,
+                                )
                                 backoff = min(initial_backoff * (2**attempt), max_backoff)
                                 await asyncio.sleep(backoff)
                                 last_exception = json_err
@@ -1770,6 +1780,14 @@ class OpenAICompatibleLLM(LLMInterface):
                         f"APIStatusError ({self.provider}/{self.model}, scope={scope}, "
                         f"attempt {attempt + 1}/{max_retries + 1}): {_summarize_status_error(e)}"
                     )
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     await asyncio.sleep(jittered_backoff(attempt, initial_backoff, max_backoff))
                 else:
                     logger.error(
@@ -1970,6 +1988,14 @@ class OpenAICompatibleLLM(LLMInterface):
                                 f"  Content preview: {content_preview!r}"
                             )
                             if attempt < max_retries:
+                                record_retried_attempt(
+                                    provider=self.provider,
+                                    model=self.model,
+                                    scope=scope,
+                                    messages=messages,
+                                    error=json_err,
+                                    started=attempt_started,
+                                )
                                 backoff = min(initial_backoff * (2**attempt), max_backoff)
                                 await asyncio.sleep(backoff)
                                 last_exception = json_err
@@ -2068,6 +2094,14 @@ class OpenAICompatibleLLM(LLMInterface):
                 retryable = e.status_code >= 500 or e.status_code in (408, 429)
                 if retryable and attempt < max_retries:
                     logger.warning(f"Ollama HTTP error (attempt {attempt + 1}/{max_retries + 1}): {e.status_code}")
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     await asyncio.sleep(backoff)
                     continue

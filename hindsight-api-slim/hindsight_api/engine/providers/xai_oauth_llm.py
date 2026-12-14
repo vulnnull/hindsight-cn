@@ -772,6 +772,14 @@ class XaiOAuthLLM(LLMInterface):
                             json_err,
                         )
                         if attempt < max_retries:
+                            record_retried_attempt(
+                                provider=self.provider,
+                                model=self.model,
+                                scope=scope,
+                                messages=messages,
+                                error=json_err,
+                                started=attempt_started,
+                            )
                             await asyncio.sleep(min(initial_backoff * (2**attempt), max_backoff))
                             last_exception = json_err
                             continue

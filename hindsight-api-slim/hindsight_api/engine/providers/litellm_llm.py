@@ -515,6 +515,14 @@ class LiteLLMLLM(LLMInterface):
                 last_exception = e
                 if attempt < max_retries:
                     logger.warning("LiteLLM returned invalid JSON, retrying...")
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     await asyncio.sleep(backoff)
                     continue
@@ -566,15 +574,15 @@ class LiteLLMLLM(LLMInterface):
                 # failed on its first attempt -- and a 400 mentioning a "limit" was
                 # retried (#5009).
                 if attempt < max_retries and _is_retryable(e):
-                    if isinstance(e, ProviderResponseError):
-                        record_retried_attempt(
-                            provider=self.provider,
-                            model=self.model,
-                            scope=scope,
-                            messages=messages,
-                            error=e,
-                            started=attempt_started,
-                        )
+                    # Every retried error, a 429/5xx too, not just an unusable reply (#6630).
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     await asyncio.sleep(jittered_backoff(attempt, initial_backoff, max_backoff))
                     continue
 

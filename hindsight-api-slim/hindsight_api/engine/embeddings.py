@@ -17,6 +17,7 @@ import os
 import socket
 import struct
 import threading
+import time
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
@@ -71,7 +72,7 @@ from ..config import (
 from .aiohttp_session import LoopLocal, LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
 from .bank_attribution import apply_bank_attribution
 from .llm_interface import ProviderRateLimitResetError
-from .llm_trace import add_provider_input_tokens
+from .llm_trace import add_provider_input_tokens, record_retried_model_attempt
 from .local_device import (
     LOCAL_MODEL_BUILD_LOCK,
     align_local_model_weights,
@@ -872,6 +873,7 @@ class RemoteTEIEmbeddings(Embeddings):
         delay = self.retry_delay
 
         for attempt in range(self.max_retries + 1):
+            attempt_started = time.monotonic()
             try:
                 async with self._session.get().request(method, url, json=json) as response:
                     await raise_for_status(response)
@@ -886,6 +888,7 @@ class RemoteTEIEmbeddings(Embeddings):
                     logger.warning(
                         f"TEI request failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. Retrying in {delay}s..."
                     )
+                    record_retried_model_attempt(e, attempt_started)
                     await asyncio.sleep(delay)
                     delay *= 2  # Exponential backoff
             except UpstreamHTTPError as e:
@@ -902,6 +905,7 @@ class RemoteTEIEmbeddings(Embeddings):
                         f"TEI transient error (attempt {attempt + 1}/{self.max_retries + 1}): {e}. "
                         f"Retrying in {sleep_delay:.2f}s..."
                     )
+                    record_retried_model_attempt(e, attempt_started)
                     await asyncio.sleep(sleep_delay)
                     delay *= 2
                 else:
@@ -914,6 +918,7 @@ class RemoteTEIEmbeddings(Embeddings):
                     logger.warning(
                         f"TEI request failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. Retrying in {delay}s..."
                     )
+                    record_retried_model_attempt(e, attempt_started)
                     await asyncio.sleep(delay)
                     delay *= 2  # Exponential backoff
 

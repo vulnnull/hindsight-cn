@@ -432,6 +432,14 @@ class CursorLLM(LLMInterface):
                             f"{self.provider} JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {e}"
                         )
                         if attempt < max_retries:
+                            record_retried_attempt(
+                                provider=self.provider,
+                                model=self.model,
+                                scope=scope,
+                                messages=messages,
+                                error=e,
+                                started=attempt_started,
+                            )
                             last_exception = e
                             await asyncio.sleep(min(initial_backoff * (2**attempt), max_backoff))
                             continue

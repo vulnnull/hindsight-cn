@@ -746,6 +746,14 @@ class CodexLLM(LLMInterface):
                         except json.JSONDecodeError:
                             logger.warning(f"Codex JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {e}")
                             if attempt < max_retries:
+                                record_retried_attempt(
+                                    provider=self.provider,
+                                    model=self.model,
+                                    scope=scope,
+                                    messages=messages,
+                                    error=e,
+                                    started=attempt_started,
+                                )
                                 backoff = min(initial_backoff * (2**attempt), max_backoff)
                                 await asyncio.sleep(backoff)
                                 attempt += 1
@@ -822,6 +830,14 @@ class CodexLLM(LLMInterface):
                             # budget slot — this is a dedicated auth-recovery
                             # attempt that shouldn't compete with backoff.
                             headers["Authorization"] = f"Bearer {self.access_token}"
+                            record_retried_attempt(
+                                provider=self.provider,
+                                model=self.model,
+                                scope=scope,
+                                messages=messages,
+                                error=e,
+                                started=attempt_started,
+                            )
                             logger.info("Codex auth refreshed after auth error; retrying request once")
                             continue
                         except CodexRefreshExpiredError as refresh_err:
@@ -859,6 +875,14 @@ class CodexLLM(LLMInterface):
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     logger.warning(
                         f"Codex HTTP error {status_code} (attempt {attempt + 1}/{max_retries + 1}): {error_detail}"
+                    )
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
                     )
                     await asyncio.sleep(backoff)
                     attempt += 1

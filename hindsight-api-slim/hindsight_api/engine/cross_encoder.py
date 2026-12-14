@@ -65,7 +65,7 @@ from ..config import (
 from .aiohttp_session import LoopLocal, LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
 from .bank_attribution import reranker_bank_attribution_headers
 from .decision_model import DecisionModel
-from .llm_trace import RERANK_SCOPE, trace_model_call
+from .llm_trace import RERANK_SCOPE, record_retried_model_attempt, trace_model_call
 from .local_device import (
     LOCAL_MODEL_BUILD_LOCK,
     align_local_model_weights,
@@ -601,6 +601,7 @@ class RemoteTEICrossEncoder(CrossEncoderModel):
 
         async with semaphore:
             for attempt in range(self.max_retries + 1):
+                attempt_started = time.monotonic()
                 try:
                     async with session.request(method, url, **kwargs) as response:
                         await raise_for_status(response)
@@ -612,6 +613,7 @@ class RemoteTEICrossEncoder(CrossEncoderModel):
                             f"TEI request failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. "
                             f"Retrying in {delay}s..."
                         )
+                        record_retried_model_attempt(e, attempt_started)
                         await asyncio.sleep(delay)
                         delay *= 2  # Exponential backoff
                 except aiohttp.ClientError as e:
@@ -623,6 +625,7 @@ class RemoteTEICrossEncoder(CrossEncoderModel):
                             f"TEI request failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. "
                             f"Retrying in {delay}s..."
                         )
+                        record_retried_model_attempt(e, attempt_started)
                         await asyncio.sleep(delay)
                         delay *= 2  # Exponential backoff
                 except OSError as e:
@@ -634,6 +637,7 @@ class RemoteTEICrossEncoder(CrossEncoderModel):
                             f"TEI request failed (attempt {attempt + 1}/{self.max_retries + 1}): {e}. "
                             f"Retrying in {delay}s..."
                         )
+                        record_retried_model_attempt(e, attempt_started)
                         await asyncio.sleep(delay)
                         delay *= 2  # Exponential backoff
                 except UpstreamHTTPError as e:
@@ -650,6 +654,7 @@ class RemoteTEICrossEncoder(CrossEncoderModel):
                             f"TEI transient error (attempt {attempt + 1}/{self.max_retries + 1}): {e}. "
                             f"Retrying in {sleep_delay:.2f}s..."
                         )
+                        record_retried_model_attempt(e, attempt_started)
                         await asyncio.sleep(sleep_delay)
                         delay *= 2
                     else:

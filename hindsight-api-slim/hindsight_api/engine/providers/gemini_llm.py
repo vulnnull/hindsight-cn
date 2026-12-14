@@ -514,6 +514,14 @@ class GeminiLLM(LLMInterface):
 
                     if attempt < max_retries:
                         logger.warning(f"Gemini returned empty response (reason: {block_reason}), retrying...")
+                        record_retried_attempt(
+                            provider=self.provider,
+                            model=self.model,
+                            scope=scope,
+                            messages=messages,
+                            error=RuntimeError(f"Gemini returned empty response (reason: {block_reason})"),
+                            started=attempt_started,
+                        )
                         backoff = min(initial_backoff * (2**attempt), max_backoff)
                         await asyncio.sleep(backoff)
                         continue
@@ -635,11 +643,27 @@ class GeminiLLM(LLMInterface):
                     logger.warning("Gemini returned invalid JSON, retrying with prompt-side schema guidance...")
                     cache_active = False
                     use_schema_prompt_fallback = True
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     generation_config = _build_generation_config(cache_active)
                     await asyncio.sleep(min(initial_backoff * (2**attempt), max_backoff))
                     continue
                 if attempt < max_retries:
                     logger.warning("Gemini returned invalid JSON, retrying...")
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     await asyncio.sleep(backoff)
                     continue
@@ -662,6 +686,14 @@ class GeminiLLM(LLMInterface):
                     if self._cache_manager is not None and cached_prefix is not None:
                         self._cache_manager.invalidate(cached_prefix)
                     cache_active = False
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     generation_config = _build_generation_config(cache_active)
                     continue
 
@@ -697,6 +729,14 @@ class GeminiLLM(LLMInterface):
                 if e.code in (429, 500, 502, 503, 504) or (e.code and e.code >= 500):
                     last_exception = e
                     if attempt < max_retries:
+                        record_retried_attempt(
+                            provider=self.provider,
+                            model=self.model,
+                            scope=scope,
+                            messages=messages,
+                            error=e,
+                            started=attempt_started,
+                        )
                         await asyncio.sleep(jittered_backoff(attempt, initial_backoff, max_backoff))
                     else:
                         logger.error(f"Gemini API error after {max_retries + 1} attempts: {str(e)}")
