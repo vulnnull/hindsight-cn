@@ -802,6 +802,8 @@ ENV_RERANKER_TYPESAFE_PRUNE_CANDIDATES = "HINDSIGHT_API_RERANKER_TYPESAFE_PRUNE_
 # Alibaba Cloud DashScope configuration (reranker only)
 ENV_RERANKER_ALIBABA_API_KEY = "HINDSIGHT_API_RERANKER_ALIBABA_API_KEY"
 ENV_RERANKER_ALIBABA_MODEL = "HINDSIGHT_API_RERANKER_ALIBABA_MODEL"
+ENV_RERANKER_ALIBABA_BASE_URL = "HINDSIGHT_API_RERANKER_ALIBABA_BASE_URL"
+ENV_RERANKER_ALIBABA_INSTRUCT = "HINDSIGHT_API_RERANKER_ALIBABA_INSTRUCT"
 
 # Google Discovery Engine reranker configuration
 ENV_RERANKER_GOOGLE_MODEL = "HINDSIGHT_API_RERANKER_GOOGLE_MODEL"
@@ -1785,6 +1787,9 @@ DEFAULT_RERANKER_TYPESAFE_MAX_CONCURRENT = 24
 DEFAULT_RERANKER_TYPESAFE_PRUNE_CANDIDATES = False
 
 DEFAULT_RERANKER_ALIBABA_MODEL = "qwen3-rerank"
+# Full rerank endpoint URL. A native DashScope URL (.../api/v1/services/rerank/...) switches
+# the request/response format to the native one; see DashScopeRerankClient.
+DEFAULT_RERANKER_ALIBABA_BASE_URL = "https://dashscope.aliyuncs.com/compatible-api/v1/reranks"
 
 DEFAULT_RERANKER_GOOGLE_MODEL = "semantic-ranker-default-004"
 
@@ -3386,6 +3391,8 @@ class RerankerMemberConfig:
     alibaba_api_key: str | None
     alibaba_model: str
     alibaba_timeout: float
+    alibaba_base_url: str
+    alibaba_instruct: str | None
     # google
     google_model: str
     google_project_id: str | None
@@ -3559,6 +3566,8 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 alibaba_api_key=_member_opt_str(base, "ALIBABA_API_KEY"),
                 alibaba_model=_member_str(base, "ALIBABA_MODEL", DEFAULT_RERANKER_ALIBABA_MODEL),
                 alibaba_timeout=_member_float(base, "ALIBABA_TIMEOUT", DEFAULT_RERANKER_ALIBABA_TIMEOUT),
+                alibaba_base_url=_member_str(base, "ALIBABA_BASE_URL", DEFAULT_RERANKER_ALIBABA_BASE_URL),
+                alibaba_instruct=_member_opt_str(base, "ALIBABA_INSTRUCT"),
                 google_model=_member_str(base, "GOOGLE_MODEL", DEFAULT_RERANKER_GOOGLE_MODEL),
                 google_project_id=_member_opt_str(base, "GOOGLE_PROJECT_ID"),
                 google_service_account_key=_member_opt_str(base, "GOOGLE_SERVICE_ACCOUNT_KEY"),
@@ -4074,6 +4083,8 @@ class HindsightConfig:
     reranker_alibaba_api_key: str | None
     reranker_alibaba_model: str
     reranker_alibaba_timeout: float
+    reranker_alibaba_base_url: str
+    reranker_alibaba_instruct: str | None
     reranker_google_model: str
     reranker_google_project_id: str | None
     reranker_google_service_account_key: str | None
@@ -4872,6 +4883,8 @@ class HindsightConfig:
             alibaba_api_key=self.reranker_alibaba_api_key,
             alibaba_model=self.reranker_alibaba_model,
             alibaba_timeout=self.reranker_alibaba_timeout,
+            alibaba_base_url=self.reranker_alibaba_base_url,
+            alibaba_instruct=self.reranker_alibaba_instruct,
             google_model=self.reranker_google_model,
             google_project_id=self.reranker_google_project_id,
             google_service_account_key=self.reranker_google_service_account_key,
@@ -5851,6 +5864,8 @@ class HindsightConfig:
             reranker_alibaba_timeout=float(
                 os.getenv(ENV_RERANKER_ALIBABA_TIMEOUT, str(DEFAULT_RERANKER_ALIBABA_TIMEOUT))
             ),
+            reranker_alibaba_base_url=os.getenv(ENV_RERANKER_ALIBABA_BASE_URL) or DEFAULT_RERANKER_ALIBABA_BASE_URL,
+            reranker_alibaba_instruct=os.getenv(ENV_RERANKER_ALIBABA_INSTRUCT) or None,
             # Google Discovery Engine reranker (with fallback to LLM Vertex AI keys)
             reranker_google_model=os.getenv(ENV_RERANKER_GOOGLE_MODEL, DEFAULT_RERANKER_GOOGLE_MODEL),
             reranker_google_project_id=os.getenv(ENV_RERANKER_GOOGLE_PROJECT_ID)

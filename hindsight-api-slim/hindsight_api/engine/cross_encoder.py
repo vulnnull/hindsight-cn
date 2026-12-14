@@ -26,6 +26,7 @@ from .._thread_limits import bound_onnx_session, onnx_intra_op_threads
 from ..config import (
     DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS,
     DEFAULT_LITELLM_API_BASE,
+    DEFAULT_RERANKER_ALIBABA_BASE_URL,
     DEFAULT_RERANKER_ALIBABA_MODEL,
     DEFAULT_RERANKER_COHERE_MAX_CONCURRENT,
     DEFAULT_RERANKER_COHERE_MODEL,
@@ -2142,31 +2143,107 @@ class GoogleCrossEncoder(CrossEncoderModel):
         return all_scores
 
 
+class _DashScopeRerankResult(BaseModel):
+    index: int
+    relevance_score: float
+
+
+class _DashScopeCompatibleResponse(BaseModel):
+    results: list[_DashScopeRerankResult] = []
+
+
+class _DashScopeNativeOutput(BaseModel):
+    results: list[_DashScopeRerankResult] = []
+
+
+class _DashScopeNativeResponse(BaseModel):
+    output: _DashScopeNativeOutput
+
+
+class DashScopeRerankClient(CohereCompatibleRerankClient):
+    """DashScope rerank client speaking whichever format the configured URL serves.
+
+    DashScope has two rerank endpoints. The compatible one (``.../compatible-api/v1/reranks``)
+    takes the flat Cohere body and answers ``{results: [...]}``. The native one
+    (``.../api/v1/services/rerank/text-rerank/text-rerank``) nests the request under
+    ``input`` / ``parameters`` and answers ``{output: {results: [...]}}``; some models
+    (gte-rerank-v2, qwen3-vl-rerank) are only served there. The format follows the URL
+    path, so pasting the URL from Alibaba's docs is the only setting needed (#5491).
+    """
+
+    NATIVE_PATH_MARKER = "/services/rerank/"
+
+    def __init__(self, api_key: str, model: str, rerank_url: str, timeout: float, instruct: str | None):
+        super().__init__(api_key=api_key, model=model, rerank_url=rerank_url, timeout=timeout)
+        self.instruct = instruct
+        self.native = self.NATIVE_PATH_MARKER in rerank_url
+
+    async def scores(self, query: str | dict[str, str], documents: list[str | dict[str, str]]) -> list[float]:
+        if self.native:
+            # return_documents is left out: DashScope does not list it for qwen3.7-text-rerank,
+            # and it defaults to false anyway.
+            parameters: dict[str, object] = {"top_n": len(documents)}
+            if self.instruct:
+                parameters["instruct"] = self.instruct
+            body: dict[str, object] = {
+                "model": self.model,
+                "input": {"query": query, "documents": documents},
+                "parameters": parameters,
+            }
+        else:
+            body = {
+                "model": self.model,
+                "query": query,
+                "documents": documents,
+                "top_n": len(documents),
+                "return_documents": False,
+            }
+            if self.instruct:
+                body["instruct"] = self.instruct
+
+        async with self._session.get().post(
+            self.rerank_url,
+            headers=reranker_bank_attribution_headers(),
+            json=body,
+        ) as response:
+            await raise_for_status(response)
+            payload = await response.json(content_type=None)
+
+        if self.native:
+            results = _DashScopeNativeResponse.model_validate(payload).output.results
+        else:
+            results = _DashScopeCompatibleResponse.model_validate(payload).results
+        scores = [0.0] * len(documents)
+        for item in results:
+            scores[item.index] = item.relevance_score
+        return scores
+
+
 class AlibabaCloudCrossEncoder(CrossEncoderModel):
     """
     Alibaba Cloud DashScope text reranking API.
 
-    Uses the Cohere-compatible /reranks endpoint, which is the standard interface
-    for qwen3-rerank. Authentication via HINDSIGHT_API_RERANKER_ALIBABA_API_KEY
-    (or DASHSCOPE_API_KEY as a fallback).
+    Talks to ``rerank_url``: by default the Cohere-compatible /reranks endpoint (qwen3-rerank),
+    or the native DashScope endpoint when the URL points at one (see DashScopeRerankClient).
+    Authentication via HINDSIGHT_API_RERANKER_ALIBABA_API_KEY.
     See: https://help.aliyun.com/zh/model-studio/text-rerank-api
     """
-
-    RERANK_URL = "https://dashscope.aliyuncs.com/compatible-api/v1/reranks"
 
     def __init__(
         self,
         api_key: str,
         model: str = DEFAULT_RERANKER_ALIBABA_MODEL,
         timeout: float = 60.0,
+        rerank_url: str = DEFAULT_RERANKER_ALIBABA_BASE_URL,
+        instruct: str | None = None,
     ):
         self.model = model
-        self._client = CohereCompatibleRerankClient(
+        self._client = DashScopeRerankClient(
             api_key=api_key,
             model=model,
-            rerank_url=self.RERANK_URL,
+            rerank_url=rerank_url,
             timeout=timeout,
-            include_return_documents=False,
+            instruct=instruct,
         )
 
     @property
@@ -2524,6 +2601,8 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
             api_key=api_key,
             model=member.alibaba_model,
             timeout=member.alibaba_timeout,
+            rerank_url=member.alibaba_base_url,
+            instruct=member.alibaba_instruct,
         )
     elif provider == "typesafe":
         logger.warning(

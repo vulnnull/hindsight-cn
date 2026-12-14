@@ -1361,6 +1361,8 @@ ZeroEntropy's `zembed-1` supports Matryoshka dimensions: `2560`, `1280`, `640`, 
 | `HINDSIGHT_API_RERANKER_ALIBABA_API_KEY` | Alibaba Cloud DashScope API key for reranking | - |
 | `HINDSIGHT_API_RERANKER_ALIBABA_MODEL` | DashScope rerank model | `qwen3-rerank` |
 | `HINDSIGHT_API_RERANKER_ALIBABA_TIMEOUT` | HTTP request timeout for the Alibaba Cloud DashScope reranker (seconds). | `60.0` |
+| `HINDSIGHT_API_RERANKER_ALIBABA_BASE_URL` | Full rerank endpoint URL, for your region or workspace. A native DashScope URL (path contains `/api/v1/services/rerank/`, e.g. `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank`) switches to the native request format (`input` / `parameters`); `gte-rerank-v2` and `qwen3-vl-rerank` are served only there. Any other URL gets the Cohere-compatible format. Use the URL Alibaba's docs give for your model and region. | `https://dashscope.aliyuncs.com/compatible-api/v1/reranks` |
+| `HINDSIGHT_API_RERANKER_ALIBABA_INSTRUCT` | Optional task instruction sent with each rerank request (`instruct`). DashScope applies it only for `qwen3.7-text-rerank`, `qwen3-rerank` and `qwen3-vl-rerank`; unset, it ranks as question answering. | - |
 | `HINDSIGHT_API_RERANKER_GOOGLE_PROJECT_ID` | Google Cloud project ID for Discovery Engine reranking (falls back to `HINDSIGHT_API_LLM_VERTEXAI_PROJECT_ID`) | - |
 | `HINDSIGHT_API_RERANKER_GOOGLE_MODEL` | Google Discovery Engine ranking model | `semantic-ranker-default-004` |
 | `HINDSIGHT_API_RERANKER_GOOGLE_SERVICE_ACCOUNT_KEY` | Path to service account JSON key (falls back to `HINDSIGHT_API_LLM_VERTEXAI_SERVICE_ACCOUNT_KEY`). If unset, uses ADC. | - |
@@ -1538,8 +1540,15 @@ export HINDSIGHT_API_DECISION_MODEL_API_KEY=your-api-key
 
 # Alibaba Cloud DashScope - qwen3-rerank via Cohere-compatible /reranks endpoint
 export HINDSIGHT_API_RERANKER_PROVIDER=alibaba
-export HINDSIGHT_API_RERANKER_ALIBABA_API_KEY=your-dashscope-api-key  # or set DASHSCOPE_API_KEY
+export HINDSIGHT_API_RERANKER_ALIBABA_API_KEY=your-dashscope-api-key
 export HINDSIGHT_API_RERANKER_ALIBABA_MODEL=qwen3-rerank  # default, can omit
+
+# Alibaba Cloud DashScope - qwen3.7-text-rerank via the native DashScope endpoint
+export HINDSIGHT_API_RERANKER_PROVIDER=alibaba
+export HINDSIGHT_API_RERANKER_ALIBABA_API_KEY=your-dashscope-api-key
+export HINDSIGHT_API_RERANKER_ALIBABA_MODEL=qwen3.7-text-rerank
+export HINDSIGHT_API_RERANKER_ALIBABA_BASE_URL=https://your-workspace-id.cn-beijing.maas.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank
+export HINDSIGHT_API_RERANKER_ALIBABA_INSTRUCT="Given a question, retrieve relevant memories that help answer it."  # optional
 
 # LiteLLM proxy - unified gateway for multiple reranking providers (requires running LiteLLM proxy server)
 export HINDSIGHT_API_RERANKER_PROVIDER=litellm
