@@ -1683,7 +1683,7 @@ hindsight-admin cloud login     # signs in to Hindsight Cloud and saves a key
 export HINDSIGHT_API_DECISION_MODEL_PROVIDER=hindsight
 ```
 
-Instead of signing in, you can set `HINDSIGHT_API_DECISION_MODEL_API_KEY=hsk_...` with a key from Hindsight Cloud. Recall keeps its reranker; to rank recall with the decision model too, set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=hindsight`.
+Instead of signing in, you can set `HINDSIGHT_API_DECISION_MODEL_API_KEY=hsk_...` with a key from Hindsight Cloud. Recall uses it too; to keep recall on its reranker, set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=none`.
 
 Or with another provider, at its default model:
 

@@ -15,7 +15,7 @@ hindsight-admin cloud login     # signs in to Hindsight Cloud and saves a key
 export HINDSIGHT_API_DECISION_MODEL_PROVIDER=hindsight
 ```
 
-Instead of signing in, you can set `HINDSIGHT_API_DECISION_MODEL_API_KEY=hsk_...` with a key from Hindsight Cloud. Recall keeps its reranker; to rank recall with the decision model too, set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=hindsight`.
+Instead of signing in, you can set `HINDSIGHT_API_DECISION_MODEL_API_KEY=hsk_...` with a key from Hindsight Cloud. Recall uses it too; to keep recall on its reranker, set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=none`.
 
 The weights are open, so you can also [run it yourself](#run-it-yourself).
 ---
@@ -146,7 +146,7 @@ export HINDSIGHT_API_DECISION_MODEL_MODEL=hs-decide-1-flash
 export HINDSIGHT_API_DECISION_MODEL_API_KEY=<your key>
 ```
 
-As with the hosted model, recall keeps its reranker unless you also set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=hindsight`.
+As with the hosted model, recall uses it too unless you set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=none`.
 
 To run Hindsight and the model together, use the [`hs-decide` Docker Compose example](https://github.com/vectorize-io/hindsight/tree/main/docker/docker-compose/hs-decide), which also uses `hs-embed-1` and `hs-rerank-1`.
 

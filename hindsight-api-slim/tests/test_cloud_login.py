@@ -85,12 +85,13 @@ def test_explicit_request_ceiling_wins_over_provider_default(home, monkeypatch):
     assert config.decision_model_config("reflect").max_request_tokens == 20_000
 
 
-def test_recall_keeps_its_reranker_unless_overridden(home, monkeypatch):
+def test_recall_uses_the_global_decision_model_unless_overridden(home, monkeypatch):
+    # Recall used to skip the global hindsight provider unless its own override named it (#7367).
     _save(home)
     config = _config(monkeypatch, {"HINDSIGHT_API_DECISION_MODEL_PROVIDER": "hindsight"})
-    assert config.decision_model_config("recall") is None
-    monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER", "hindsight")
-    assert HindsightConfig.from_env().decision_model_config("recall").model == "hs-decide-1-flash"
+    assert config.decision_model_config("recall").model == "hs-decide-1-flash"
+    monkeypatch.setenv("HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER", "none")
+    assert HindsightConfig.from_env().decision_model_config("recall") is None
 
 
 def test_no_key_anywhere_names_the_login_command(home, monkeypatch):

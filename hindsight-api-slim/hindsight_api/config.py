@@ -6691,10 +6691,6 @@ class HindsightConfig:
             )
         if provider == "none":
             return None
-        # Hindsight's decision model is set up for consolidation, reflect and pages. Recall keeps
-        # its reranker unless the recall override names it: on recall the reranker evaluated better.
-        if provider == "hindsight" and operation == "recall" and own_provider is None:
-            return None
         defaults = DECISION_MODEL_PROVIDER_DEFAULTS[provider]
         inherits_global = provider == (self.decision_model_provider or "").lower()
 
