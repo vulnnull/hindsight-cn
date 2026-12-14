@@ -28,7 +28,7 @@ from rich.live import Live
 from rich.panel import Panel
 from rich.text import Text
 
-from ._http_probe import ProbeResponse, probe_get
+from ._http_probe import ProbeResponse, is_hindsight_api_version, probe_get
 from .embed_manager import EmbedManager
 from .profile_manager import ProfileLockTimeout, ProfileManager, ProfilePaths, lock_file, unlock_file
 
@@ -453,7 +453,11 @@ class DaemonEmbedManager(EmbedManager):
         """
         daemon_url = self.get_url(profile)
         response = _probe(f"{daemon_url}/health", LIVENESS_PROBE_TIMEOUT)
-        return response is not None and response.status_code == 200
+        if response is None or response.status_code != 200:
+            return False
+        # Anything else answering /health on the port (a hindsight-worker, say)
+        # is not the daemon; adopting it loses every write (issue #7466).
+        return is_hindsight_api_version(_probe(f"{daemon_url}/version", LIVENESS_PROBE_TIMEOUT))
 
     def _dev_api_command(self) -> list[str] | None:
         """Return the dev-mode launch command when running inside the monorepo."""
@@ -1056,6 +1060,10 @@ class DaemonEmbedManager(EmbedManager):
             The caller's "start" is effectively a no-op: the daemon is already up.
             Killing it would race concurrent starts (one process kills the other's
             freshly-started daemon, both rush to rebind the port).
+          * Port occupied by something that answers /health as healthy but is
+            not the Hindsight API (no `api_version` on /version — e.g. a
+            hindsight-worker) → False, neither reused nor killed (issue #7466).
+            Reusing it sent every retain to a server with no memory routes.
           * Port occupied but /health is unreachable, non-200, or does not return
             Hindsight's initialized health payload → treat as a stale daemon and
             attempt to reclaim it, but only after the listener's command line
@@ -1071,8 +1079,16 @@ class DaemonEmbedManager(EmbedManager):
         # concurrent startup races the socket can bind before /health returns
         # 200, so wait briefly before deciding the listener is stale/foreign.
         if self._wait_for_port_health(port):
-            logger.debug(f"Port {port} already serving a healthy hindsight daemon; reusing it")
-            return True
+            if is_hindsight_api_version(_probe(f"http://127.0.0.1:{port}/version", HEALTH_PROBE_TIMEOUT)):
+                logger.debug(f"Port {port} already serving a healthy hindsight daemon; reusing it")
+                return True
+            # Healthy, but not the API: e.g. a hindsight-worker bound to the
+            # profile port (issue #7466). Neither adopt it nor kill it.
+            logger.error(
+                f"Port {port} answers /health but is not a Hindsight API server (no /version); "
+                "check the port configured for this profile"
+            )
+            return False
 
         # Unhealthy after grace window — attempt to reclaim by killing the listener.
         if not self._is_port_in_use(port):
@@ -1141,7 +1157,7 @@ class DaemonEmbedManager(EmbedManager):
 
         # Ensure port is free before starting (handles stale daemons from version upgrades)
         if not self._clear_port(port):
-            logger.error(f"Cannot start daemon: port {port} is in use by a non-hindsight process")
+            logger.error(f"Cannot start daemon: port {port} is in use by a process that is not a Hindsight API daemon")
             return False
 
         # _clear_port returns True without killing when a healthy hindsight daemon

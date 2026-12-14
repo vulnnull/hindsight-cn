@@ -56,6 +56,15 @@ def replies(*handlers: Handler) -> Handler:
     return handler
 
 
+def by_path(routes: dict[str, Handler], default: Handler) -> Handler:
+    """Answer the paths in ``routes`` with their handler and every other path with ``default``."""
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        return await routes.get(request.path, default)(request)
+
+    return handler
+
+
 def closed_port() -> int:
     """A loopback port nothing listens on (connections are refused)."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:

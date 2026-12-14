@@ -14,6 +14,7 @@ from http.server import ThreadingHTTPServer
 import httpx
 import pytest
 
+from hindsight_embed._http_probe import ProbeResponse
 from hindsight_embed.control_center import lifecycle, providers, service
 from hindsight_embed.control_center.server import ControlCenterHandler
 from hindsight_embed.profile_manager import ProfileManager
@@ -57,6 +58,12 @@ def stopped(monkeypatch):
 # --------------------------------------------------------------------------
 # service layer
 # --------------------------------------------------------------------------
+
+_HEALTH = ProbeResponse(200, '{"status": "healthy", "database": "connected"}')
+_API = {"health": _HEALTH, "version": ProbeResponse(200, '{"api_version": "1.3.2"}')}
+_WORKER = {"health": _HEALTH, "version": ProbeResponse(404, '{"detail": "Not Found"}')}
+
+
 class TestService:
     def test_save_and_read_default_profile(self, temp_hindsight_dir):
         view = service.save_llm_config("", "openai", "sk-abcdef123456", "gpt-4o-mini", "")
@@ -257,16 +264,20 @@ class TestService:
     def test_health_reports_healthy(self, temp_hindsight_dir, monkeypatch):
         from hindsight_embed import daemon_client
 
-        class _Resp:
-            status_code = 200
-
-            def json(self):
-                return {"status": "healthy", "database": "connected"}
-
-        monkeypatch.setattr(service, "_http_get", lambda *a, **k: _Resp())
+        monkeypatch.setattr(service, "_http_get", lambda url, **k: _API[url.rsplit("/", 1)[-1]])
         monkeypatch.setattr(daemon_client, "is_ui_running", lambda *a, **k: True)
         h = service.health("default")
         assert h.api_ok and h.ui_ok and "connected" in h.api_detail
+
+    def test_health_reports_worker_as_not_the_api(self, temp_hindsight_dir, monkeypatch):
+        """Regression for #7466: a worker's /health looks like the API's, but it has no /version."""
+        from hindsight_embed import daemon_client
+
+        monkeypatch.setattr(service, "_http_get", lambda url, **k: _WORKER[url.rsplit("/", 1)[-1]])
+        monkeypatch.setattr(daemon_client, "is_ui_running", lambda *a, **k: False)
+        h = service.health("default")
+        assert h.api_ok is False
+        assert "not a Hindsight API" in h.api_detail
 
 
 # --------------------------------------------------------------------------
