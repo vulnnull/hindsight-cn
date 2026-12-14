@@ -179,7 +179,7 @@ from hindsight_client_api import ApiClient, Configuration
 from hindsight_client_api.api import DocumentsApi
 
 async def get_document_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api_client = ApiClient(config)
     api = DocumentsApi(api_client)
 
@@ -247,7 +247,7 @@ from hindsight_client_api.api import DocumentsApi
 from hindsight_client_api.models import UpdateDocumentRequest
 
 async def update_document_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api_client = ApiClient(config)
     api = DocumentsApi(api_client)
 
@@ -334,7 +334,7 @@ from hindsight_client_api.api import DocumentsApi
 from hindsight_client_api.models import UpdateDocumentRequest
 
 async def update_some_tags_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api = DocumentsApi(ApiClient(config))
 
     # Add one tag and remove another; every other tag stays
@@ -399,7 +399,7 @@ from hindsight_client_api import ApiClient, Configuration
 from hindsight_client_api.api import DocumentsApi
 
 async def delete_document_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api_client = ApiClient(config)
     api = DocumentsApi(api_client)
 
@@ -598,7 +598,7 @@ The history is rebuilt from the bank's [operations](./operations.md), which carr
 
 ```python
 async def document_history_example():
-    api = DocumentsApi(ApiClient(Configuration(host="http://localhost:8888")))
+    api = DocumentsApi(ApiClient(Configuration(host=HINDSIGHT_URL)))
 
     # What each retain, fact edit and consolidation did to this document, newest first
     history = await api.get_document_history(bank_id="my-bank", document_id="meeting-2024-03-15", limit=50)

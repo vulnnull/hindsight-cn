@@ -29,7 +29,7 @@ The local monitoring stack is for development only. In production, deploy Grafan
 
 ## Grafana Dashboards
 
-Pre-built dashboards are available in [`monitoring/grafana/dashboards/`](https://github.com/anthropics/hindsight/tree/main/monitoring/grafana/dashboards). Import these JSON files into your Grafana instance:
+Pre-built dashboards are available in [`monitoring/grafana/dashboards/`](https://github.com/hindsightai/hindsight/tree/main/monitoring/grafana/dashboards). Import these JSON files into your Grafana instance:
 
 | Dashboard | Description |
 |-----------|-------------|

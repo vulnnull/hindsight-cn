@@ -36,7 +36,10 @@ api:
   resources:
     limits:
       cpu: 2000m
-      memory: 4Gi
+      # 8Gi: the default knowledge-bank embedder (EmbeddingGemma 2) holds ~3.7 GB once
+      # loaded and peaks above 5 GB on PDF ingest. With a hosted
+      # HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER, 4Gi is enough.
+      memory: 8Gi
     requests:
       cpu: 500m
       memory: 1Gi
@@ -187,7 +190,10 @@ worker:
   resources:
     limits:
       cpu: 2000m
-      memory: 4Gi
+      # 8Gi: the default knowledge-bank embedder (EmbeddingGemma 2) holds ~3.7 GB once
+      # loaded and peaks above 5 GB on PDF ingest. With a hosted
+      # HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER, 4Gi is enough.
+      memory: 8Gi
     requests:
       cpu: 500m
       memory: 1Gi

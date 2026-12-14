@@ -25,10 +25,10 @@ A delivery agent simulation that demonstrates Hindsight's long-term memory capab
 
 ```bash
 # Clone Hindsight (memory engine)
-git clone https://github.com/anthropics/hindsight.git
+git clone https://github.com/hindsightai/hindsight.git
 
 # Clone the cookbook (contains this demo)
-git clone https://github.com/anthropics/hindsight-cookbook.git
+git clone https://github.com/hindsightai/hindsight-cookbook.git
 ```
 
 ### 2. Start Hindsight API
