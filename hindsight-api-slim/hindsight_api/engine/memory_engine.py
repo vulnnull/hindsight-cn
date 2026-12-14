@@ -60,7 +60,7 @@ from ..config import (
     DEFAULT_STORE_DOCUMENT_TEXT,
     ENV_MODEL_INIT_TIMEOUT,
     LLM_STRATEGY_METADATA,
-    SYSTEM_ONE_DECISION_MODEL_PROVIDERS,
+    REFLECT_DECISION_MODEL_PROVIDERS,
     ConfigLike,
     HindsightConfig,
     LLMMemberConfig,
@@ -16579,17 +16579,17 @@ class MemoryEngine(MemoryEngineInterface):
         verdict. Its questions are sized to the configured window, counted in the setup's
         tokenizer (#6659); with no window (Hindsight Inference) at the Jev-sized default.
 
-        Reflect runs on the System One providers (typesafe, hindsight) only, as measured; another
+        Reflect runs on the providers it was measured on (REFLECT_DECISION_MODEL_PROVIDERS); another
         provider (cloudflare, openai) leaves reflect on agent turns.
         """
         model = self._decision_engine_for("reflect")
         if model is None:
             return None
-        if model.provider not in SYSTEM_ONE_DECISION_MODEL_PROVIDERS:
+        if model.provider not in REFLECT_DECISION_MODEL_PROVIDERS:
             if not self._reflect_decision_model_unsupported_logged:
                 self._reflect_decision_model_unsupported_logged = True
                 logger.warning(
-                    "Reflect's decision model supports only the typesafe and hindsight providers, not %r: "
+                    "Reflect's decision model supports only the hindsight, typesafe and gemini providers, not %r: "
                     "reflect keeps agent turns.",
                     model.provider,
                 )

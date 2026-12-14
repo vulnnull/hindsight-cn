@@ -19,6 +19,9 @@ provider's wire format:
 - ``openai``: the Decisions API at ``<base_url>/v1/decisions``. Same three question kinds
   under other names (``predicate`` for noul, ``choices`` / ``levels`` for criteria), a list
   of named questions and answers instead of maps, and ``input`` instead of ``state``.
+- ``gemini``: Google's Decisions API at ``<base_url>/v1beta/decisions``, keyed with
+  ``x-goog-api-key``. System One's questions and answers, keyed the same way; ``input`` (text)
+  instead of ``state``, and instructions as one string.
 """
 
 from __future__ import annotations
@@ -199,6 +202,37 @@ class NotServedByPluginError(Exception):
 
 class _CloudflareEnvelope(BaseModel):
     result: DecisionResponse
+
+
+class _GeminiUsage(BaseModel):
+    total_input_tokens: int = 0
+
+
+class _GeminiPromptFeedback(BaseModel):
+    block_reason: str | None = None
+
+
+class _GeminiResponse(BaseModel):
+    answers: dict[str, DecisionAnswer] = Field(default_factory=dict)
+    usage: _GeminiUsage = Field(default_factory=_GeminiUsage)
+    prompt_feedback: _GeminiPromptFeedback | None = None
+
+
+def _gemini_question(question: DecisionQuestion) -> dict[str, Any]:
+    body = question.system_one()
+    if not isinstance(question.instructions, str):
+        # Named parts are a System One reading; Gemini takes the instructions as text.
+        body["instructions"] = json.dumps(question.instructions, ensure_ascii=False)
+    return body
+
+
+def _from_gemini(response: _GeminiResponse) -> DecisionResponse:
+    if response.prompt_feedback is not None and response.prompt_feedback.block_reason:
+        # A blocked input answers nothing; an empty answer map would read as every question unasked.
+        raise DecisionRefusedError(f"decision model blocked the input: {response.prompt_feedback.block_reason}")
+    return DecisionResponse(
+        answers=response.answers, usage=DecisionUsage(input_tokens=response.usage.total_input_tokens)
+    )
 
 
 class _OpenAIProbability(BaseModel):
@@ -392,13 +426,17 @@ class DecisionModel:
         self._semaphore = CrossLoopSemaphore(max_concurrent)
         self._session = LoopLocalSession(
             timeout=per_phase_timeout(timeout),
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            headers={
+                **({"x-goog-api-key": api_key} if provider == "gemini" else {"Authorization": f"Bearer {api_key}"}),
+                "Content-Type": "application/json",
+            },
         )
 
     @property
     def takes_images(self) -> bool:
-        """Whether its questions can look at images: System One's ``assets``; OpenAI's Decisions API has none."""
-        return self.provider != "openai"
+        """Whether its questions can look at images: System One's ``assets``. OpenAI's Decisions API has
+        none; Gemini's takes images as input parts, not System One's placeholders, which is not wired yet."""
+        return self.provider not in ("openai", "gemini")
 
     @classmethod
     def from_config(cls, config: DecisionModelConfig) -> DecisionModel:
@@ -963,6 +1001,17 @@ class DecisionModel:
             }
             raw = await self._post("/v1/decisions", body, headers)
             return _from_openai(_OpenAIResponse.model_validate(raw))
+
+        if self.provider == "gemini":
+            if assets:
+                raise ValueError("the gemini decision model takes no images here; use a System One provider")
+            body = {
+                "model": self.model,
+                "input": state if isinstance(state, str) else json.dumps(state, ensure_ascii=False),
+                "questions": {name: _gemini_question(q) for name, q in questions.items()},
+            }
+            raw = await self._post("/v1beta/decisions", body, headers)
+            return _from_gemini(_GeminiResponse.model_validate(raw))
 
         body: dict[str, Any] = {
             "model": self.model,

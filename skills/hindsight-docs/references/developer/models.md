@@ -1703,7 +1703,7 @@ Answers short typed questions (yes or no, pick one of these, how likely is this)
 
 <ModelProviderSearch only="decision" />
 
-Reflect and page refresh support only `hindsight` and `typesafe` for now. With another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it. To pair another provider with `hindsight` or `typesafe` for reflect, override the reflect provider (see [OpenAI Decisions](#decision-openai)).
+Reflect and page refresh support only `hindsight`, `typesafe` and `gemini` for now. With another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it. To pair another provider with one of those for reflect, override the reflect provider (see [OpenAI Decisions](#decision-openai)).
 
 When the endpoint serves another model than the provider's default, also set `HINDSIGHT_API_DECISION_MODEL_MODEL` and `HINDSIGHT_API_DECISION_MODEL_TOKENIZER`, and set `HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS` to that model's context window less a margin. On Hindsight Inference it is not needed: it fits each request to the window of the model that serves it.
 
@@ -1767,5 +1767,23 @@ export HINDSIGHT_API_DECISION_MODEL_API_KEY=your-openai-key
 export HINDSIGHT_API_REFLECT_DECISION_MODEL_PROVIDER=typesafe
 export HINDSIGHT_API_REFLECT_DECISION_MODEL_API_KEY=your-typesafe-key
 ```
+
+</ProviderSetup>
+
+### Gemini Decisions {#decision-gemini}
+
+Google's [Gemini Decisions API](https://aistudio.google.com/docs/models/gemini-decision-1) (beta), `gemini-decision-1` by default. Used by every operation: recall, consolidation, reflect and pages. Images are not sent to it yet.
+
+<ProviderSetup>
+
+With Gemini as your LLM too, its key serves both:
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=gemini
+export HINDSIGHT_API_LLM_API_KEY=your-gemini-key
+export HINDSIGHT_API_DECISION_MODEL_PROVIDER=gemini
+```
+
+Otherwise set `HINDSIGHT_API_DECISION_MODEL_API_KEY=your-gemini-key`.
 
 </ProviderSetup>

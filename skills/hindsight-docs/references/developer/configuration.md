@@ -1666,14 +1666,14 @@ Instead of signing in, you can set `HINDSIGHT_API_DECISION_MODEL_API_KEY=hsk_...
 Or with another provider, at its default model:
 
 ```bash
-export HINDSIGHT_API_DECISION_MODEL_PROVIDER=typesafe   # or cloudflare, openai
+export HINDSIGHT_API_DECISION_MODEL_PROVIDER=typesafe   # or cloudflare, openai, gemini
 export HINDSIGHT_API_DECISION_MODEL_API_KEY=your-key
 ```
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `HINDSIGHT_API_DECISION_MODEL_PROVIDER` | `none`, `hindsight`, `typesafe`, `cloudflare` or `openai` (see below). | `none` |
-| `HINDSIGHT_API_DECISION_MODEL_API_KEY` | API key (Cloudflare: an API token with Workers AI access). Required when the provider is not `none`. | - |
+| `HINDSIGHT_API_DECISION_MODEL_PROVIDER` | `none`, `hindsight`, `typesafe`, `cloudflare`, `openai` or `gemini` (see below). | `none` |
+| `HINDSIGHT_API_DECISION_MODEL_API_KEY` | API key (Cloudflare: an API token with Workers AI access). Required when the provider is not `none`; `gemini` falls back to `HINDSIGHT_API_LLM_API_KEY` when the LLM provider is `gemini` too. | - |
 | `HINDSIGHT_API_DECISION_MODEL_MODEL` | Model name. | provider default |
 | `HINDSIGHT_API_DECISION_MODEL_BASE_URL` | API base URL. Required for `cloudflare`. | provider default |
 | `HINDSIGHT_API_DECISION_MODEL_TIMEOUT` | Request timeout in seconds. | `60` |
