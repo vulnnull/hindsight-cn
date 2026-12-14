@@ -505,11 +505,12 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
   };
   const checkpoint = loadCheckpoint(args.checkpointPath);
   const sessions = await loadSessions(args.source, backfillOptions.selectedAgents);
-  const { entries, discoveredSessions, skippedEmpty, skippedFiltered } = buildBackfillPlan(
-    pluginConfig,
-    backfillOptions,
-    sessions
-  );
+  const { entries, discoveredSessions, skippedEmpty, skippedFiltered, skippedNoBank } =
+    buildBackfillPlan(pluginConfig, backfillOptions, sessions);
+  // On stderr, so `--json` output stays one JSON document.
+  for (const skip of skippedNoBank) {
+    console.warn(`skipped ${skip.agentId}\t${skip.sessionId}: ${skip.reason}`);
+  }
   const plannedEntries = filterEntriesForResume(entries, checkpoint, args.resume);
   const { entriesToEnqueue, alreadyEnqueuedKeys } = splitResumeEntries(
     plannedEntries,
@@ -530,6 +531,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
       planned_sessions: plannedEntries.length,
       skipped_empty: skippedEmpty,
       skipped_filtered: skippedFiltered,
+      skipped_no_bank: skippedNoBank.length,
       source: sessions ? "gateway" : "files",
       bank_strategy: args.bankStrategy,
       checkpoint_path: args.checkpointPath,
@@ -686,6 +688,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
     failed_sessions: failed,
     skipped_empty: skippedEmpty,
     skipped_filtered: skippedFiltered,
+    skipped_no_bank: skippedNoBank.length,
     source: sessions ? "gateway" : "files",
     bank_strategy: args.bankStrategy,
     checkpoint_path: args.checkpointPath,

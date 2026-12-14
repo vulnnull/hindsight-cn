@@ -1,7 +1,13 @@
 import { homedir } from "os";
 import { dirname, join, resolve } from "path";
 import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync } from "fs";
-import { deriveBankId, isOperationalSessionKey, prepareRetentionTranscript } from "./index.js";
+import {
+  deriveBankId,
+  getIdentitySkipReason,
+  isOperationalSessionKey,
+  prepareRetentionTranscript,
+  resolveSessionIdentity,
+} from "./index.js";
 import { compileSessionPatterns, matchesSessionPattern } from "./session-patterns.js";
 import type { PluginConfig, PluginHookAgentContext } from "./types.js";
 import { parseSessionFile } from "./session-file.js";
@@ -125,11 +131,50 @@ export function discoverSessionFiles(
   );
 }
 
-function backfillContextForSession(session: ParsedSessionFile): PluginHookAgentContext {
-  return {
+/** A session the plan leaves out because live saving would not have saved it. */
+export interface BackfillSkip {
+  agentId: string;
+  sessionId: string;
+  reason: string;
+}
+
+type TargetBank = { bankId: string } | { skipReason: string };
+
+/**
+ * Pick the bank live saving would have used for this session, through the same
+ * identity checks the live hooks run, or say why live saving would have skipped
+ * it. The context used to carry no provider or sender, so with a bank keyed by
+ * user every session landed in an `anonymous` bank nothing recalls (#6892).
+ */
+function mirrorConfigBank(session: ParsedSessionFile, pluginConfig: PluginConfig): TargetBank {
+  const ctx: PluginHookAgentContext = {
     agentId: session.agentId,
     sessionKey: session.sessionKey,
+    messageProvider: session.messageProvider,
+    senderId: session.senderId,
   };
+  const { resolvedCtx, reason } = getIdentitySkipReason(ctx, pluginConfig);
+  if (reason) {
+    return { skipReason: reason.detail };
+  }
+  const provider = resolvedCtx?.messageProvider;
+  if (provider && pluginConfig.excludeProviders?.includes(provider)) {
+    return { skipReason: `excluded provider ${provider}` };
+  }
+  const bankId = deriveBankId(resolvedCtx, pluginConfig);
+  // Live saving falls back to a per-agent sender only when a run really had none.
+  // History that doesn't say who sent it can't tell the two apart, so when the
+  // bank depends on the sender, skip rather than guess.
+  const senderRecovered = session.senderKnown || !!resolveSessionIdentity(ctx)?.senderId;
+  const bankDependsOnSender =
+    deriveBankId({ ...resolvedCtx, senderId: undefined }, pluginConfig) !== bankId;
+  if (!senderRecovered && bankDependsOnSender) {
+    return {
+      skipReason:
+        "the bank depends on the sender, which this session's history does not record (use --bank-strategy agent or fixed to import it)",
+    };
+  }
+  return { bankId };
 }
 
 function deriveTargetBank(
@@ -137,17 +182,17 @@ function deriveTargetBank(
   pluginConfig: PluginConfig,
   bankStrategy: BackfillCliOptions["bankStrategy"],
   fixedBank?: string
-): string {
+): TargetBank {
   if (bankStrategy === "agent") {
-    return session.agentId;
+    return { bankId: session.agentId };
   }
   if (bankStrategy === "fixed") {
     if (!fixedBank) {
       throw new Error("fixed bank strategy requires --fixed-bank");
     }
-    return fixedBank;
+    return { bankId: fixedBank };
   }
-  return deriveBankId(backfillContextForSession(session), pluginConfig);
+  return mirrorConfigBank(session, pluginConfig);
 }
 
 export function stableDocumentId(session: ParsedSessionFile, bankId: string): string {
@@ -165,10 +210,48 @@ interface GatewaySessionRow {
   startedAt?: number;
 }
 
+interface GatewayHistoryMessage {
+  role?: string;
+  provenance?: { kind?: string } | null;
+  __openclaw?: { seq?: number; transport?: { clients?: Array<{ id?: string }> } };
+}
+
 interface GatewayHistoryPage {
-  messages?: Array<{ __openclaw?: { seq?: number } }>;
+  messages?: GatewayHistoryMessage[];
   hasMore?: boolean | null;
   nextOffset?: number | null;
+}
+
+// OpenClaw runs a `chat.send` turn on the "webchat" surface and hands the agent
+// the connecting client's id as sender, except for its own operator UIs, which
+// pass none (`resolveChatSendCallerContext`, OpenClaw 2026.11). Each user message
+// keeps that client id, so history can name the bank the live hooks used.
+const CHAT_SEND_PROVIDER = "webchat";
+const OPERATOR_UI_CLIENTS = new Set([
+  "openclaw-control-ui",
+  "openclaw-browser-copilot",
+  "openclaw-tui",
+]);
+
+/**
+ * The provider and sender the live hooks saw, when every user turn of the
+ * session came through `chat.send` from the same kind of client. Anything else
+ * (CLI runs, channel messages, a mix) records nothing here.
+ */
+function chatSendIdentity(
+  messages: GatewayHistoryMessage[]
+): Pick<ParsedSessionFile, "messageProvider" | "senderId" | "senderKnown"> {
+  const senders = new Set<string | undefined>();
+  for (const message of messages) {
+    // Turns OpenClaw injects itself (goal resumes, cron prompts) carry no client.
+    const kind = message.provenance?.kind;
+    if (message.role !== "user" || (kind && kind !== "external_user")) continue;
+    const client = message.__openclaw?.transport?.clients?.[0]?.id;
+    if (typeof client !== "string") return {};
+    senders.add(OPERATOR_UI_CLIENTS.has(client) ? undefined : client);
+  }
+  if (senders.size !== 1) return {};
+  return { messageProvider: CHAT_SEND_PROVIDER, senderId: [...senders][0], senderKnown: true };
 }
 
 // chat.history refuses a limit above 1000.
@@ -206,7 +289,7 @@ export async function readGatewaySessions(
   );
   const readOne = async (row: { key: string; agentId: string } & GatewaySessionRow) => {
     // Pages run newest first; seq puts the whole history back in order.
-    const messages: Array<{ __openclaw?: { seq?: number } }> = [];
+    const messages: GatewayHistoryMessage[] = [];
     for (let offset = 0; ; ) {
       const page = (await call("chat.history", {
         sessionKey: row.key,
@@ -226,6 +309,7 @@ export async function readGatewaySessions(
       startedAt:
         typeof row.startedAt === "number" ? new Date(row.startedAt).toISOString() : undefined,
       messages: messages as unknown as SessionMessage[],
+      ...chatSendIdentity(messages),
     };
   };
   // Each call spawns the openclaw CLI (seconds each), so read a few at once.
@@ -250,15 +334,21 @@ export function buildBackfillPlan(
   discoveredSessions: number;
   skippedEmpty: number;
   skippedFiltered: number;
+  skippedNoBank: BackfillSkip[];
 } {
   const entries: BackfillPlanEntry[] = [];
+  const skippedNoBank: BackfillSkip[] = [];
   let discoveredSessions = 0;
   let skippedEmpty = 0;
   let skippedFiltered = 0;
   // The live hooks skip these sessions, so backfill does too: without this it
-  // imported every cron, heartbeat and subagent run (#5569).
+  // imported every cron, heartbeat and subagent run (#5569). Stateless sessions
+  // recall but never retain, so they are left out too.
   const skipOperational = pluginConfig.skipOperationalSessions !== false;
-  const ignorePatterns = compileSessionPatterns(pluginConfig.ignoreSessionPatterns ?? []);
+  const ignorePatterns = compileSessionPatterns([
+    ...(pluginConfig.ignoreSessionPatterns ?? []),
+    ...(pluginConfig.statelessSessionPatterns ?? []),
+  ]);
   const candidates =
     sessions ??
     discoverSessionFiles(opts.openclawRoot, opts.includeArchive)
@@ -281,7 +371,16 @@ export function buildBackfillPlan(
       skippedEmpty += 1;
       continue;
     }
-    const bankId = deriveTargetBank(parsed, pluginConfig, opts.bankStrategy, opts.fixedBank);
+    const target = deriveTargetBank(parsed, pluginConfig, opts.bankStrategy, opts.fixedBank);
+    if ("skipReason" in target) {
+      skippedNoBank.push({
+        agentId: parsed.agentId,
+        sessionId: parsed.sessionId,
+        reason: target.skipReason,
+      });
+      continue;
+    }
+    const { bankId } = target;
     entries.push({
       filePath: parsed.filePath,
       agentId: parsed.agentId,
@@ -297,7 +396,7 @@ export function buildBackfillPlan(
     }
   }
 
-  return { entries, discoveredSessions, skippedEmpty, skippedFiltered };
+  return { entries, discoveredSessions, skippedEmpty, skippedFiltered, skippedNoBank };
 }
 
 export function loadCheckpoint(checkpointPath: string): BackfillCheckpoint {

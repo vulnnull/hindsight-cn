@@ -338,7 +338,9 @@ The package includes a config-aware backfill CLI for importing historical OpenCl
 
 It reads sessions through the running OpenClaw Gateway (`sessions.list` + `chat.history`), which works on OpenClaw 2026.10+ whether sessions live in SQLite or PostgreSQL. If the Gateway can't be reached it falls back to the old `agents/<agent>/sessions/*.jsonl` files. Each session spawns an `openclaw gateway call`, so a large gateway takes a few seconds per session.
 
-Like live saving, it skips cron, heartbeat and subagent sessions (unless `skipOperationalSessions: false`) and sessions matching `ignoreSessionPatterns`.
+Like live saving, it skips cron, heartbeat and subagent sessions (unless `skipOperationalSessions: false`) and sessions matching `ignoreSessionPatterns` or `statelessSessionPatterns`.
+
+With the default `--bank-strategy mirror-config`, each session goes to the bank live saving would have used, and sessions live saving would have skipped are skipped (for example CLI runs, which have no message provider, and providers in `excludeProviders`). When the bank depends on the user (`dynamicBankGranularity` includes `user`, the default), the backfill needs to know who sent the messages. It can tell for Control UI and `chat.send` sessions and for direct chats, whose session key names the user. For other sessions, such as group chats, it skips them rather than guess. Each skipped session is printed with the reason. To import them anyway, use `--bank-strategy agent` or `--bank-strategy fixed`.
 
 By default it mirrors the active plugin settings for:
 

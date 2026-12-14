@@ -18,6 +18,12 @@ export interface ParsedSessionFile {
   sessionKey?: string;
   startedAt?: string;
   messages: SessionMessage[];
+  /** Surface the live hooks saw, when the history records it (Gateway only). */
+  messageProvider?: string;
+  /** Sender the live hooks saw; unset with `senderKnown` means the run had none. */
+  senderId?: string;
+  /** True when the history shows who the live hooks saw as sender. */
+  senderKnown?: boolean;
 }
 
 function extractTextContent(content: unknown): string {

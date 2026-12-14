@@ -8,6 +8,8 @@ import {
   loadPluginConfigFromOpenClawRoot,
   stableDocumentId,
 } from "./backfill-lib.js";
+import { deriveBankId, resolveAndCacheIdentity } from "./index.js";
+import type { PluginConfig } from "./types.js";
 
 const tempDirs: string[] = [];
 
@@ -130,7 +132,8 @@ describe("backfill planning", () => {
     const result = buildBackfillPlan(config, {
       openclawRoot: root,
       includeArchive: false,
-      bankStrategy: "mirror-config",
+      // These files carry no session key, so mirror-config would skip them.
+      bankStrategy: "agent",
     });
 
     expect(result.discoveredSessions).toBe(1);
@@ -217,5 +220,122 @@ describe("backfill planning", () => {
 
     const optedIn = buildBackfillPlan({ ...base, skipOperationalSessions: false }, opts, sessions);
     expect(optedIn.entries).toHaveLength(5);
+
+    // Live saving never retains a stateless session either.
+    const stateless = buildBackfillPlan(
+      { ...base, statelessSessionPatterns: ["agent:main:telegram:**"] },
+      opts,
+      sessions
+    );
+    expect(stateless.entries.map((e) => e.sessionId)).toEqual(["agent:main:secret:1"]);
+    expect(stateless.skippedFiltered).toBe(4);
+  });
+
+  describe("puts each session in the bank live saving uses (#6892)", () => {
+    // User turns as chat.history returns them: a chat.send turn records the
+    // client it came from; a CLI `openclaw agent` run records none.
+    const chatSendTurn = (client: string | undefined, seq: number) => ({
+      role: "user",
+      content: `question ${seq}`,
+      provenance: client ? { kind: "external_user" } : null,
+      __openclaw: {
+        seq,
+        senderId: "gateway-owner",
+        ...(client ? { transport: { clients: [{ id: client, mode: "cli" }] } } : {}),
+      },
+    });
+    const histories: Record<string, unknown[]> = {
+      "agent:main:dashboard:from-cli": [chatSendTurn("cli", 1), chatSendTurn("cli", 3)],
+      "agent:main:dashboard:from-ui": [chatSendTurn("openclaw-control-ui", 1)],
+      "agent:main:sweep1": [chatSendTurn(undefined, 1)],
+      "agent:main:telegram:direct:42": [chatSendTurn(undefined, 1)],
+      "agent:main:telegram:group:-100": [chatSendTurn(undefined, 1)],
+    };
+    const gateway = async (method: string, params: Record<string, unknown>) => {
+      if (method === "sessions.list") {
+        return {
+          sessions: Object.keys(histories).map((key) => ({ key, agentId: "main", sessionId: key })),
+        };
+      }
+      const turns = histories[params.sessionKey as string] as Array<{
+        __openclaw: { seq: number };
+      }>;
+      return {
+        messages: turns.flatMap((turn) => [
+          turn,
+          { role: "assistant", content: "noted", __openclaw: { seq: turn.__openclaw.seq + 1 } },
+        ]),
+      };
+    };
+    const opts = {
+      openclawRoot: "/nowhere",
+      includeArchive: true,
+      bankStrategy: "mirror-config" as const,
+    };
+    const base: PluginConfig = { dynamicBankId: true, retainRoles: ["user", "assistant"] };
+
+    it("names the user, and skips what live saving skips, with the default granularity", async () => {
+      const sessions = await readGatewaySessions(gateway);
+      const plan = buildBackfillPlan(base, opts, sessions);
+
+      expect(Object.fromEntries(plan.entries.map((e) => [e.sessionId, e.bankId]))).toEqual({
+        // The live hooks see a chat.send turn as provider "webchat", sender = client id.
+        "agent:main:dashboard:from-cli": "main::dashboard::cli",
+        // The Control UI passes no sender, so live saving falls back to the agent.
+        "agent:main:dashboard:from-ui": "main::dashboard::agent-user%3Amain",
+        // A direct chat names its user in the session key.
+        "agent:main:telegram:direct:42": "main::direct%3A42::42",
+      });
+      expect(plan.entries.map((e) => e.bankId).join()).not.toContain("anonymous");
+      expect(Object.fromEntries(plan.skippedNoBank.map((s) => [s.sessionId, s.reason]))).toEqual({
+        // Live saving skips CLI runs: they have no provider.
+        "agent:main:sweep1": "missing stable message provider",
+        // A group has many senders and history doesn't say which turn was whose.
+        "agent:main:telegram:group:-100": expect.stringContaining("--bank-strategy agent"),
+      });
+    });
+
+    it("matches the bank the live hooks derive for the same turn", async () => {
+      const [session] = (await readGatewaySessions(gateway)).filter(
+        (s) => s.sessionKey === "agent:main:dashboard:from-cli"
+      );
+      const live = resolveAndCacheIdentity({
+        sessionKey: session.sessionKey,
+        ctx: {
+          agentId: "main",
+          sessionKey: session.sessionKey,
+          messageProvider: "webchat",
+          channelId: "webchat",
+          senderId: "cli",
+        },
+        pluginConfig: base,
+      });
+      expect(live.skipReason).toBeUndefined();
+      const plan = buildBackfillPlan(base, opts, [session]);
+      expect(plan.entries[0].bankId).toBe(deriveBankId(live.resolvedCtx, base));
+    });
+
+    it("imports every session that has a provider when the bank does not depend on the user", async () => {
+      const sessions = await readGatewaySessions(gateway);
+      const plan = buildBackfillPlan(
+        { ...base, dynamicBankGranularity: ["agent", "channel"] },
+        opts,
+        sessions
+      );
+      expect(plan.entries.map((e) => e.bankId).sort()).toEqual([
+        "main::dashboard",
+        "main::dashboard",
+        "main::direct%3A42",
+        "main::group%3A-100",
+      ]);
+      expect(plan.skippedNoBank.map((s) => s.sessionId)).toEqual(["agent:main:sweep1"]);
+    });
+
+    it("skips sessions from an excluded provider", async () => {
+      const sessions = await readGatewaySessions(gateway);
+      const plan = buildBackfillPlan({ ...base, excludeProviders: ["webchat"] }, opts, sessions);
+      expect(plan.entries.map((e) => e.sessionId)).toEqual(["agent:main:telegram:direct:42"]);
+      expect(plan.skippedNoBank.map((s) => s.reason)).toContain("excluded provider webchat");
+    });
   });
 });
