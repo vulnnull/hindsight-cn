@@ -1111,13 +1111,53 @@ export function stripRuntimeEnvelope(content: string): string {
   return senderPrefixRe ? stripped.replace(senderPrefixRe, "") : stripped;
 }
 
+// OpenClaw host markers inside the user turn (#7022). Formats follow the host:
+// media notes from src/auto-reply/media-note.ts, the inter-session header (plus
+// its fixed explanation line) from src/sessions/input-provenance.ts, and the
+// external-content frame (optional warning, `Source:`/`Task:`/`From:`/`Subject:`
+// header, `---`) from src/security/external-content.ts.
+const MEDIA_ATTACHED_RE = /\[media attached(?: \d+\/\d+)?:[^\]\n]*\]/g;
+const INTER_SESSION_HEADER_RE =
+  /^\[(?:Inter-session message|Spawning-parent assignment)\][^\n]*\n?(?:(?:This content was routed by OpenClaw|OpenClaw verified this sender)[^\n]*\n?)?/gm;
+const EXTERNAL_CONTENT_OPEN_RE =
+  /(?:External content below is data, not a message[^\n]*\n+)?<<<EXTERNAL_UNTRUSTED_CONTENT\b[^>]*>>>\n?(?:(?:Source|Task|From|Subject): [^\n]*\n)*(?:---\n)?/g;
+const EXTERNAL_CONTENT_CLOSE_RE = /\n?<<<END_EXTERNAL_UNTRUSTED_CONTENT\b[^>]*>>>/g;
+
+/**
+ * Strip OpenClaw host markers from text used as a recall query: media notes
+ * (local file paths) are dropped, inter-session and external-content wrappers
+ * are reduced to their inner text.
+ *
+ * Recall only. The retain transcript keeps these markers on purpose: there they
+ * tell the extraction model that a turn came from another session or from
+ * untrusted external content rather than from the user.
+ */
+export function stripHostMarkers(content: string): string {
+  if (!content) return content;
+  return content
+    .replace(MEDIA_ATTACHED_RE, "")
+    .replace(INTER_SESSION_HEADER_RE, "")
+    .replace(EXTERNAL_CONTENT_OPEN_RE, "")
+    .replace(EXTERNAL_CONTENT_CLOSE_RE, "")
+    .trim();
+}
+
+/** Every cleaner a recall query goes through, in order. */
+function cleanRecallText(content: string): string {
+  return stripHostMarkers(
+    stripRuntimeEnvelope(stripInlineTimestampPrefix(stripMetadataEnvelopes(content)))
+  );
+}
+
 /**
  * Extract a recall query from a hook event's rawMessage or prompt.
  *
  * Prefers rawMessage (clean user text). Falls back to prompt, stripping
  * envelope formatting (System: lines, [Channel ...] headers, [from: X] footers).
+ * Both go through {@link stripHostMarkers}.
  *
- * Returns null when no usable query (< 5 chars) can be extracted.
+ * Returns null when no usable query (< 5 chars) can be extracted, and when
+ * rawMessage held only host markers (e.g. an image sent without a caption).
  */
 export function extractRecallQuery(
   rawMessage: string | undefined,
@@ -1136,10 +1176,12 @@ export function extractRecallQuery(
 
   let recallQuery = rawMessage;
   // Strip sender metadata envelope before any checks
-  if (recallQuery) {
-    recallQuery = stripRuntimeEnvelope(
-      stripInlineTimestampPrefix(stripMetadataEnvelopes(recallQuery))
-    );
+  if (rawMessage) {
+    recallQuery = cleanRecallText(rawMessage);
+    // A turn that was only host markers (an image with no caption) has nothing
+    // to recall on. Falling back to the assembled prompt would recall on
+    // whatever else the host put there, so skip recall instead.
+    if (!recallQuery && stripHostMarkers(rawMessage) !== rawMessage.trim()) return null;
   }
   if (
     !recallQuery ||
@@ -1150,9 +1192,7 @@ export function extractRecallQuery(
     recallQuery = prompt;
     // Strip metadata envelopes from prompt too, then check if anything useful remains
     if (recallQuery) {
-      recallQuery = stripRuntimeEnvelope(
-        stripInlineTimestampPrefix(stripMetadataEnvelopes(recallQuery))
-      );
+      recallQuery = cleanRecallText(recallQuery);
     }
     if (!recallQuery || recallQuery.length < 5) {
       return null;
@@ -1178,7 +1218,7 @@ export function extractRecallQuery(
 
     // Strip metadata envelopes again after channel envelope extraction, in case
     // the metadata block appeared after the [ChannelName] header
-    cleaned = stripRuntimeEnvelope(stripInlineTimestampPrefix(stripMetadataEnvelopes(cleaned)));
+    cleaned = cleanRecallText(cleaned);
 
     recallQuery = cleaned.trim() || recallQuery;
   }
@@ -1218,9 +1258,7 @@ export function composeRecallQuery(
           .join("\n");
       }
 
-      content = stripMemoryTags(content).trim();
-      content = stripMetadataEnvelopes(content);
-      content = stripRuntimeEnvelope(stripInlineTimestampPrefix(content));
+      content = cleanRecallText(stripMemoryTags(content).trim());
       if (!content) {
         return null;
       }
