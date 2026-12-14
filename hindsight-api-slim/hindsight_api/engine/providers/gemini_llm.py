@@ -11,6 +11,7 @@ import base64
 import io
 import json
 import logging
+import os
 import re
 import time
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -256,7 +257,14 @@ class GeminiLLM(LLMInterface):
         if not self.api_key:
             raise ValueError("Gemini provider requires api_key")
 
-        self._client = genai.Client(api_key=self.api_key)
+        # google-genai 3.x defaults the Gemini API to v1, which has no cachedContents,
+        # so every context-cache create 404s (#7472). Pin v1beta (the 2.x default)
+        # unless the user chose a version with GOOGLE_GENAI_API_VERSION. Vertex AI is
+        # unaffected: the SDK still defaults it to v1beta1.
+        http_options = None
+        if not os.environ.get("GOOGLE_GENAI_API_VERSION"):
+            http_options = genai_types.HttpOptions(api_version="v1beta")
+        self._client = genai.Client(api_key=self.api_key, http_options=http_options)
         logger.info(f"Gemini API: model={self.model}")
 
     def _apply_service_tier(self, config_kwargs: dict[str, Any]) -> None:
