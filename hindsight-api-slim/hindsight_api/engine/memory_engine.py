@@ -15107,17 +15107,61 @@ class MemoryEngine(MemoryEngineInterface):
 
     # ==================== LLM request tracing read methods ====================
 
-    # Column list shared by the flat and grouped llm_requests queries.
-    _LLM_REQUEST_COLUMNS = (
+    # Every llm_requests column the read API returns, except input and output.
+    _LLM_REQUEST_META_COLUMNS = (
         "id, bank_id, operation, scope, trace_id, span_id, parent_span_id, "
         "provider, model, status, started_at, ended_at, duration_ms, "
         "input_tokens, output_tokens, cached_tokens, thoughts_tokens, total_tokens, "
-        "input, output, error, llm_info, metadata"
+        "error, llm_info, metadata"
     )
+    # How much of a call's input and output the list returns. A page can hold
+    # hundreds of calls, each with a prompt of tens of KB (#7433); the full
+    # payload is served one call at a time by get_llm_request.
+    _LLM_REQUEST_PREVIEW_BYTES = 2000
+
+    @classmethod
+    def _llm_request_preview_columns(cls) -> str:
+        """Columns for the list: input/output cut to a preview inside Postgres.
+
+        A payload up to the preview size comes back whole in ``<col>``; a longer one
+        only as its first bytes in ``<col>_head`` plus its size in ``<col>_bytes``,
+        so the full text never leaves the database. The cut is on raw bytes
+        (``convert_to`` → bytea) rather than ``left()``/``length()`` on text: on a
+        SQL_ASCII database those count bytes and can split a character, which fails
+        the query (#5986). Python decodes the head and drops a split last character.
+        """
+        n = cls._LLM_REQUEST_PREVIEW_BYTES
+
+        def preview(col: str) -> str:
+            size = f"octet_length({col}::text)"
+            return (
+                f"CASE WHEN {size} <= {n} THEN {col} END AS {col}, "
+                f"CASE WHEN {size} > {n} THEN substring(convert_to({col}::text, 'UTF8') FROM 1 FOR {n}) "
+                f"END AS {col}_head, {size} AS {col}_bytes"
+            )
+
+        return f"{cls._LLM_REQUEST_META_COLUMNS}, {preview('input')}, {preview('output')}"
 
     @staticmethod
-    def _llm_request_entry(conn: Any, row: Any) -> LLMRequestEntry:
-        """Map a llm_requests row (selected via _LLM_REQUEST_COLUMNS) to the model."""
+    def _llm_payload(conn: Any, row: Any, col: str, preview: bool) -> Any:
+        """The input or output of a llm_requests row: whole, or the preview marker."""
+        if preview and row[f"{col}_head"] is not None:
+            # Shaped like the marker the recorder stores for an oversized payload
+            # (llm_trace._safe_json), but sized in bytes: the cut above is by byte.
+            return {
+                "_truncated": True,
+                "_original_bytes": row[f"{col}_bytes"],
+                "preview": bytes(row[f"{col}_head"]).decode("utf-8", "ignore"),
+            }
+        return conn.parse_json(row[col]) if row[col] is not None else None
+
+    @classmethod
+    def _llm_request_entry(cls, conn: Any, row: Any, *, preview: bool) -> LLMRequestEntry:
+        """Map a llm_requests row to the model.
+
+        ``preview`` rows were selected with ``_llm_request_preview_columns``; the
+        others with plain ``input, output``.
+        """
         return LLMRequestEntry(
             id=str(row["id"]),
             bank_id=row["bank_id"],
@@ -15137,8 +15181,8 @@ class MemoryEngine(MemoryEngineInterface):
             cached_tokens=row["cached_tokens"],
             thoughts_tokens=row["thoughts_tokens"],
             total_tokens=row["total_tokens"],
-            input=conn.parse_json(row["input"]) if row["input"] is not None else None,
-            output=conn.parse_json(row["output"]) if row["output"] is not None else None,
+            input=cls._llm_payload(conn, row, "input", preview),
+            output=cls._llm_payload(conn, row, "output", preview),
             error=row["error"],
             llm_info=conn.parse_json(row["llm_info"]) if row["llm_info"] is not None else {},
             metadata=conn.parse_json(row["metadata"]) if row["metadata"] is not None else {},
@@ -15273,7 +15317,7 @@ class MemoryEngine(MemoryEngineInterface):
 
         where_sql = " AND ".join(where_clauses)
         table = fq_table("llm_requests")
-        cols = self._LLM_REQUEST_COLUMNS
+        cols = self._llm_request_preview_columns()
 
         backend = await self._get_backend()
         async with acquire_with_retry(backend) as conn:
@@ -15325,7 +15369,7 @@ class MemoryEngine(MemoryEngineInterface):
                     offset,
                 )
 
-            items = [self._llm_request_entry(conn, row) for row in rows]
+            items = [self._llm_request_entry(conn, row, preview=True) for row in rows]
 
         return LLMRequestListResponse(
             bank_id=bank_id,
@@ -15335,6 +15379,39 @@ class MemoryEngine(MemoryEngineInterface):
             items=items,
             retention_days=self._llm_trace_retention_days(),
         )
+
+    async def get_llm_request(
+        self,
+        bank_id: str,
+        request_id: str,
+        *,
+        request_context: "RequestContext",
+    ) -> LLMRequestEntry | None:
+        """One traced LLM request with its full input and output.
+
+        Returns None when the bank does not exist, or the request does not
+        exist in this bank.
+        """
+        try:
+            request_uuid = uuid.UUID(request_id)
+        except ValueError:
+            return None
+        if await self.get_bank_profile(bank_id, request_context=request_context) is None:
+            return None
+        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "read the bank's LLM requests")
+        if _is_oracle():
+            # llm_requests is PostgreSQL-only; see list_llm_requests.
+            return None
+
+        backend = await self._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            row = await conn.fetchrow(
+                f"SELECT {self._LLM_REQUEST_META_COLUMNS}, input, output "
+                f"FROM {fq_table('llm_requests')} WHERE id = $1 AND bank_id = $2",
+                request_uuid,
+                bank_id,
+            )
+            return self._llm_request_entry(conn, row, preview=False) if row is not None else None
 
     async def llm_request_stats(
         self,

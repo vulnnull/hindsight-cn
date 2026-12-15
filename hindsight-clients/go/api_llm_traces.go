@@ -23,6 +23,132 @@ import (
 // LLMTracesAPIService LLMTracesAPI service
 type LLMTracesAPIService service
 
+type ApiGetLlmRequestRequest struct {
+	ctx context.Context
+	ApiService *LLMTracesAPIService
+	bankId string
+	requestId string
+	authorization *string
+}
+
+func (r ApiGetLlmRequestRequest) Authorization(authorization string) ApiGetLlmRequestRequest {
+	r.authorization = &authorization
+	return r
+}
+
+func (r ApiGetLlmRequestRequest) Execute() (*LLMRequestEntry, *http.Response, error) {
+	return r.ApiService.GetLlmRequestExecute(r)
+}
+
+/*
+GetLlmRequest Get LLM request trace
+
+Get one traced LLM request with its full `input` and `output` (the list endpoint returns only a preview of them). Same fields as an item of the list.
+
+ @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
+ @param bankId
+ @param requestId
+ @return ApiGetLlmRequestRequest
+*/
+func (a *LLMTracesAPIService) GetLlmRequest(ctx context.Context, bankId string, requestId string) ApiGetLlmRequestRequest {
+	return ApiGetLlmRequestRequest{
+		ApiService: a,
+		ctx: ctx,
+		bankId: bankId,
+		requestId: requestId,
+	}
+}
+
+// Execute executes the request
+//  @return LLMRequestEntry
+func (a *LLMTracesAPIService) GetLlmRequestExecute(r ApiGetLlmRequestRequest) (*LLMRequestEntry, *http.Response, error) {
+	var (
+		localVarHTTPMethod   = http.MethodGet
+		localVarPostBody     interface{}
+		formFiles            []formFile
+		localVarReturnValue  *LLMRequestEntry
+	)
+
+	localBasePath, err := a.client.cfg.ServerURLWithContext(r.ctx, "LLMTracesAPIService.GetLlmRequest")
+	if err != nil {
+		return localVarReturnValue, nil, &GenericOpenAPIError{error: err.Error()}
+	}
+
+	localVarPath := localBasePath + "/v1/default/banks/{bank_id}/llm-requests/{request_id}"
+	localVarPath = strings.Replace(localVarPath, "{"+"bank_id"+"}", url.PathEscape(parameterValueToString(r.bankId, "bankId")), -1)
+	localVarPath = strings.Replace(localVarPath, "{"+"request_id"+"}", url.PathEscape(parameterValueToString(r.requestId, "requestId")), -1)
+
+	localVarHeaderParams := make(map[string]string)
+	localVarQueryParams := url.Values{}
+	localVarFormParams := url.Values{}
+
+	// to determine the Content-Type header
+	localVarHTTPContentTypes := []string{}
+
+	// set Content-Type header
+	localVarHTTPContentType := selectHeaderContentType(localVarHTTPContentTypes)
+	if localVarHTTPContentType != "" {
+		localVarHeaderParams["Content-Type"] = localVarHTTPContentType
+	}
+
+	// to determine the Accept header
+	localVarHTTPHeaderAccepts := []string{"application/json"}
+
+	// set Accept header
+	localVarHTTPHeaderAccept := selectHeaderAccept(localVarHTTPHeaderAccepts)
+	if localVarHTTPHeaderAccept != "" {
+		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
+	}
+	if r.authorization != nil {
+		parameterAddToHeaderOrQuery(localVarHeaderParams, "authorization", r.authorization, "simple", "")
+	}
+	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
+	if err != nil {
+		return localVarReturnValue, nil, err
+	}
+
+	localVarHTTPResponse, err := a.client.callAPI(req)
+	if err != nil || localVarHTTPResponse == nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	localVarBody, err := io.ReadAll(localVarHTTPResponse.Body)
+	localVarHTTPResponse.Body.Close()
+	localVarHTTPResponse.Body = io.NopCloser(bytes.NewBuffer(localVarBody))
+	if err != nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	if localVarHTTPResponse.StatusCode >= 300 {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 422 {
+			var v HTTPValidationError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	err = a.client.decode(&localVarReturnValue, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+	if err != nil {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: err.Error(),
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	return localVarReturnValue, localVarHTTPResponse, nil
+}
+
 type ApiListLlmRequestsRequest struct {
 	ctx context.Context
 	ApiService *LLMTracesAPIService
@@ -147,7 +273,7 @@ func (r ApiListLlmRequestsRequest) Execute() (*LLMRequestListResponse, *http.Res
 /*
 ListLlmRequests List LLM request traces
 
-List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).
+List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Each item's `input` and `output` are only a short preview, never the full text: a value longer than 2000 bytes of JSON is replaced by `{"_truncated": true, "_original_bytes": N, "preview": "<first 2000 bytes>"}`. Use GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request in full. Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).
 
  @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
  @param bankId

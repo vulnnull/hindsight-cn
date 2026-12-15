@@ -4375,10 +4375,14 @@ export type LlmRequestEntry = {
   total_tokens: number | null;
   /**
    * Input
+   *
+   * What was sent to the model (messages, texts or documents). In the list endpoint this is only a preview: a value longer than 2000 bytes of JSON comes back as `{"_truncated": true, "_original_bytes": N, "preview": "<first 2000 bytes>"}`. GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value.
    */
   input?: unknown;
   /**
    * Output
+   *
+   * What the model returned. In the list endpoint this is only a preview, cut the same way as `input`. GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value.
    */
   output?: unknown;
   /**
@@ -16869,3 +16873,47 @@ export type LlmRequestStatsResponses = {
 };
 
 export type LlmRequestStatsResponse2 = LlmRequestStatsResponses[keyof LlmRequestStatsResponses];
+
+export type GetLlmRequestData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+    /**
+     * Request Id
+     */
+    request_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/llm-requests/{request_id}";
+};
+
+export type GetLlmRequestErrors = {
+  /**
+   * Bank or LLM request not found
+   */
+  404: unknown;
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetLlmRequestError = GetLlmRequestErrors[keyof GetLlmRequestErrors];
+
+export type GetLlmRequestResponses = {
+  /**
+   * Successful Response
+   */
+  200: LlmRequestEntry;
+};
+
+export type GetLlmRequestResponse = GetLlmRequestResponses[keyof GetLlmRequestResponses];

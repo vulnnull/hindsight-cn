@@ -2206,7 +2206,8 @@
       },
       "llmRequests": {
         "list": "Impossible de lister les requêtes LLM",
-        "stats": "Impossible de récupérer les statistiques des requêtes LLM"
+        "stats": "Impossible de récupérer les statistiques des requêtes LLM",
+        "get": "Impossible de récupérer la requête LLM"
       },
       "tags": {
         "list": "Impossible de lister les tags"

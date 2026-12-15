@@ -2206,7 +2206,8 @@
       },
       "llmRequests": {
         "list": "列出 LLM 請求失敗",
-        "stats": "取得 LLM 請求統計失敗"
+        "stats": "取得 LLM 請求統計失敗",
+        "get": "取得 LLM 請求失敗"
       },
       "tags": {
         "list": "列出標籤失敗"

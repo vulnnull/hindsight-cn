@@ -2206,7 +2206,8 @@
       },
       "llmRequests": {
         "list": "Falha ao listar requisições LLM",
-        "stats": "Falha ao buscar estatísticas de requisições LLM"
+        "stats": "Falha ao buscar estatísticas de requisições LLM",
+        "get": "Falha ao buscar a requisição LLM"
       },
       "tags": {
         "list": "Falha ao listar tags"

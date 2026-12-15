@@ -46,7 +46,13 @@ from hindsight_api.engine.audit import (
     AuditLogStatsResponse,
 )
 from hindsight_api.engine.document_history import DocumentHistoryResponse
-from hindsight_api.engine.llm_trace import LLMCallType, LLMRequestListResponse, LLMRequestStatsResponse, LLMStatsSplit
+from hindsight_api.engine.llm_trace import (
+    LLMCallType,
+    LLMRequestEntry,
+    LLMRequestListResponse,
+    LLMRequestStatsResponse,
+    LLMStatsSplit,
+)
 from hindsight_api.engine.observation_tree import TreeFolder
 from hindsight_api.engine.sessions import SessionNotFoundError
 from hindsight_api.engine.sessions.models import (
@@ -11071,6 +11077,10 @@ def _register_routes(app: FastAPI):
         summary="List LLM request traces",
         description="List traced LLM requests for a bank, ordered by most recent first. "
         "Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). "
+        "Each item's `input` and `output` are only a short preview, never the full text: a value longer than "
+        "2000 bytes of JSON is replaced by "
+        '`{"_truncated": true, "_original_bytes": N, "preview": "<first 2000 bytes>"}`. '
+        "Use GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request in full. "
         "Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` "
         "in the response says how many days are kept (null = forever).",
         operation_id="list_llm_requests",
@@ -11189,3 +11199,31 @@ def _register_routes(app: FastAPI):
             raise
         except Exception as e:
             raise _internal_error(e, f"GET /v1/default/banks/{bank_id}/llm-requests/stats")
+
+    @app.get(
+        "/v1/default/banks/{bank_id}/llm-requests/{request_id}",
+        summary="Get LLM request trace",
+        description="Get one traced LLM request with its full `input` and `output` (the list endpoint returns "
+        "only a preview of them). Same fields as an item of the list.",
+        operation_id="get_llm_request",
+        tags=["LLM Traces"],
+        response_model=LLMRequestEntry,
+        responses={404: {"description": "Bank or LLM request not found"}},
+    )
+    async def api_get_llm_request(
+        bank_id: str,
+        request_id: str,
+        request_context: RequestContext = Depends(get_request_context),
+    ):
+        """Get one traced LLM request with its full input and output."""
+        try:
+            result = await app.state.memory.get_llm_request(bank_id, request_id, request_context=request_context)
+            if result is None:
+                raise HTTPException(status_code=404, detail=f"LLM request '{request_id}' not found")
+            return result
+        except OperationValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.reason)
+        except (AuthenticationError, HTTPException):
+            raise
+        except Exception as e:
+            raise _internal_error(e, f"GET /v1/default/banks/{bank_id}/llm-requests/{request_id}")

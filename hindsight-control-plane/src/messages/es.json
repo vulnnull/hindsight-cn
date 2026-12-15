@@ -2206,7 +2206,8 @@
       },
       "llmRequests": {
         "list": "No se pudieron listar las solicitudes LLM",
-        "stats": "No se pudieron obtener las estadísticas de solicitudes LLM"
+        "stats": "No se pudieron obtener las estadísticas de solicitudes LLM",
+        "get": "No se pudo obtener la solicitud LLM"
       },
       "tags": {
         "list": "No se pudieron listar las etiquetas"

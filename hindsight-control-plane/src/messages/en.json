@@ -2206,7 +2206,8 @@
       },
       "llmRequests": {
         "list": "Failed to list LLM requests",
-        "stats": "Failed to get LLM request stats"
+        "stats": "Failed to get LLM request stats",
+        "get": "Failed to get LLM request"
       },
       "tags": {
         "list": "Failed to list tags"

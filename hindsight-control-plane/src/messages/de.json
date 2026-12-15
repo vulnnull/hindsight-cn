@@ -2206,7 +2206,8 @@
       },
       "llmRequests": {
         "list": "LLM Requests konnten nicht aufgelistet werden",
-        "stats": "LLM Request-Statistiken konnten nicht abgerufen werden"
+        "stats": "LLM Request-Statistiken konnten nicht abgerufen werden",
+        "get": "LLM Request konnte nicht abgerufen werden"
       },
       "tags": {
         "list": "Tags konnten nicht aufgelistet werden"

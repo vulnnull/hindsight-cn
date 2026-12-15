@@ -2206,7 +2206,8 @@
       },
       "llmRequests": {
         "list": "列出 LLM 请求失败",
-        "stats": "获取 LLM 请求统计失败"
+        "stats": "获取 LLM 请求统计失败",
+        "get": "获取 LLM 请求失败"
       },
       "tags": {
         "list": "列出标签失败"

@@ -71,6 +71,7 @@ update_memory = "Curation endpoint; exposed via the API, SDKs, and control plane
 # CLI command.
 list_llm_requests = "UI-only endpoint for the control plane LLM Requests tab"
 llm_request_stats = "UI-only endpoint for the control plane LLM Requests stats chart"
+get_llm_request = "UI-only endpoint for the control plane LLM Requests trace detail (full input/output)"
 
 # Document transfer (export/import) is an admin/ops operation used from the API
 # and the control plane, not the end-user Rust CLI.

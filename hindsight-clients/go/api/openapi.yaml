@@ -8139,8 +8139,13 @@ paths:
     get:
       description: "List traced LLM requests for a bank, ordered by most recent first.\
         \ Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED).\
-        \ Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted;\
-        \ `retention_days` in the response says how many days are kept (null = forever)."
+        \ Each item's `input` and `output` are only a short preview, never the full\
+        \ text: a value longer than 2000 bytes of JSON is replaced by `{\"_truncated\"\
+        : true, \"_original_bytes\": N, \"preview\": \"<first 2000 bytes>\"}`. Use\
+        \ GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request\
+        \ in full. Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are\
+        \ deleted; `retention_days` in the response says how many days are kept (null\
+        \ = forever)."
       operationId: list_llm_requests
       parameters:
       - explode: false
@@ -8421,6 +8426,55 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
           description: Validation Error
       summary: LLM request statistics
+      tags:
+      - LLM Traces
+  /v1/default/banks/{bank_id}/llm-requests/{request_id}:
+    get:
+      description: Get one traced LLM request with its full `input` and `output` (the
+        list endpoint returns only a preview of them). Same fields as an item of the
+        list.
+      operationId: get_llm_request
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: request_id
+        required: true
+        schema:
+          title: Request Id
+          type: string
+        style: simple
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LLMRequestEntry'
+          description: Successful Response
+        "404":
+          description: Bank or LLM request not found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Get LLM request trace
       tags:
       - LLM Traces
 components:

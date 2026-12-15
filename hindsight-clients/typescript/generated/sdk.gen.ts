@@ -204,6 +204,9 @@ import type {
   GetKnowledgePassageMediaResponses,
   GetLivenessData,
   GetLivenessResponses,
+  GetLlmRequestData,
+  GetLlmRequestErrors,
+  GetLlmRequestResponses,
   GetMemoriesData,
   GetMemoriesErrors,
   GetMemoriesResponses,
@@ -2665,7 +2668,7 @@ export const getAuditLog = <ThrowOnError extends boolean = false>(
 /**
  * List LLM request traces
  *
- * List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).
+ * List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Each item's `input` and `output` are only a short preview, never the full text: a value longer than 2000 bytes of JSON is replaced by `{"_truncated": true, "_original_bytes": N, "preview": "<first 2000 bytes>"}`. Use GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request in full. Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).
  */
 export const listLlmRequests = <ThrowOnError extends boolean = false>(
   options: Options<ListLlmRequestsData, ThrowOnError>
@@ -2685,5 +2688,18 @@ export const llmRequestStats = <ThrowOnError extends boolean = false>(
 ) =>
   (options.client ?? client).get<LlmRequestStatsResponses, LlmRequestStatsErrors, ThrowOnError>({
     url: "/v1/default/banks/{bank_id}/llm-requests/stats",
+    ...options,
+  });
+
+/**
+ * Get LLM request trace
+ *
+ * Get one traced LLM request with its full `input` and `output` (the list endpoint returns only a preview of them). Same fields as an item of the list.
+ */
+export const getLlmRequest = <ThrowOnError extends boolean = false>(
+  options: Options<GetLlmRequestData, ThrowOnError>
+) =>
+  (options.client ?? client).get<GetLlmRequestResponses, GetLlmRequestErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/llm-requests/{request_id}",
     ...options,
   });

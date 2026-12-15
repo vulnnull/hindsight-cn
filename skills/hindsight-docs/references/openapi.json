@@ -11653,7 +11653,7 @@
           "LLM Traces"
         ],
         "summary": "List LLM request traces",
-        "description": "List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).",
+        "description": "List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Each item's `input` and `output` are only a short preview, never the full text: a value longer than 2000 bytes of JSON is replaced by `{\"_truncated\": true, \"_original_bytes\": N, \"preview\": \"<first 2000 bytes>\"}`. Use GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request in full. Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).",
         "operationId": "list_llm_requests",
         "parameters": [
           {
@@ -12093,6 +12093,77 @@
           },
           "404": {
             "description": "The bank does not exist."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/default/banks/{bank_id}/llm-requests/{request_id}": {
+      "get": {
+        "tags": [
+          "LLM Traces"
+        ],
+        "summary": "Get LLM request trace",
+        "description": "Get one traced LLM request with its full `input` and `output` (the list endpoint returns only a preview of them). Same fields as an item of the list.",
+        "operationId": "get_llm_request",
+        "parameters": [
+          {
+            "name": "bank_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Bank Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMRequestEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bank or LLM request not found"
           },
           "422": {
             "description": "Validation Error",
@@ -19270,10 +19341,12 @@
             "title": "Total Tokens"
           },
           "input": {
-            "title": "Input"
+            "title": "Input",
+            "description": "What was sent to the model (messages, texts or documents). In the list endpoint this is only a preview: a value longer than 2000 bytes of JSON comes back as `{\"_truncated\": true, \"_original_bytes\": N, \"preview\": \"<first 2000 bytes>\"}`. GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value."
           },
           "output": {
-            "title": "Output"
+            "title": "Output",
+            "description": "What the model returned. In the list endpoint this is only a preview, cut the same way as `input`. GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value."
           },
           "error": {
             "anyOf": [

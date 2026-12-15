@@ -435,6 +435,8 @@ export interface LLMRequestEntry {
   thoughts_tokens: number | null;
   cached_tokens: number | null;
   total_tokens: number | null;
+  // From listLLMRequests these are only a preview ({_truncated, _original_bytes, preview}
+  // when long); getLLMRequest returns them in full.
   input: unknown | null;
   output: unknown | null;
   error: string | null;
@@ -3201,6 +3203,13 @@ export class ControlPlaneClient {
     const query = params.toString();
     return this.fetchApi<LLMRequestsResponse>(
       bankApi(bankId, `/llm-requests${query ? `?${query}` : ""}`)
+    );
+  }
+
+  /** One traced LLM request with its full input and output (the list returns only previews). */
+  async getLLMRequest(bankId: string, requestId: string): Promise<LLMRequestEntry> {
+    return this.fetchApi<LLMRequestEntry>(
+      bankApi(bankId, `/llm-requests/${encodeURIComponent(requestId)}`)
     );
   }
 
