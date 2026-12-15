@@ -19,7 +19,7 @@ const TABLE_SEPARATOR_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
  *       Otherwise remark-gfm treats an indented pipe-table as a code block.
  *    2. Ensure a blank line precedes and follows each table so the parser
  *       enters table mode instead of folding rows into the prior paragraph. */
-function normalizeMarkdown(input: string): string {
+export function normalizeMarkdown(input: string): string {
   const lines = input.split("\n");
   const out: string[] = [];
   let i = 0;

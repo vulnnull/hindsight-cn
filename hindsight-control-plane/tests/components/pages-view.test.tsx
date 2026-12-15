@@ -41,9 +41,10 @@ vi.mock("@/lib/api", () => ({
 
 // The page body renderer pulls in the markdown stack, which this test doesn't
 // exercise; the modal is only mounted from a click.
-vi.mock("@/components/compact-markdown", () => ({
-  CompactMarkdown: ({ children }: { children?: string }) => <div>{children}</div>,
+vi.mock("@/components/page-markdown", () => ({
+  PageMarkdown: ({ children }: { children?: string }) => <div>{children}</div>,
 }));
+vi.mock("@/lib/theme-context", () => ({ useTheme: () => ({ theme: "light" }) }));
 vi.mock("@/components/mental-model-detail-modal", () => ({
   MentalModelDetailModal: () => null,
 }));

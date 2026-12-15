@@ -56,7 +56,8 @@ import {
 } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { formatAbsoluteDateTime, formatRelativeTime } from "@/lib/relative-time";
-import { CompactMarkdown } from "./compact-markdown";
+import { PageMarkdown } from "./page-markdown";
+import { useTheme } from "@/lib/theme-context";
 import { StalenessBadge } from "./staleness-badge";
 import { useRefreshAttempts, type RefreshAttempt } from "@/lib/use-refresh-attempts";
 import { FreshnessLine } from "./freshness-line";
@@ -102,6 +103,7 @@ export function PagesView() {
   const t = useTranslations("pages");
   const tc = useTranslations("common");
   const { currentBank } = useBank();
+  const { theme } = useTheme();
   const searchParams = useSearchParams();
   const pageParam = searchParams.get("page");
 
@@ -825,8 +827,10 @@ export function PagesView() {
               )}
 
               {selected.body ? (
-                <div className="prose prose-sm dark:prose-invert max-w-none border-t border-border mt-5 pt-5">
-                  <CompactMarkdown>{selected.body}</CompactMarkdown>
+                <div className="border-t border-border mt-5 pt-5">
+                  <PageMarkdown mermaidTheme={theme === "dark" ? "dark" : "default"}>
+                    {selected.body}
+                  </PageMarkdown>
                 </div>
               ) : (
                 <p className="text-sm text-muted-foreground italic border-t border-border mt-5 pt-5">
