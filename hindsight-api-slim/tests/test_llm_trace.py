@@ -24,6 +24,7 @@ from pydantic import BaseModel, ValidationError
 
 from hindsight_api import tracing
 from hindsight_api.api import create_app
+from hindsight_api.config import ENV_LLM_TRACE_DETAIL, HindsightConfig
 from hindsight_api.engine import llm_trace
 from hindsight_api.engine.db.base import DatabaseBackend
 from hindsight_api.engine.llm_trace import (
@@ -118,12 +119,13 @@ def test_recorder_disabled_on_oracle_backend(monkeypatch):
 class _CapturingRecorder(LLMTraceRecorder):
     """Captures records synchronously instead of writing to the DB."""
 
-    def __init__(self, enabled=True, allowed=None):
+    def __init__(self, enabled=True, allowed=None, metadata_only=False):
         super().__init__(
             pool_getter=lambda: None,
             schema_getter=lambda: "public",
             enabled=enabled,
             allowed_scopes=allowed or [],
+            metadata_only=metadata_only,
         )
         self.records: list[LLMRequestRecord] = []
 
@@ -162,6 +164,75 @@ def test_record_llm_call_success_with_context_and_tokens():
     assert r.total_tokens == 120
     assert r.output == "some output"
     assert r.llm_info["finish_reason"] == "stop"
+
+
+def test_llm_trace_detail_defaults_to_full_and_rejects_unknown_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(ENV_LLM_TRACE_DETAIL, raising=False)
+    assert HindsightConfig.from_env().llm_trace_detail == "full"
+    monkeypatch.setenv(ENV_LLM_TRACE_DETAIL, "Metadata")
+    assert HindsightConfig.from_env().llm_trace_detail == "metadata"
+    monkeypatch.setenv(ENV_LLM_TRACE_DETAIL, "none")
+    with pytest.raises(ValueError, match=ENV_LLM_TRACE_DETAIL):
+        HindsightConfig.from_env()
+
+
+def _record_detailed_call(rec: "_CapturingRecorder", error: BaseException | None) -> LLMRequestRecord:
+    trace_token = set_trace_context(llm_trace.new_trace_context("bank-x", "retain", {"document_id": "doc-1"}))
+    request_token = llm_trace.set_request_context({"temperature": 0.1, "max_completion_tokens": 50})
+    try:
+        rec.record_llm_call(
+            provider="openai",
+            model="gpt-x",
+            scope="retain_extract_facts",
+            messages=[{"role": "user", "content": "secret prompt"}],
+            response_content="secret reply",
+            tool_calls=[{"name": "search", "arguments": "{}"}],
+            input_tokens=100,
+            output_tokens=20,
+            cached_tokens=5,
+            duration=0.5,
+            finish_reason="stop",
+            input_count=1,
+            error=error,
+        )
+    finally:
+        llm_trace.reset_request_context(request_token)
+        llm_trace.reset_trace_context(trace_token)
+    [record] = rec.records
+    return record
+
+
+@pytest.mark.parametrize("error", [None, ValueError("provider said: secret prompt")])
+def test_metadata_only_trace_keeps_usage_but_no_content(error: BaseException | None) -> None:
+    r = _record_detailed_call(_CapturingRecorder(metadata_only=True), error)
+    assert r.input is None and r.output is None
+    assert r.error == ("ValueError" if error else None)
+    assert r.llm_info == {"finish_reason": "stop", "input_count": 1}
+    assert "secret" not in json.dumps(dataclasses.asdict(r), default=str)
+    # What the request list and usage charts read is still there.
+    assert (r.provider, r.model, r.scope, r.bank_id, r.operation) == (
+        "openai",
+        "gpt-x",
+        "retain_extract_facts",
+        "bank-x",
+        "retain",
+    )
+    assert r.status == ("error" if error else "success")
+    assert (r.input_tokens, r.output_tokens, r.cached_tokens, r.total_tokens) == (100, 20, 5, 120)
+    assert r.duration_ms == 500
+    # Correlation ids still link the row to its document and operation run.
+    assert r.metadata == {"document_id": "doc-1"}
+    assert r.trace_id is not None and r.parent_span_id is not None
+
+
+@pytest.mark.parametrize("error", [None, ValueError("provider said: secret prompt")])
+def test_full_trace_keeps_prompt_reply_and_request_details(error: BaseException | None) -> None:
+    r = _record_detailed_call(_CapturingRecorder(), error)
+    assert r.input == [{"role": "user", "content": "secret prompt"}]
+    assert r.output == (None if error else "secret reply")
+    assert r.error == ("ValueError: provider said: secret prompt" if error else None)
+    assert r.llm_info["request"] == {"temperature": 0.1, "max_completion_tokens": 50}
+    assert r.llm_info["tool_calls"] == ["search"]
 
 
 def test_record_llm_call_keeps_the_prompt_as_sent():

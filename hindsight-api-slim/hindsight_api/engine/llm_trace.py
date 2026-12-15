@@ -808,6 +808,7 @@ class LLMTraceRecorder:
         allowed_scopes: list[str],
         max_chars: int = 50000,
         excluded_scopes: list[str] | None = None,
+        metadata_only: bool = False,
     ) -> None:
         self._pool_getter = pool_getter
         self._schema_getter = schema_getter
@@ -815,6 +816,10 @@ class LLMTraceRecorder:
         self._allowed_scopes: frozenset[str] | None = frozenset(allowed_scopes) if allowed_scopes else None
         self._excluded_scopes = frozenset(excluded_scopes or ())
         self._max_chars = max_chars
+        # HINDSIGHT_API_LLM_TRACE_DETAIL=metadata: rows keep usage, timing, model and status, but
+        # no prompt, reply, request details, tool names or error message -- any of them can quote
+        # memory content.
+        self._metadata_only = metadata_only
         # Rows waiting to be written, each with the tenant schema it was recorded under: the
         # write runs on a background task, outside the request that knew the schema. A thread
         # lock, not an asyncio one: worker threads run their own event loops and record here too.
@@ -898,15 +903,34 @@ class LLMTraceRecorder:
         metadata = traced_call_metadata(ctx)
 
         llm_info: dict[str, Any] = {}
-        request_params = current_request_context()
+        request_params = None if self._metadata_only else current_request_context()
         if request_params:
             llm_info["request"] = dict(request_params)
         if finish_reason:
             llm_info["finish_reason"] = finish_reason
-        if tool_calls:
+        if tool_calls and not self._metadata_only:
             llm_info["tool_calls"] = [tc.get("name", "") for tc in tool_calls]
         if input_count is not None:
             llm_info["input_count"] = input_count
+
+        trace_input: Any = None
+        trace_output: Any = None
+        trace_error = type(error).__name__ if error is not None else None
+        if not self._metadata_only:
+            # A copy: the row is serialized later, in a background write, and the
+            # reflect loop keeps appending to this same list — its own tool call,
+            # the tool result — so a reference would record messages sent AFTER
+            # this call as if they had been part of its prompt.
+            # A call that is not a chat (decision, embedding, rerank) hands its request as a
+            # structure; ``messages`` then only carries the string form other recorders need.
+            if structured_input is not None:
+                trace_input = structured_input
+            else:
+                trace_input = list(messages) if isinstance(messages, list) else messages
+            if error is None:
+                trace_output = response_content
+            else:
+                trace_error = f"{trace_error}: {error}"
 
         record = LLMRequestRecord(
             provider=provider,
@@ -925,21 +949,9 @@ class LLMTraceRecorder:
             trace_id=ctx.trace_id if ctx else None,
             span_id=str(uuid.uuid4()),
             parent_span_id=ctx.operation_span_id if ctx else None,
-            # A copy: the row is serialized later, in a background write, and the
-            # reflect loop keeps appending to this same list — its own tool call,
-            # the tool result — so a reference would record messages sent AFTER
-            # this call as if they had been part of its prompt.
-            # A call that is not a chat (decision, embedding, rerank) hands its request as a
-            # structure; ``messages`` then only carries the string form other recorders need.
-            input=(
-                structured_input
-                if structured_input is not None
-                else list(messages)
-                if isinstance(messages, list)
-                else messages
-            ),
-            output=None if error is not None else response_content,
-            error=f"{type(error).__name__}: {error}" if error is not None else None,
+            input=trace_input,
+            output=trace_output,
+            error=trace_error,
             input_tokens=input_tokens or None,
             output_tokens=output_tokens or None,
             cached_tokens=cached_tokens or None,
