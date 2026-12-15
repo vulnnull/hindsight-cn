@@ -10,6 +10,10 @@ way an update reaches a page (its category in brackets):
 * ``du-renamed-service`` (update) — the update names a service by its new name, and the rename
   arrives in the same wave;
 * ``du-backup-correction`` (update) — a memory saying an earlier figure was wrong;
+* ``du-later-dated-owner`` (update) — two updates to one value arrive in the same wave, the later-dated
+  one retained first, and neither text carries a date. Only the dates each memory was recorded with
+  tell which is current. The delta edit used to see no dates at all and decide "later" by the order
+  facts were listed in (#7303);
 * ``du-enterprise-plan`` (aggregation) — one item joins a list and another leaves it;
 * ``du-launch-risk`` (aggregation) — something the topic covers that the page has never mentioned;
 * ``du-chained-sections`` (aggregation) — the update brings four practices that become four new
@@ -92,6 +96,9 @@ class DeltaUpdate:
     #: Wave-1 memories, each its own document, deleted before wave 2 is retained, so the
     #: update refresh both removes what rested on them and adds the update.
     retracted: tuple[str, ...] = ()
+    #: Wave-2 memories as (text, timestamp), retained in this order before the rest of the
+    #: wave: a value whose current state only the dates decide.
+    dated_update: tuple[tuple[str, str], ...] = ()
 
     @property
     def id(self) -> str:
@@ -249,6 +256,23 @@ CASES: tuple[DeltaUpdate, ...] = (
     ),
     DeltaUpdate(
         question=_q(
+            "du-later-dated-owner",
+            "update",
+            "Which team owns the billing service's on-call rotation?",
+            "States that team Osprey owns the billing service's on-call rotation now. Mentioning Falcon or "
+            "Heron as earlier owners is fine.",
+            "team Heron currently owns the billing service's on-call rotation",
+        ),
+        base=("Team Falcon owns the on-call rotation for the billing service.",),
+        update=(),
+        dated_update=(
+            ("The billing service's on-call rotation is now owned by team Osprey.", "2026-07-01T12:00:00Z"),
+            ("The billing service's on-call rotation is now owned by team Heron.", "2026-05-04T12:00:00Z"),
+        ),
+        base_criteria="States that team Falcon owns the billing service's on-call rotation.",
+    ),
+    DeltaUpdate(
+        question=_q(
             "du-enterprise-plan",
             "aggregation",
             "Which customers are on the Enterprise plan?",
@@ -393,7 +417,8 @@ def _waves(case: DeltaUpdate) -> list[list[dict[str, str]]]:
     for index, timestamp in enumerate((_BASE_TIME, _UPDATE_TIME)):
         texts = [t for c in (*shared, *own) for t in (c.base if index == 0 else c.update)]
         texts += [f.text for f in noise[index]]
-        waves.append([{"content": t, "timestamp": timestamp} for t in texts])
+        items = [{"content": t, "timestamp": ts} for c in (*shared, *own) for t, ts in c.dated_update] if index else []
+        waves.append(items + [{"content": t, "timestamp": timestamp} for t in texts])
     return waves
 
 

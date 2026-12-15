@@ -19611,7 +19611,15 @@ class MemoryEngine(MemoryEngineInterface):
             listed[memory.fact_type] = listed.get(memory.fact_type, 0) + 1
             if could_change:
                 kept.setdefault(memory.fact_type, []).append(
-                    MemoryFact(id=memory.unit_id, text=memory.text, fact_type=memory.fact_type, context=memory.context)
+                    MemoryFact(
+                        id=memory.unit_id,
+                        text=memory.text,
+                        fact_type=memory.fact_type,
+                        context=memory.context,
+                        occurred_start=memory.occurred_start.isoformat() if memory.occurred_start else None,
+                        occurred_end=memory.occurred_end.isoformat() if memory.occurred_end else None,
+                        mentioned_at=memory.mentioned_at.isoformat() if memory.mentioned_at else None,
+                    )
                 )
         if kept:
             # Reflect hands the delta edit the bank's directives too, scoped like the
@@ -20064,13 +20072,17 @@ class MemoryEngine(MemoryEngineInterface):
                         }
                     )
                 else:
-                    # MemoryFact object with .id, .text, .context attributes
+                    # MemoryFact object. The dates go along so the delta edit can tell
+                    # which of two facts is later (#7303).
                     serialized_facts.append(
                         {
                             "id": str(fact.id),
                             "text": fact.text,
                             "type": fact_type,
                             "context": fact.context,
+                            "occurred_start": fact.occurred_start,
+                            "occurred_end": fact.occurred_end,
+                            "mentioned_at": fact.mentioned_at,
                         }
                     )
             based_on_serialized_payload[fact_type] = serialized_facts
@@ -20379,6 +20391,8 @@ class MemoryEngine(MemoryEngineInterface):
                     max_output_tokens=delta_max_tokens,
                     document_tokens=document_tokens,
                     document_budget=doc_max_tokens,
+                    # Fact dates in the bank's zone, like every other prompt (#6441).
+                    tz=bank_timezone(await self._config_resolver.resolve_full_config(bank_id, request_context)),
                 )
                 # Trace the delta call. Unlike the synthesis, this runs on the raw
                 # ``_reflect_llm_config`` outside ``reflect_async``'s trace context,

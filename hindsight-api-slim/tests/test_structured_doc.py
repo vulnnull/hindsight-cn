@@ -454,6 +454,31 @@ class TestApplyOperations:
         assert [s.id for s in outcome.document.sections][-2:] == ["members-2", "tools"]
         assert [entry["assigned_id"] for entry in outcome.applied] == ["members-2", "tools"]
 
+    def test_add_sections_sharing_an_anchor_keep_the_order_sent(self):
+        # #7303: each section went in right after the anchor, so the second landed above the first.
+        doc = _doc()
+        outcome = apply_operations(
+            doc,
+            [
+                AddSectionOp(heading="Tools", blocks=["x"], after_section_id="members"),
+                AddSectionOp(heading="Tools Detail", blocks=["y"], after_section_id="Tools"),
+                AddSectionOp(heading="Budget", blocks=["z"], after_section_id="members"),
+            ],
+        )
+        assert [s.id for s in outcome.document.sections] == [
+            "team-overview",
+            "members",
+            "tools",
+            "tools-detail",
+            "budget",
+            "cadence",
+        ]
+
+    def test_add_section_schema_allows_a_same_batch_heading_anchor(self):
+        description = AddSectionOp.model_json_schema()["description"]
+        assert "existing section's id" not in description
+        assert "keep the order they were sent in" in description
+
     def test_add_section_resolves_heading_of_section_with_non_slug_id(self):
         # A previous refresh gave "Service A" an explicit id; this one only knows its heading.
         doc = apply_operations(_doc(), [AddSectionOp(heading="Service A", blocks=["a"], new_id="svc-a")]).document

@@ -15,7 +15,7 @@ import logging
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone, tzinfo
+from datetime import timezone, tzinfo
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol
 
 from pydantic import BaseModel, ValidationError
@@ -53,6 +53,7 @@ from .prompts import (
     build_final_system_prompt,
     build_reduce_prompt,
     build_system_prompt_for_tools,
+    fact_dates,
     split_context_history,
 )
 from .structured_doc import (
@@ -2371,41 +2372,11 @@ def _page_line(item: dict[str, Any]) -> str:
     return f"{item.get('name', '')}: {item.get('content') or item.get('snippet') or ''}"
 
 
-def _short_date(value: Any, tz: tzinfo = timezone.utc) -> str | None:
-    """A date as the decision model reads it: the day, plus ``HH:MM`` unless the time is a day's edge.
-
-    In the bank's zone, like everything else reflect shows (#6441).
-
-    A full ISO timestamp costs ~19 tokens; when the rank's finals cut every candidate to a few
-    dozen, a dated fact kept little but its dates and lost to undated ones (#6659).
-    """
-    if not value:
-        return None
-    try:
-        moment = datetime.fromisoformat(str(value))
-    except ValueError:
-        return str(value)
-    if moment.tzinfo is not None:
-        moment = moment.astimezone(tz)
-    day = moment.date().isoformat()
-    edge = (moment.hour, moment.minute) in ((0, 0), (23, 59))
-    return day if edge else f"{day} {moment:%H:%M}"
-
-
 def _evidence_line(item: dict[str, Any], tz: tzinfo = timezone.utc) -> str:
-    """One fact, observation or chunk as the decision model reads it: its dates, then its text.
-
-    Both kinds of date: when it happened and when it was said. "Yesterday" in a chunk is
-    read against the second, and a question about an event against the first.
-    """
-    start, end, said = (_short_date(item.get(key), tz) for key in ("occurred_start", "occurred_end", "mentioned_at"))
-    dates: list[str] = []
-    if start:
-        dates.append(f"occurred {start}" + (f" to {end}" if end and end != start else ""))
-    if said:
-        dates.append(f"mentioned {said}")
+    """One fact, observation or chunk as the decision model reads it: its dates, then its text."""
+    dates = fact_dates(item, tz)
     text = str(item.get("text", ""))
-    return f"[{'; '.join(dates)}] {text}" if dates else text
+    return f"[{dates}] {text}" if dates else text
 
 
 @dataclass
