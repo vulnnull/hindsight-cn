@@ -2043,9 +2043,10 @@ fn run() -> Result<()> {
     let api_key = config.api_key.clone();
 
     // Create API client
-    let client = ApiClient::new(api_url.clone(), api_key.clone()).unwrap_or_else(|e| {
-        errors::handle_api_error(e, &api_url);
-    });
+    let client = ApiClient::new(api_url.clone(), api_key.clone(), config.timeout_secs)
+        .unwrap_or_else(|e| {
+            errors::handle_api_error(e, &api_url);
+        });
 
     // Execute command and handle errors
     let result: Result<()> = match cli.command {

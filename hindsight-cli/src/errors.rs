@@ -121,7 +121,8 @@ fn format_error_message(err: &anyhow::Error, api_url: &str) -> String {
             "Network latency is too high".bright_white(),
             "Try:".bright_green(),
             "Check if the API server is healthy".bright_white(),
-            "Try again with a better network connection".bright_white()
+            "Wait longer: set HINDSIGHT_TIMEOUT=<seconds>, or `timeout = <seconds>` in the config file"
+                .bright_white()
         );
     }
 
@@ -499,6 +500,11 @@ mod tests {
     fn transport_errors_without_a_status_keep_their_guidance() {
         for (error, expected) in [
             ("request timeout", "Request timed out"),
+            // What humanize_client_error turns a reqwest timeout into (#7333).
+            (
+                "Request timeout: no answer from the API within the CLI's request timeout",
+                "Request timed out",
+            ),
             ("error sending request", "Cannot connect to Hindsight API"),
             ("failed to lookup DNS name", "Cannot resolve API hostname"),
             ("invalid URL", "Invalid API URL"),

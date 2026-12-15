@@ -9,12 +9,19 @@ const CONFIG_FILE_NAME: &str = "config";
 const CONFIG_DIR_NAME: &str = ".hindsight";
 const PROFILE_DIR_NAME: &str = "cli-profiles";
 const PROFILE_ENV_VAR: &str = "HINDSIGHT_PROFILE";
+const TIMEOUT_ENV_VAR: &str = "HINDSIGHT_TIMEOUT";
+const TIMEOUT_KEY: &str = "timeout";
+/// Per-request timeout when nothing sets one. A retain or reflect against a busy LLM
+/// can legitimately take longer; raise it with HINDSIGHT_TIMEOUT or `timeout` (#7333).
+const DEFAULT_TIMEOUT_SECS: u64 = 120;
 
 #[derive(Debug)]
 pub struct Config {
     pub api_url: String,
     pub api_key: Option<String>,
     pub source: ConfigSource,
+    /// Seconds the CLI waits for one API request before giving up.
+    pub timeout_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,12 +55,21 @@ impl Config {
     ///    at `~/.hindsight/cli-profiles/<name>.toml`
     /// 3. Local config file (`~/.hindsight/config`)
     /// 4. Default (http://localhost:8888)
+    ///
+    /// The request timeout follows the same order: `$HINDSIGHT_TIMEOUT`, else `timeout`
+    /// in the profile or config file in use, else 120 seconds.
     pub fn load_with_profile(profile_name: Option<&str>) -> Result<Self> {
         let env_api_key = env::var("HINDSIGHT_API_KEY").ok();
 
         // 1. Environment variable takes highest priority
         if let Ok(api_url) = env::var("HINDSIGHT_API_URL") {
-            return Self::validate_and_create(api_url, env_api_key, ConfigSource::Environment);
+            let timeout_secs = resolve_timeout(None)?;
+            return Self::validate_and_create(
+                api_url,
+                env_api_key,
+                ConfigSource::Environment,
+                timeout_secs,
+            );
         }
 
         // 2. Named profile (explicit flag takes precedence over env var)
@@ -64,13 +80,25 @@ impl Config {
         if let Some(name) = resolved_profile {
             let (api_url, file_api_key) = Self::load_profile(&name)?;
             let api_key = env_api_key.or(file_api_key);
-            return Self::validate_and_create(api_url, api_key, ConfigSource::Profile(name));
+            let timeout_secs = resolve_timeout(Self::profile_file_path(&name).as_deref())?;
+            return Self::validate_and_create(
+                api_url,
+                api_key,
+                ConfigSource::Profile(name),
+                timeout_secs,
+            );
         }
 
         // 3. Local config file
         if let Some((api_url, file_api_key)) = Self::load_from_file()? {
             let api_key = env_api_key.or(file_api_key);
-            return Self::validate_and_create(api_url, api_key, ConfigSource::LocalFile);
+            let timeout_secs = resolve_timeout(Self::config_file_path().as_deref())?;
+            return Self::validate_and_create(
+                api_url,
+                api_key,
+                ConfigSource::LocalFile,
+                timeout_secs,
+            );
         }
 
         // 4. Fall back to default
@@ -78,6 +106,7 @@ impl Config {
             DEFAULT_API_URL.to_string(),
             env_api_key,
             ConfigSource::Default,
+            resolve_timeout(None)?,
         )
     }
 
@@ -85,6 +114,7 @@ impl Config {
         api_url: String,
         api_key: Option<String>,
         source: ConfigSource,
+        timeout_secs: u64,
     ) -> Result<Self> {
         if !api_url.starts_with("http://") && !api_url.starts_with("https://") {
             anyhow::bail!(
@@ -96,6 +126,7 @@ impl Config {
             api_url,
             api_key,
             source,
+            timeout_secs,
         })
     }
 
@@ -367,6 +398,42 @@ pub fn generate_doc_id() -> String {
 ///
 /// Uses `split_once('=')` so the value keeps any literal `=` characters it
 /// contains (e.g. the trailing padding of a base64 API key).
+/// Read the request timeout for the file the URL came from (`None` when the URL came
+/// from the environment or the default). See [`parse_timeout`].
+fn resolve_timeout(file: Option<&std::path::Path>) -> Result<u64> {
+    let content = match file {
+        Some(path) if path.exists() => Some(
+            fs::read_to_string(path)
+                .with_context(|| format!("Failed to read config file: {}", path.display()))?,
+        ),
+        _ => None,
+    };
+    parse_timeout(env::var(TIMEOUT_ENV_VAR).ok(), content.as_deref())
+}
+
+/// `$HINDSIGHT_TIMEOUT` wins, then a `timeout = <seconds>` line in the config file,
+/// then [`DEFAULT_TIMEOUT_SECS`]. A value that is not a positive whole number is an error,
+/// not a silent fallback: a typo would otherwise bring back the cutoff it meant to lift.
+fn parse_timeout(env_value: Option<String>, file_content: Option<&str>) -> Result<u64> {
+    let (raw, origin) = match env_value.filter(|v| !v.trim().is_empty()) {
+        Some(v) => (v, TIMEOUT_ENV_VAR),
+        None => match file_content
+            .and_then(|c| c.lines().find_map(|l| parse_config_value(l, TIMEOUT_KEY)))
+        {
+            Some(v) => (v, "config `timeout`"),
+            None => return Ok(DEFAULT_TIMEOUT_SECS),
+        },
+    };
+    match raw.trim().parse::<u64>() {
+        Ok(secs) if secs > 0 => Ok(secs),
+        _ => anyhow::bail!(
+            "Invalid {}: {:?}. Must be a whole number of seconds above 0",
+            origin,
+            raw
+        ),
+    }
+}
+
 pub fn parse_config_value(line: &str, key: &str) -> Option<String> {
     let line = line.trim();
     let (k, v) = line.split_once('=')?;
@@ -501,6 +568,7 @@ mod tests {
             "http://localhost:8888".to_string(),
             None,
             ConfigSource::Default,
+            DEFAULT_TIMEOUT_SECS,
         );
         assert!(config.is_ok());
         let config = config.unwrap();
@@ -514,6 +582,7 @@ mod tests {
             "https://api.example.com".to_string(),
             Some("secret-key".to_string()),
             ConfigSource::Environment,
+            DEFAULT_TIMEOUT_SECS,
         );
         assert!(config.is_ok());
         let config = config.unwrap();
@@ -524,8 +593,12 @@ mod tests {
 
     #[test]
     fn test_validate_and_create_invalid_url() {
-        let config =
-            Config::validate_and_create("localhost:8888".to_string(), None, ConfigSource::Default);
+        let config = Config::validate_and_create(
+            "localhost:8888".to_string(),
+            None,
+            ConfigSource::Default,
+            DEFAULT_TIMEOUT_SECS,
+        );
         assert!(config.is_err());
         let err = config.unwrap_err().to_string();
         assert!(err.contains("Invalid API URL"));
@@ -538,6 +611,7 @@ mod tests {
             "ftp://example.com".to_string(),
             None,
             ConfigSource::Default,
+            DEFAULT_TIMEOUT_SECS,
         );
         assert!(config.is_err());
     }
@@ -623,7 +697,42 @@ mod tests {
             api_url: "http://test:8080".to_string(),
             api_key: None,
             source: ConfigSource::Default,
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
         };
         assert_eq!(config.api_url(), "http://test:8080");
+    }
+
+    #[test]
+    fn test_timeout_defaults_to_120_seconds() {
+        assert_eq!(parse_timeout(None, None).unwrap(), 120);
+        assert_eq!(
+            parse_timeout(None, Some("api_url = \"http://x\"")).unwrap(),
+            120
+        );
+    }
+
+    #[test]
+    fn test_timeout_from_config_file() {
+        let file = "api_url = \"http://x\"\ntimeout = 900\n";
+        assert_eq!(parse_timeout(None, Some(file)).unwrap(), 900);
+    }
+
+    #[test]
+    fn test_timeout_env_wins_over_config_file() {
+        let file = "timeout = 900";
+        assert_eq!(
+            parse_timeout(Some("30".to_string()), Some(file)).unwrap(),
+            30
+        );
+    }
+
+    #[test]
+    fn test_invalid_timeout_is_an_error() {
+        for bad in ["0", "-5", "ten", "1.5"] {
+            let err = parse_timeout(Some(bad.to_string()), None).unwrap_err();
+            assert!(err.to_string().contains("HINDSIGHT_TIMEOUT"), "{err}");
+        }
+        let err = parse_timeout(None, Some("timeout = soon")).unwrap_err();
+        assert!(err.to_string().contains("config `timeout`"), "{err}");
     }
 }

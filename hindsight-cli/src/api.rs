@@ -63,6 +63,13 @@ where
                 body
             )
         }
+        // reqwest words a timeout as "error sending request for url ...", which reads as
+        // a connection failure. Name it, so the guidance points at the timeout setting.
+        ClientError::CommunicationError(e) if e.is_timeout() => {
+            anyhow::anyhow!(
+                "Request timeout: no answer from the API within the CLI's request timeout"
+            )
+        }
         other => anyhow::anyhow!("{}", other),
     }
 }
@@ -191,12 +198,13 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(base_url: String, api_key: Option<String>) -> Result<Self> {
+    pub fn new(base_url: String, api_key: Option<String>, timeout_secs: u64) -> Result<Self> {
         let runtime = std::sync::Arc::new(tokio::runtime::Runtime::new()?);
 
-        // Create HTTP client with 2-minute timeout and optional auth header
+        // Per-request timeout from the CLI config (HINDSIGHT_TIMEOUT / `timeout`, default
+        // 120s). It was a fixed 120s, which a retain against a busy LLM outlasts (#7333).
         let mut client_builder =
-            reqwest::Client::builder().timeout(std::time::Duration::from_secs(120));
+            reqwest::Client::builder().timeout(std::time::Duration::from_secs(timeout_secs));
 
         client_builder = client_builder.default_headers(default_headers(api_key.as_deref())?);
 

@@ -5054,6 +5054,9 @@ jobs:
       # 14 retries, 2s doubling to the 60s cap: ~10 min (#7109, #7114, #7120).
       HINDSIGHT_API_LLM_MAX_RETRIES: "14"
       HINDSIGHT_API_LLM_INITIAL_BACKOFF: "2"
+      # The CLI gives up on a request after 120s by default; the server above retries a
+      # busy LLM for ~10 min, so let the CLI wait it out (#7333).
+      HINDSIGHT_TIMEOUT: "900"
       HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE: "false"
       HINDSIGHT_API_VLM_PROVIDER: vertexai
       HINDSIGHT_API_VLM_MODEL: google/gemini-2.5-flash-lite
@@ -5131,6 +5134,9 @@ jobs:
       # 14 retries, 2s doubling to the 60s cap: ~10 min (#7109, #7114, #7120).
       HINDSIGHT_API_LLM_MAX_RETRIES: "14"
       HINDSIGHT_API_LLM_INITIAL_BACKOFF: "2"
+      # The CLI gives up on a request after 120s by default; the server above retries a
+      # busy LLM for ~10 min, so let the CLI wait it out (#7333).
+      HINDSIGHT_TIMEOUT: "900"
       HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE: "false"
       HINDSIGHT_API_VLM_PROVIDER: vertexai
       HINDSIGHT_API_VLM_MODEL: google/gemini-2.5-flash-lite
@@ -5501,6 +5507,9 @@ jobs:
       # 14 retries, 2s doubling to the 60s cap: ~10 min (#7109, #7114, #7120).
       HINDSIGHT_API_LLM_MAX_RETRIES: "14"
       HINDSIGHT_API_LLM_INITIAL_BACKOFF: "2"
+      # The CLI gives up on a request after 120s by default; the server above retries a
+      # busy LLM for ~10 min, so let the CLI wait it out (#7333).
+      HINDSIGHT_TIMEOUT: "900"
       HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE: "false"
       HINDSIGHT_API_VLM_PROVIDER: vertexai
       HINDSIGHT_API_VLM_MODEL: google/gemini-2.5-flash-lite
