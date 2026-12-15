@@ -1,0 +1,125 @@
+---
+title: "Gemini 4 in Hindsight: top-of-the-board quality, at a high price"
+description: "We ran Gemini 4 Hydrogen, the cheapest model in Google's new Gemini 4 family, through Hindsight's system evals. With hs-decide-1-flash it passes 90.8% of the cases, level with the best on our leaderboard, at 2.7 times the cost of Gemini 3.8 Flash and 17 times the cost of Qwen4 35B A3B."
+authors: [andrewneeser]
+date: 2026-12-15
+slug: "2026/12/15/gemini-4-in-hindsight"
+tags: [models, benchmarks, gemini]
+image: /img/blog/gemini-4/quality-light.png
+hide_table_of_contents: true
+---
+
+import useBaseUrl from '@docusaurus/useBaseUrl';
+import ThemedImage from '@theme/ThemedImage';
+
+Google's Gemini 4 family has three models: Carbon at the top, Neon in the middle and Hydrogen, the fast, low-cost one that arrived in November. We ran Hydrogen through Hindsight's system evals, alone and with our decision model, `hs-decide-1-flash`. Its quality is among the best we have measured, and so is its cost, because Hydrogen reads more, writes more and spends most of what it writes on reasoning.
+
+## TL;DR
+
+- With `hs-decide-1-flash`, Gemini 4 Hydrogen passes 90.8% of the cases. Gemini 3.8 Flash passes 90.6% and Qwen4 35B A3B 90.5% with the same decision model. Those gaps are within the run-to-run variation of these evals, so we read the three as level at the top of the [leaderboard](https://benchmarks.hindsight.ai/leaderboards/all-operations).
+- That quality costs $312 per 1,000 cases of each operation: 2.7 times Gemini 3.8 Flash ($116) and 17 times Qwen4 35B A3B ($18).
+- Without a decision model, Hydrogen passes 87.4% at $702, the most expensive setup on the leaderboard. Gemini 3.8 Flash passes 89.0% alone at $215, and Gemini 3.1 Flash-Lite 87.1% at $42.
+- About three quarters of the tokens Hydrogen writes are reasoning. It ran at Google's default reasoning level, high, like every LLM on the board runs at its provider's default.
+- The decision model cut Hydrogen's cost by more than half, from $702 to $312, and raised quality by 3.4 points.
+- Neon and Carbon list at 2 and 2.7 times Hydrogen's price per token. We have not run them.
+
+<!-- truncate -->
+
+<div style={{position: "relative", paddingBottom: "56.25%", height: 0, margin: "1rem 0 2rem", borderRadius: "8px", overflow: "hidden"}}>
+  <iframe
+    style={{position: "absolute", top: 0, left: 0, width: "100%", height: "100%"}}
+    src="https://www.youtube.com/embed/5TYHTUoJUbU"
+    title="Gemini 4 in Hindsight: top-of-the-board quality, at a high price"
+    frameBorder="0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowFullScreen
+  ></iframe>
+</div>
+
+## Results
+
+<div className="post-wide">
+
+<a href="https://benchmarks.hindsight.ai/leaderboards/all-operations"><ThemedImage alt={"Quality across Hindsight for six LLMs, each alone and with hs-decide-1-flash. Gemini 4 Hydrogen passes 87.4% alone and 90.8% with the decision model; Gemini 3.8 Flash passes 89.0% and 90.6%; Qwen4 35B A3B passes 86.8% and 90.5%."} sources={{light: useBaseUrl("/img/blog/gemini-4/quality-light.png"), dark: useBaseUrl("/img/blog/gemini-4/quality-dark.png")}} /></a>
+
+<a href="https://benchmarks.hindsight.ai/leaderboards/all-operations"><ThemedImage alt={"Cost across Hindsight for the same six LLMs. Gemini 4 Hydrogen costs $702 per 1,000 cases of each operation alone and $312 with hs-decide-1-flash; Gemini 3.8 Flash costs $215 and $116; Qwen4 35B A3B costs $18 both ways."} sources={{light: useBaseUrl("/img/blog/gemini-4/cost-light.png"), dark: useBaseUrl("/img/blog/gemini-4/cost-dark.png")}} /></a>
+
+</div>
+
+| Setup | Quality | Cost per 1k cases of each operation | LLM calls per case |
+|---|---:|---:|---:|
+| gemini-4-hydrogen + hs-decide-1-flash | 90.8% | $312 | 2.9 |
+| gemini-4-hydrogen | 87.4% | $702 | 5.5 |
+| gemini-3.8-flash + hs-decide-1-flash | 90.6% | $116 | 3.0 |
+| gemini-3.8-flash | 89.0% | $215 | 4.5 |
+| gemini-3.1-flash-lite + hs-decide-1-flash | 86.6% | $22 | 3.1 |
+| gemini-3.1-flash-lite | 87.1% | $42 | 4.4 |
+| qwen4-35b-a3b + hs-decide-1-flash | 90.5% | $18 | 3.1 |
+| claude-haiku-5.5 + hs-decide-1-flash | 88.5% | $21 | 3.1 |
+| gpt-6-luna + hs-decide-1-flash | 87.0% | $11 | 3.1 |
+
+By operation, Hydrogen is strongest where Hindsight asks the most of an LLM. With the decision model it passes 45 of 50 consolidation cases, second on the board after Qwen4 35B A3B's 46, and 94.1% of reflect cases, level with the best. It passes 96.4% of retain cases. Knowledge page refresh is its weakest operation: 82.5% with the decision model, against 90.0% for Gemini 3.8 Flash.
+
+On the leaderboard's combined score, which weighs quality at 70% and cost at 30%, Hydrogen with the decision model ranks 22nd of 27 setups, and Hydrogen alone 26th, because of the cost.
+
+## Where the cost comes from
+
+Hindsight makes many short LLM calls that read a lot and write little: extracting facts from a conversation, checking new facts against what a bank already believes, answering from evidence, rewriting a knowledge page. Compared with Gemini 3.8 Flash, the previous Gemini on our board, Hydrogen does more of each, at a higher price per token.
+
+| Per case, without a decision model | Gemini 4 Hydrogen | Gemini 3.8 Flash |
+|---|---:|---:|
+| LLM calls | 5.5 | 4.5 |
+| Tokens read | 66,500 | 34,600 |
+| Tokens written | 8,500 | 5,800 |
+| Price per million tokens, input / output | $1.50 / $7.50 | $0.825 / $4.125 |
+| Cost per 1k cases of each operation | $702 | $215 |
+
+Hydrogen makes more calls per case, and each call reads the context again, so it reads almost twice as many tokens. It writes half again as many, and most of that is reasoning: in one pass with the decision model, 474,000 of the 634,000 tokens it wrote were reasoning, all billed as output. Knowledge page refresh and consolidation, the operations with the most calls and the most writing per case, account for $557 of the $702.
+
+Hydrogen supports four reasoning levels, low, medium, high and xhigh, and Google's default is high. A lower level would write fewer tokens. We kept the default so Hydrogen is measured the same way as every other LLM on the board, and we have not measured what a lower level does to quality.
+
+## With hs-decide-1-flash
+
+Much of what Hindsight asks an LLM is a judgment rather than writing: is this fact new, is this evidence enough to answer, could this memory change that page. [`hs-decide-1-flash`](/blog/2026/11/03/hindsight-models) answers those judgments directly and leaves the writing to the LLM.
+
+Each judgment the decision model takes over is a call Hydrogen would otherwise reason through at high. With the decision model, Hydrogen's calls fell from 5.5 to 2.9 per case and the tokens it reads from 66,500 to 18,300. Cost fell from $702 to $312, a 56% cut and the largest of any LLM on the board. Quality rose from 87.4% to 90.8%. Consolidation went from 42 to 45 of 50 cases and knowledge page refresh from 75.0% to 82.5%.
+
+## The rest of the Gemini 4 family
+
+| Model | Input / output per million tokens | Default reasoning level |
+|---|---:|---|
+| Gemini 4 Hydrogen | $1.50 / $7.50 | high |
+| Gemini 4 Neon | $3.00 / $15.00 | high |
+| Gemini 4 Carbon | $4.00 / $20.00 | medium |
+
+We started with Hydrogen because it is the model Google positions for high-volume work at low cost, which is the shape of Hindsight's workload. Neon and Carbon cost 2 and 2.7 times as much per token. Unless they write far fewer tokens per case, they would cost more than Hydrogen does in Hindsight. Carbon defaults to medium reasoning rather than high, so its token counts could differ; we would need to run it to know.
+
+For comparison, Gemini 3.1 Flash-Lite lists at $0.25 per million input tokens and $1.50 per million output tokens. With the decision model it passes 86.6% at $22, a fourteenth of Hydrogen's cost.
+
+## Use Gemini 4 with Hindsight
+
+Through OpenRouter, with `hs-decide-1-flash` on [Hindsight Inference](https://inference.hindsight.ai):
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=openrouter
+export HINDSIGHT_API_LLM_API_KEY=your-openrouter-api-key
+export HINDSIGHT_API_LLM_MODEL=google/gemini-4-hydrogen
+
+# Sign in to Hindsight Cloud, which saves a key for the decision model
+hindsight-admin cloud login
+export HINDSIGHT_API_DECISION_MODEL_PROVIDER=hindsight
+```
+
+To pick another Gemini 4 model, change the model name to `google/gemini-4-neon` or `google/gemini-4-carbon`. [Decision Models](/developer/decision-models) covers running `hs-decide-1-flash` yourself.
+
+## How we measured
+
+- Hindsight's own system evals on Hindsight 1.2.0, run against a fresh server through the public API: 104 cases across retain, consolidation, reflect and knowledge page refresh, two passes each.
+- Quality is the share of cases passed, averaged over the four operations so each counts the same. The same judge, `gemini-3.1-flash-lite`, grades every case.
+- Cost is the tokens each run actually used, at list prices, per 1,000 cases of each operation. Reasoning tokens count as output. Hydrogen is priced at OpenRouter's $1.50 per million input tokens, $7.50 per million output tokens and $0.075 per million cached input tokens; `hs-decide-1-flash` at $0.02 per million input tokens.
+- Hydrogen ran at its default reasoning level, high. Every LLM on the board runs at its provider's default.
+- Each setup is two passes over 104 cases. Gaps of a few points, such as 90.8% against 90.5%, are within run-to-run variation, so we read setups that close as level.
+
+## Try it
+
+See every model and every case on the [Hindsight leaderboard](https://benchmarks.hindsight.ai/leaderboards/all-operations), and how Qwen4 35B A3B reaches the same quality at a fraction of the cost in [our post on it](/blog/2026/12/08/qwen4-35b-a3b-in-hindsight). To try Gemini 4 with the decision model, [turn it on](/developer/decision-models) in your Hindsight, or [open the Playground](https://inference.hindsight.ai/playground). The code is on [GitHub](https://github.com/hindsightai/hindsight).
