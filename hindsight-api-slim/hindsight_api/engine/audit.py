@@ -36,6 +36,7 @@ DESTRUCTIVE_ACTIONS: frozenset[str] = frozenset(
         "delete_bank",
         "clear_memories",
         "delete_document",
+        "delete_documents",
         "delete_mental_model",
         "clear_mental_model",
         "delete_page_node",

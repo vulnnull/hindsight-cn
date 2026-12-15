@@ -176,6 +176,29 @@ console.log(`Deleted ${deleteResult.memory_units_deleted} memories`);
 // [/docs:document-delete]
 
 
+// [docs:document-bulk-delete]
+// Preview: what deleting every "meeting-2024-03-15-section-*" document would remove
+const { data: preview } = await sdk.deleteDocuments({
+    client: apiClient,
+    path: { bank_id: 'my-bank' },
+    body: { id_prefix: 'meeting-2024-03-15-section-', dry_run: true }
+});
+console.log(`Would delete ${preview.counts.documents} documents, ${preview.counts.memory_units} memories`);
+
+// Run it as one background operation
+const { data: bulk } = await sdk.deleteDocuments({
+    client: apiClient,
+    path: { bank_id: 'my-bank' },
+    body: { id_prefix: 'meeting-2024-03-15-section-' }
+});
+console.log(`Deleting in operation ${bulk.operation_id}`);
+// [/docs:document-bulk-delete]
+
+if (preview.counts.documents !== 2) {
+    throw new Error(`expected 2 documents, got ${preview.counts.documents}`);
+}
+
+
 // =============================================================================
 // Cleanup (not shown in docs)
 // =============================================================================

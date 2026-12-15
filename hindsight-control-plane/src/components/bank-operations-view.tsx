@@ -135,6 +135,7 @@ const OPERATION_TYPE_VALUES = [
   "export_bank",
   "import_bank",
   "clone_bank",
+  "delete_documents",
   "knowledge_ingest",
 ] as const;
 
@@ -242,6 +243,7 @@ export function BankOperationsView({
     export_bank: t("operationType.exportBank"),
     import_bank: t("operationType.importBank"),
     clone_bank: t("operationType.cloneBank"),
+    delete_documents: t("operationType.deleteDocuments"),
     knowledge_ingest: t("operationType.knowledgeIngest"),
   };
 

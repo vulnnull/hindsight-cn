@@ -2106,6 +2106,75 @@ export type DeleteDocumentResponse = {
 };
 
 /**
+ * DeleteDocumentsRequest
+ *
+ * Selects the documents a bulk delete removes. Every filter given must match (AND); at least
+ * one is required.
+ */
+export type DeleteDocumentsRequest = {
+  /**
+   * Document Ids
+   *
+   * Delete only these document ids.
+   */
+  document_ids?: Array<string> | null;
+  /**
+   * Id Prefix
+   *
+   * Delete documents whose id starts with this (case-sensitive).
+   */
+  id_prefix?: string | null;
+  /**
+   * Tags
+   *
+   * Delete documents matching these tags.
+   */
+  tags?: Array<string> | null;
+  /**
+   * Tags Match
+   *
+   * How to match tags: 'any', 'all', 'any_strict', 'all_strict', 'exact'.
+   */
+  tags_match?: "any" | "all" | "any_strict" | "all_strict" | "exact";
+  /**
+   * Metadata
+   *
+   * Delete documents whose retain metadata has every one of these key/value pairs.
+   */
+  metadata?: {
+    [key: string]: string;
+  } | null;
+  /**
+   * Dry Run
+   *
+   * Only count what would be deleted; change nothing.
+   */
+  dry_run?: boolean;
+};
+
+/**
+ * DeleteDocumentsResponse
+ *
+ * A bulk delete's dry-run counts, or the operation that runs it.
+ */
+export type DeleteDocumentsResponse = {
+  /**
+   * Dry Run
+   */
+  dry_run: boolean;
+  /**
+   * What the delete would remove (dry run only).
+   */
+  counts?: DocumentDeleteCounts | null;
+  /**
+   * Operation Id
+   *
+   * The queued delete (not on a dry run). Its result_metadata carries the same counts as it runs.
+   */
+  operation_id?: string | null;
+};
+
+/**
  * DeleteOperationResponse
  *
  * Response model for delete operation endpoint.
@@ -2243,6 +2312,40 @@ export type DispositionTraits = {
    * How much to consider emotional context (1=detached, 5=empathetic)
    */
   empathy: number;
+};
+
+/**
+ * DocumentDeleteCounts
+ *
+ * What a bulk document delete removes, counted across the whole selection: an observation
+ * built on several selected documents counts once, and a surviving source shared by several
+ * removed observations is requeued once.
+ */
+export type DocumentDeleteCounts = {
+  /**
+   * Documents
+   *
+   * Documents deleted.
+   */
+  documents?: number;
+  /**
+   * Memory Units
+   *
+   * Memory units extracted from those documents.
+   */
+  memory_units?: number;
+  /**
+   * Observations
+   *
+   * Distinct observations removed because one of their sources is deleted.
+   */
+  observations?: number;
+  /**
+   * Sources Requeued
+   *
+   * Distinct surviving facts (from other documents) reset for re-consolidation because an observation they fed was removed.
+   */
+  sources_requeued?: number;
 };
 
 /**
@@ -14665,6 +14768,46 @@ export type GetChunkResponses = {
 };
 
 export type GetChunkResponse = GetChunkResponses[keyof GetChunkResponses];
+
+export type DeleteDocumentsData = {
+  body: DeleteDocumentsRequest;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: never;
+  url: "/v1/default/banks/{bank_id}/documents/delete";
+};
+
+export type DeleteDocumentsErrors = {
+  /**
+   * The bank does not exist.
+   */
+  404: unknown;
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type DeleteDocumentsError = DeleteDocumentsErrors[keyof DeleteDocumentsErrors];
+
+export type DeleteDocumentsResponses = {
+  /**
+   * Successful Response
+   */
+  200: DeleteDocumentsResponse;
+};
+
+export type DeleteDocumentsResponse2 = DeleteDocumentsResponses[keyof DeleteDocumentsResponses];
 
 export type ListOperationsData = {
   body?: never;

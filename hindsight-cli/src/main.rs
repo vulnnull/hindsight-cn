@@ -860,6 +860,37 @@ enum DocumentCommands {
         document_id: String,
     },
 
+    /// Delete every document matching a filter, as one background operation.
+    /// All given filters must match; at least one is required. Use --dry-run to see the counts first.
+    DeleteMany {
+        /// Bank ID
+        bank_id: String,
+
+        /// Only these document ids (repeatable)
+        #[arg(long = "document-id")]
+        document_ids: Vec<String>,
+
+        /// Documents whose id starts with this (case-sensitive, literal)
+        #[arg(long)]
+        id_prefix: Option<String>,
+
+        /// Documents carrying these tags (repeatable)
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+
+        /// How to match tags: any, all, any_strict (default), all_strict, exact
+        #[arg(long)]
+        tags_match: Option<String>,
+
+        /// Documents whose retain metadata has this pair, as KEY=VALUE (repeatable)
+        #[arg(long = "metadata", value_name = "KEY=VALUE")]
+        metadata: Vec<String>,
+
+        /// Only count what would be deleted; change nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Update a document's tags or observation scopes without re-extracting it
     Update {
         /// Bank ID
@@ -2463,6 +2494,27 @@ fn run() -> Result<()> {
             } => {
                 commands::document::delete(&client, &bank_id, &document_id, verbose, output_format)
             }
+            DocumentCommands::DeleteMany {
+                bank_id,
+                document_ids,
+                id_prefix,
+                tags,
+                tags_match,
+                metadata,
+                dry_run,
+            } => commands::document::delete_many(
+                &client,
+                &bank_id,
+                commands::document::DeleteManyArgs {
+                    document_ids,
+                    id_prefix,
+                    tags,
+                    tags_match,
+                    metadata,
+                    dry_run,
+                },
+                output_format,
+            ),
             DocumentCommands::Update {
                 bank_id,
                 document_id,

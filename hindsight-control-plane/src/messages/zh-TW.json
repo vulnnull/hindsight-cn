@@ -721,7 +721,8 @@
       "exportBank": "匯出記憶庫",
       "importBank": "匯入記憶庫",
       "cloneBank": "複製記憶庫",
-      "knowledgeIngest": "知識匯入"
+      "knowledgeIngest": "知識匯入",
+      "deleteDocuments": "批次刪除文件"
     },
     "table": {
       "id": "操作 ID",
@@ -1481,6 +1482,7 @@
     "actionUpdateMemory": "更新記憶",
     "actionUpdateDocument": "更新文件",
     "actionDeleteDocument": "刪除文件",
+    "actionDeleteDocuments": "批次刪除文件",
     "actionReprocessDocument": "重新處理文件",
     "actionImportDocuments": "匯入文件",
     "actionExportDocuments": "匯出文件",

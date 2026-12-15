@@ -72,6 +72,8 @@ from hindsight_client_api.models import (
     retain_request,
 )
 from hindsight_client_api.models.bank_profile_response import BankProfileResponse
+from hindsight_client_api.models.delete_documents_request import DeleteDocumentsRequest
+from hindsight_client_api.models.delete_documents_response import DeleteDocumentsResponse
 from hindsight_client_api.models.create_knowledge_bank_request import CreateKnowledgeBankRequest
 from hindsight_client_api.models.file_retain_response import FileRetainResponse
 from hindsight_client_api.models.get_memory_units_request import GetMemoryUnitsRequest
@@ -1125,6 +1127,72 @@ class Hindsight:
             offset=offset,
             cursor=cursor,
             _request_timeout=self._timeout,
+        )
+
+    def delete_documents(
+        self,
+        bank_id: str,
+        document_ids: list[str] | None = None,
+        id_prefix: str | None = None,
+        tags: list[str] | None = None,
+        tags_match: str | None = None,
+        metadata: dict[str, str] | None = None,
+        dry_run: bool = False,
+    ) -> DeleteDocumentsResponse:
+        """
+        Delete documents in bulk (sync wrapper — prefer :meth:`adelete_documents` in async code).
+
+        See :meth:`adelete_documents` for the full argument and return documentation.
+        """
+        return _run_async(
+            self.adelete_documents(
+                bank_id=bank_id,
+                document_ids=document_ids,
+                id_prefix=id_prefix,
+                tags=tags,
+                tags_match=tags_match,
+                metadata=metadata,
+                dry_run=dry_run,
+            )
+        )
+
+    async def adelete_documents(
+        self,
+        bank_id: str,
+        document_ids: list[str] | None = None,
+        id_prefix: str | None = None,
+        tags: list[str] | None = None,
+        tags_match: str | None = None,
+        metadata: dict[str, str] | None = None,
+        dry_run: bool = False,
+    ) -> DeleteDocumentsResponse:
+        """Delete every document matching a filter (async — preferred over :meth:`delete_documents`).
+
+        All given filters must match, and at least one is required.
+
+        Args:
+            bank_id: The memory bank ID
+            document_ids: Only these document ids
+            id_prefix: Documents whose id starts with this (case-sensitive, literal)
+            tags: Documents carrying these tags, matched per ``tags_match``
+            tags_match: 'any', 'all', 'any_strict' (server default), 'all_strict' or 'exact'
+            metadata: Documents whose retain metadata has every one of these key/value pairs
+            dry_run: Only count what would be deleted; change nothing
+
+        Returns:
+            DeleteDocumentsResponse: ``counts`` on a dry run, otherwise the background
+            operation's ``operation_id``
+        """
+        request = DeleteDocumentsRequest(
+            document_ids=document_ids,
+            id_prefix=id_prefix,
+            tags=tags,
+            metadata=metadata,
+            dry_run=dry_run,
+            **({"tags_match": tags_match} if tags_match else {}),
+        )
+        return await self._documents_api.delete_documents(
+            bank_id=bank_id, delete_documents_request=request, _request_timeout=self._timeout
         )
 
     def create_bank(

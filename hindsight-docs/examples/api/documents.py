@@ -221,6 +221,35 @@ asyncio.run(delete_document_example())
 # [/docs:document-delete]
 
 
+# [docs:document-bulk-delete]
+from hindsight_client_api.models import DeleteDocumentsRequest
+
+async def delete_documents_example():
+    config = Configuration(host=HINDSIGHT_URL)
+    api_client = ApiClient(config)
+    api = DocumentsApi(api_client)
+
+    # Preview: what deleting every "meeting-2024-03-15-section-*" document would remove
+    preview = await api.delete_documents(
+        bank_id="my-bank",
+        delete_documents_request=DeleteDocumentsRequest(id_prefix="meeting-2024-03-15-section-", dry_run=True),
+    )
+    print(f"Would delete {preview.counts.documents} documents, {preview.counts.memory_units} memories")
+
+    # Run it as one background operation
+    result = await api.delete_documents(
+        bank_id="my-bank",
+        delete_documents_request=DeleteDocumentsRequest(id_prefix="meeting-2024-03-15-section-"),
+    )
+    print(f"Deleting in operation {result.operation_id}")
+    return preview
+
+_bulk_preview = asyncio.run(delete_documents_example())
+# [/docs:document-bulk-delete]
+
+assert _bulk_preview.counts.documents == 3, f"expected 3 documents, got {_bulk_preview.counts.documents}"
+
+
 # =============================================================================
 # Cleanup (not shown in docs)
 # =============================================================================

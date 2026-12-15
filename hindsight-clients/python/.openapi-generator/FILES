@@ -82,11 +82,14 @@ hindsight_client_api/models/create_webhook_request.py
 hindsight_client_api/models/default_observation_scopes.py
 hindsight_client_api/models/default_scopes_preview.py
 hindsight_client_api/models/delete_document_response.py
+hindsight_client_api/models/delete_documents_request.py
+hindsight_client_api/models/delete_documents_response.py
 hindsight_client_api/models/delete_operation_response.py
 hindsight_client_api/models/delete_response.py
 hindsight_client_api/models/directive_list_response.py
 hindsight_client_api/models/directive_response.py
 hindsight_client_api/models/disposition_traits.py
+hindsight_client_api/models/document_delete_counts.py
 hindsight_client_api/models/document_event.py
 hindsight_client_api/models/document_event_kind.py
 hindsight_client_api/models/document_export_submit_response.py

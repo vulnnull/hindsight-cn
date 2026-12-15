@@ -720,7 +720,7 @@ from .embeddings import (
 )
 from .interface import BankConfigState, BankTemplateImportWrite, MemoryEngineInterface
 from .memories import sql_memories
-from .memories.base import StatsSummaryAggregates
+from .memories.base import DocumentSelector, DocumentsSourceUnits, StatsSummaryAggregates
 from .memories.base import watermark_may_postdate as _may_need_refresh
 from .page_markdown import EMPTY_PAGE_NOTICE
 from .schema import _is_oracle, fq_table
@@ -808,6 +808,7 @@ from .response_models import (
     VALID_RECALL_FACT_TYPES,
     Budget,
     ConsolidationStrategiesPreview,
+    DocumentDeleteCounts,
     DryRunExtractionResult,
     EntityState,
     KnowledgeDocumentHit,
@@ -1831,8 +1832,56 @@ _TASKS_BOUND_TO_BANK = frozenset(
         "consolidation",
         "graph_maintenance",
         "refresh_mental_model",
+        "delete_documents",
     }
 )
+
+#: Documents per transaction in a bulk document delete. Large enough that the per-transaction
+#: cost (bank lock, sweep, links delete) is shared by many documents, small enough that one
+#: transaction holds its locks for about a second on a bank whose documents carry thousands of
+#: links each (#6979 measured ~1.7k links per document), so retains into the bank keep moving.
+BULK_DOCUMENT_DELETE_BATCH = 100
+
+
+@dataclass
+class _DocumentDeleteTally:
+    """A bulk document delete's counts across every batch. Distinct ids, not per-batch sums:
+    an observation fed by two selected documents counts once however the batches split them,
+    and a fact that a removed observation leaves behind counts as requeued only if it is not
+    itself being deleted — even when an earlier batch reset it before a later one deleted it."""
+
+    documents: int = 0
+    memory_units: int = 0
+    observation_ids: set[str] = field(default_factory=set)
+    deleted_sources: set[str] = field(default_factory=set)
+    co_sources: set[str] = field(default_factory=set)
+
+    def add(self, *, documents: int, units: DocumentsSourceUnits, observations: "list[StoredMemory]") -> None:
+        self.documents += documents
+        self.memory_units += units.units_count
+        self.deleted_sources.update(units.unit_ids)
+        for obs in observations:
+            self.observation_ids.add(obs.unit_id)
+            self.co_sources.update(str(s) for s in obs.source_memory_ids)
+
+    def counts(self) -> DocumentDeleteCounts:
+        return DocumentDeleteCounts(
+            documents=self.documents,
+            memory_units=self.memory_units,
+            observations=len(self.observation_ids),
+            sources_requeued=len(self.co_sources - self.deleted_sources),
+        )
+
+
+@dataclass
+class _DeletedDocumentBatch:
+    """What one batch of a bulk document delete removed, read inside its transaction."""
+
+    deleted_ids: list[str]
+    units: DocumentsSourceUnits
+    observations: "list[StoredMemory]"
+    invalidated_observations: int
+    orphaned_files: list[str]
 
 
 def _is_non_retryable_task_error(e: Exception) -> bool:
@@ -5482,6 +5531,8 @@ class MemoryEngine(MemoryEngineInterface):
                     await self._handle_import_bank(task_dict)
                 elif task_type == "clone_bank":
                     await self._handle_clone_bank(task_dict)
+                elif task_type == "delete_documents":
+                    await self._handle_delete_documents(task_dict)
                 elif task_type == "consolidation":
                     consolidation_result = await self._handle_consolidation(task_dict)
                 elif task_type == "graph_maintenance":
@@ -12276,6 +12327,291 @@ class MemoryEngine(MemoryEngineInterface):
 
         return result
 
+    async def _authorize_bulk_document_delete(self, bank_id: str, request_context: "RequestContext") -> None:
+        """The checks a bulk document delete (and its dry run) passes before touching the bank."""
+        await self._authenticate_tenant(request_context)
+        if self._operation_validator:
+            ctx = BankWriteContext(
+                bank_id=bank_id, operation=BankWriteOperation.DELETE_DOCUMENT, request_context=request_context
+            )
+            await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
+        # The selection is a bank-wide query (a prefix, a tag, a metadata value), so a caller
+        # confined to a tag scope could reach documents outside it: refuse, as export does.
+        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "bulk delete documents")
+
+    async def _select_documents_for_delete(self, bank_id: str, selector: DocumentSelector) -> list[str]:
+        """The sorted ids of the documents a bulk delete takes, read once up front."""
+        if selector.is_empty():
+            # An empty selector would mean "every document": that is DELETE /banks/{bank_id}'s job.
+            raise ValueError("Select documents by document_ids, id_prefix, tags or metadata")
+        from .memories import get_memories
+
+        async with acquire_with_retry(await self._get_backend()) as conn:
+            return await get_memories().select_document_ids(
+                conn=conn, fq_table=fq_table, bank_id=bank_id, selector=selector
+            )
+
+    async def preview_delete_documents(
+        self, bank_id: str, selector: DocumentSelector, *, request_context: "RequestContext"
+    ) -> DocumentDeleteCounts:
+        """What :meth:`delete_documents` would remove for ``selector``, without writing anything.
+
+        Read in the same batches the delete runs in, on a connection per batch, and counted
+        across the whole selection (see :class:`_DocumentDeleteTally`)."""
+        await self._authorize_bulk_document_delete(bank_id, request_context)
+        from .memories import get_memories
+
+        store = get_memories()
+        backend = await self._get_backend()
+        document_ids = await self._select_documents_for_delete(bank_id, selector)
+        tally = _DocumentDeleteTally()
+        for start in range(0, len(document_ids), BULK_DOCUMENT_DELETE_BATCH):
+            batch = document_ids[start : start + BULK_DOCUMENT_DELETE_BATCH]
+            async with acquire_with_retry(backend) as conn:
+                units = await store.documents_source_units(
+                    conn=conn, fq_table=fq_table, bank_id=bank_id, document_ids=batch
+                )
+                observations = (
+                    await store.observations_for_sources(
+                        conn=conn, ops=self._backend.ops, fq_table=fq_table, bank_id=bank_id, unit_ids=units.unit_ids
+                    )
+                    if units.unit_ids
+                    else []
+                )
+            tally.add(documents=len(batch), units=units, observations=observations)
+        return tally.counts()
+
+    async def submit_delete_documents_async(
+        self, bank_id: str, selector: DocumentSelector, *, request_context: "RequestContext"
+    ) -> dict[str, Any]:
+        """Queue a bulk document delete and return its ``operation_id``.
+
+        The selection is resolved when the worker runs it, not here: a document retained in
+        between and matching the filter goes too, and one already gone is simply not found, so
+        re-sending the same request is safe."""
+        await self._authorize_bulk_document_delete(bank_id, request_context)
+        if selector.is_empty():
+            raise ValueError("Select documents by document_ids, id_prefix, tags or metadata")
+        task_payload: dict[str, Any] = {
+            "selector": {
+                "document_ids": selector.document_ids,
+                "id_prefix": selector.id_prefix,
+                "tags": selector.tags,
+                "tags_match": selector.tags_match,
+                "metadata": selector.metadata,
+            }
+        }
+        if request_context.tenant_id:
+            task_payload["_tenant_id"] = request_context.tenant_id
+        if request_context.api_key_id:
+            task_payload["_api_key_id"] = request_context.api_key_id
+        return await self._submit_async_operation(
+            bank_id, operation_type="delete_documents", task_type="delete_documents", task_payload=task_payload
+        )
+
+    async def _handle_delete_documents(self, task_dict: dict[str, Any]) -> None:
+        """Worker handler for :meth:`submit_delete_documents_async`."""
+        from hindsight_api.models import RequestContext
+
+        bank_id = task_dict.get("bank_id")
+        if not bank_id:
+            raise ValueError("bank_id is required for delete_documents task")
+        # One id, read from one key: _submit_async_operation writes "operation_id" into every
+        # payload, while the worker poller's "_operation_id" copy is absent under an in-process
+        # task backend. The two always hold the same value when both are set.
+        operation_id = task_dict.get("operation_id")
+        context = RequestContext(
+            internal=True,
+            user_initiated=True,
+            tenant_id=task_dict.get("_tenant_id"),
+            api_key_id=task_dict.get("_api_key_id"),
+            retry_count=task_dict.get("_retry_count", 0),
+            operation_id=operation_id,
+        )
+        await self.delete_documents(
+            bank_id,
+            DocumentSelector(**task_dict["selector"]),
+            request_context=context,
+            operation_id=operation_id,
+        )
+
+    async def delete_documents(
+        self,
+        bank_id: str,
+        selector: DocumentSelector,
+        *,
+        request_context: "RequestContext",
+        operation_id: str | None = None,
+    ) -> DocumentDeleteCounts:
+        """Delete every document ``selector`` matches, with :meth:`delete_document`'s cascade (#6979).
+
+        One document per request used to cost a transaction, a bank-lock wait and a queued
+        graph_maintenance each, so a client deleting 7k documents spent hours polling. Here the
+        set is read once, then deleted ``BULK_DOCUMENT_DELETE_BATCH`` documents per transaction:
+        each batch takes the bank row once, locks its documents in id order, and runs every step
+        set-based through the store (one read of the batch's memories, one stale-observation
+        sweep before and after, one links delete, one `documents` DELETE). A connection is held
+        per batch, not for the whole run, and the bank's follow-up work (stats cache, one
+        consolidation, one graph_maintenance, page refreshes) is queued once at the end.
+
+        Batches are separate transactions on purpose: one transaction over thousands of
+        documents would hold the bank row and millions of row locks for minutes, blocking every
+        retain into the bank. A failure therefore leaves the batches before it deleted; the
+        operation fails and re-sending it finishes the rest.
+
+        ``operation_id``, when set, receives the running counts in its ``result_metadata``
+        after each batch, so the operation shows progress."""
+        await self._authenticate_tenant(request_context)
+        from .llm_trace import _llm_requests_persistable  # noqa: PLC0415
+        from .memories import get_memories
+
+        store = get_memories()
+        await self._get_backend()
+        # Opt-in (#6098), as in delete_document: the traces quoting these documents go with them.
+        delete_traces = get_config().llm_trace_delete_with_document and _llm_requests_persistable()
+        if delete_traces:
+            await self._llm_recorder.flush()
+
+        document_ids = await self._select_documents_for_delete(bank_id, selector)
+        tally = _DocumentDeleteTally()
+        invalidated_obs = 0
+        any_deleted = False
+        any_units = False
+        for start in range(0, len(document_ids), BULK_DOCUMENT_DELETE_BATCH):
+            batch = document_ids[start : start + BULK_DOCUMENT_DELETE_BATCH]
+            done = await retry_with_backoff(
+                lambda batch=batch: self._delete_document_batch(store, bank_id, batch, delete_traces=delete_traces)
+            )
+            await self._delete_files_quietly(done.orphaned_files)
+            tally.add(documents=len(done.deleted_ids), units=done.units, observations=done.observations)
+            invalidated_obs += done.invalidated_observations
+            any_deleted = any_deleted or bool(done.deleted_ids)
+            any_units = any_units or bool(done.units.unit_ids)
+            if operation_id:
+                await self._record_bulk_delete_progress(operation_id, tally.counts(), len(document_ids))
+
+        if any_deleted:
+            try:
+                await self._bank_stats_cache.invalidate(get_current_schema(), bank_id)
+            except Exception as e:
+                logger.warning(f"Failed to invalidate bank stats cache after bulk document deletion for {bank_id}: {e}")
+        if invalidated_obs > 0:
+            config = await self._config_resolver.resolve_full_config(bank_id, request_context)
+            if config.enable_auto_consolidation:
+                try:
+                    await self.submit_async_consolidation(bank_id=bank_id, request_context=request_context)
+                except Exception as e:
+                    logger.warning(f"Failed to submit consolidation after bulk document deletion for {bank_id}: {e}")
+        if any_deleted:
+            await self._submit_refreshes_for_retracted_grounding(bank_id, request_context=request_context)
+        # ONE graph_maintenance for the whole set: its relink and prune read the queues every
+        # batch filled, so a run per document (as the per-document loop paid) is pure overhead.
+        if any_units:
+            try:
+                await self.submit_async_graph_maintenance(
+                    bank_id=bank_id, request_context=request_context, force_sweep=True
+                )
+            except Exception as e:
+                logger.warning(f"Failed to submit graph maintenance after bulk document deletion for {bank_id}: {e}")
+            await self._submit_vector_index_maintenance_quietly(
+                bank_id, request_context, after="bulk document deletion", grew=False
+            )
+        return tally.counts()
+
+    async def _delete_document_batch(
+        self, store: "MemoriesExtension", bank_id: str, document_ids: list[str], *, delete_traces: bool
+    ) -> "_DeletedDocumentBatch":
+        """One transaction of :meth:`delete_documents`: the steps and lock order of
+        :meth:`delete_document`, each run once for the batch."""
+        async with acquire_with_retry(self._backend) as conn:
+            async with conn.transaction():
+                # Bank row first, as every bank-scoped delete takes it (see delete_document).
+                await conn.fetchrow(
+                    f"SELECT bank_id FROM {fq_table('banks')} WHERE bank_id = $1 FOR NO KEY UPDATE",
+                    bank_id,
+                )
+                # The documents before their memories, in id order (#5433).
+                await store.lock_document_rows(conn=conn, fq_table=fq_table, bank_id=bank_id, document_ids=document_ids)
+                units = await store.documents_source_units(
+                    conn=conn, fq_table=fq_table, bank_id=bank_id, document_ids=document_ids
+                )
+                unit_ids = units.unit_ids
+                observations: list[StoredMemory] = []
+                invalidated = 0
+                if unit_ids:
+                    # Read for the counts only; the sweep below re-reads under its locks.
+                    observations = await store.observations_for_sources(
+                        conn=conn, ops=self._backend.ops, fq_table=fq_table, bank_id=bank_id, unit_ids=unit_ids
+                    )
+                    # Sweep before the cascade, in the sweep's lock order (see delete_document).
+                    invalidated = await self._delete_stale_observations_for_memories(conn, bank_id, unit_ids)
+                    from .graph_maintenance import enqueue_entity_prune_candidates, enqueue_relink_victims
+
+                    await enqueue_relink_victims(conn, bank_id, unit_ids)
+                    await enqueue_entity_prune_candidates(conn, bank_id, unit_ids)
+
+                deleted = await store.delete_documents_rows(
+                    conn=conn,
+                    ops=self._backend.ops,
+                    fq_table=fq_table,
+                    bank_id=bank_id,
+                    document_ids=document_ids,
+                    unit_ids=unit_ids,
+                )
+
+                if deleted.deleted_ids and delete_traces:
+                    from .llm_trace import llm_requests_locked_in_id_order  # noqa: PLC0415
+
+                    _llm_table = fq_table("llm_requests")
+                    _traced = llm_requests_locked_in_id_order(
+                        _llm_table,
+                        "bank_id = $1 AND (metadata->>'document_id' = ANY($2::text[])"
+                        " OR metadata->'memory_ids' ?| $3::text[]"
+                        " OR metadata->'source_memory_ids' ?| $3::text[])",
+                    )
+                    await conn.execute(
+                        f"{_traced} DELETE FROM {_llm_table} t USING target WHERE t.id = target.id",
+                        bank_id,
+                        deleted.deleted_ids,
+                        unit_ids,
+                    )
+
+                if unit_ids:
+                    # And after, for observations consolidation committed in between.
+                    invalidated += await self._delete_stale_observations_for_memories(conn, bank_id, unit_ids)
+
+                orphaned_files = list(deleted.file_storage_keys)
+                for document_id in deleted.deleted_ids:
+                    orphaned_files.extend(await self._drop_orphaned_attachments(conn, bank_id, document_id))
+
+        return _DeletedDocumentBatch(
+            deleted_ids=deleted.deleted_ids,
+            units=units,
+            observations=observations,
+            invalidated_observations=invalidated,
+            orphaned_files=orphaned_files,
+        )
+
+    async def _record_bulk_delete_progress(
+        self, operation_id: str, counts: DocumentDeleteCounts, documents_selected: int
+    ) -> None:
+        """Merge a bulk delete's running counts into its operation's ``result_metadata``
+        (best-effort: a missed update only delays what the progress shows)."""
+        import json
+
+        progress = {**counts.model_dump(), "documents_selected": documents_selected}
+        try:
+            async with acquire_with_retry(await self._get_backend()) as conn:
+                await conn.execute(
+                    f"UPDATE {fq_table('async_operations')} "
+                    f"SET result_metadata = COALESCE(result_metadata, '{{}}'::jsonb) || $1::jsonb "
+                    f"WHERE operation_id = $2",
+                    json.dumps(progress),
+                    uuid.UUID(operation_id),
+                )
+        except Exception as e:
+            logger.warning(f"Failed to record progress on operation {operation_id}: {e}")
+
     async def update_document(
         self,
         document_id: str,
@@ -13800,6 +14136,17 @@ class MemoryEngine(MemoryEngineInterface):
             with track_observation_changes() as edit_changes:
                 async with acquire_with_retry(backend) as conn:
                     async with conn.transaction():
+                        if do_invalidate:
+                            # Bank row first, as document delete takes it (#6979). Without it an
+                            # invalidate locked the memory, its observations and co-sources while
+                            # a document delete holding the bank row reached for the same rows in
+                            # its own order, and the two deadlocked (DeadlockDetectedError on the
+                            # invalidate's DELETE). Same FOR NO KEY UPDATE every bank-scoped
+                            # delete takes; FK inserts into the bank (retain) are not blocked by it.
+                            await conn.fetchrow(
+                                f"SELECT bank_id FROM {fq_table('banks')} WHERE bank_id = $1 FOR NO KEY UPDATE",
+                                bank_id,
+                            )
                         # Re-read under the write transaction: moving the embed out widened the read→write
                         # window, so re-validate existence and skip cleanly if the row was concurrently
                         # moved or deleted between the phases.

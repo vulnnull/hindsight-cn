@@ -86,6 +86,14 @@ hindsight document list "$BANK_ID" \
 hindsight document delete "$BANK_ID" notes-2024-03-15
 # [/docs:document-delete]
 
+# [docs:document-bulk-delete]
+# Preview what deleting every "notes-" document would remove
+hindsight document delete-many "$BANK_ID" --id-prefix notes- --dry-run
+
+# Run it as one background operation
+hindsight document delete-many "$BANK_ID" --id-prefix notes-
+# [/docs:document-bulk-delete]
+
 # =============================================================================
 # Cleanup (not shown in docs)
 # =============================================================================

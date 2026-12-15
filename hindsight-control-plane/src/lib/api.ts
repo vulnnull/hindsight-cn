@@ -1632,6 +1632,35 @@ export class ControlPlaneClient {
   }
 
   /**
+   * Delete every document matching a filter, or with `dry_run` only count what would go
+   */
+  async deleteDocuments(
+    bankId: string,
+    body: {
+      document_ids?: string[];
+      id_prefix?: string;
+      tags?: string[];
+      tags_match?: "any" | "all" | "any_strict" | "all_strict" | "exact";
+      metadata?: Record<string, string>;
+      dry_run?: boolean;
+    }
+  ) {
+    return this.fetchApi<{
+      dry_run: boolean;
+      counts: {
+        documents: number;
+        memory_units: number;
+        observations: number;
+        sources_requeued: number;
+      } | null;
+      operation_id: string | null;
+    }>(`/api/documents/delete?bank_id=${encodeURIComponent(bankId)}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /**
    * Delete an entire memory bank and all its data
    */
   async deleteBank(bankId: string, options?: { suppressErrorToast?: boolean }) {

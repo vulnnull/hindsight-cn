@@ -441,6 +441,105 @@ client.DocumentsAPI.DeleteDocument(ctx, "my-bank", "meeting-2024-03-15").Execute
 > **⚠️ Warning**
 >
 Deleting a document permanently removes all memories extracted from it. This action cannot be undone.
+## Delete Documents in Bulk
+
+`POST /v1/default/banks/{bank_id}/documents/delete` removes every document that matches a filter, with the same cascade as deleting one. Use it to clean up a whole class of documents — every `git:` document, everything tagged `archived` — in one request instead of one call per document.
+
+| Field | Description |
+|---|---|
+| `document_ids` | Only these document ids. |
+| `id_prefix` | Documents whose id starts with this (case-sensitive, taken literally). |
+| `tags` / `tags_match` | Documents matching these tags (`tags_match` defaults to `any_strict`, as in the listing). |
+| `metadata` | Documents whose retain `metadata` has every one of these key/value pairs. |
+| `dry_run` | Count what would be removed and change nothing. |
+
+All given filters must match, and at least one is required.
+
+With `dry_run: true` the response carries `counts`: `documents`, `memory_units`, `observations` removed because one of their sources goes, and `sources_requeued` — facts from other documents sent back to consolidation because an observation they fed was removed. Counts cover the whole selection: an observation built on two selected documents counts once.
+
+Without it, the delete runs as a background operation and the response carries an `operation_id`. Poll it with [`GET .../operations/{operation_id}`](./operations.md); its `result_metadata` reports the same counts as it progresses. The server deletes the documents in batches and queues one graph maintenance at the end rather than one per document. Sending the same request again is safe: documents already gone are skipped.
+
+### Python
+
+```python
+from hindsight_client_api.models import DeleteDocumentsRequest
+
+async def delete_documents_example():
+    config = Configuration(host=HINDSIGHT_URL)
+    api_client = ApiClient(config)
+    api = DocumentsApi(api_client)
+
+    # Preview: what deleting every "meeting-2024-03-15-section-*" document would remove
+    preview = await api.delete_documents(
+        bank_id="my-bank",
+        delete_documents_request=DeleteDocumentsRequest(id_prefix="meeting-2024-03-15-section-", dry_run=True),
+    )
+    print(f"Would delete {preview.counts.documents} documents, {preview.counts.memory_units} memories")
+
+    # Run it as one background operation
+    result = await api.delete_documents(
+        bank_id="my-bank",
+        delete_documents_request=DeleteDocumentsRequest(id_prefix="meeting-2024-03-15-section-"),
+    )
+    print(f"Deleting in operation {result.operation_id}")
+    return preview
+
+_bulk_preview = asyncio.run(delete_documents_example())
+```
+
+### Node.js
+
+```javascript
+// Preview: what deleting every "meeting-2024-03-15-section-*" document would remove
+const { data: preview } = await sdk.deleteDocuments({
+    client: apiClient,
+    path: { bank_id: 'my-bank' },
+    body: { id_prefix: 'meeting-2024-03-15-section-', dry_run: true }
+});
+console.log(`Would delete ${preview.counts.documents} documents, ${preview.counts.memory_units} memories`);
+
+// Run it as one background operation
+const { data: bulk } = await sdk.deleteDocuments({
+    client: apiClient,
+    path: { bank_id: 'my-bank' },
+    body: { id_prefix: 'meeting-2024-03-15-section-' }
+});
+console.log(`Deleting in operation ${bulk.operation_id}`);
+```
+
+### CLI
+
+```bash
+# Preview what deleting every "notes-" document would remove
+hindsight document delete-many "$BANK_ID" --id-prefix notes- --dry-run
+
+# Run it as one background operation
+hindsight document delete-many "$BANK_ID" --id-prefix notes-
+```
+
+### Go
+
+```go
+// Preview what deleting every "meeting-2024-03-15-section-" document would remove
+selector := hindsight.NewDeleteDocumentsRequest()
+selector.SetIdPrefix("meeting-2024-03-15-section-")
+selector.SetDryRun(true)
+preview, _, err := client.DocumentsAPI.DeleteDocuments(ctx, "my-bank").DeleteDocumentsRequest(*selector).Execute()
+if err != nil {
+	log.Fatalf("Failed to preview bulk delete: %v", err)
+}
+counts := preview.GetCounts()
+fmt.Printf("Would delete %d documents, %d memories\n", counts.GetDocuments(), counts.GetMemoryUnits())
+
+// Run it as one background operation
+selector.SetDryRun(false)
+bulk, _, err := client.DocumentsAPI.DeleteDocuments(ctx, "my-bank").DeleteDocumentsRequest(*selector).Execute()
+if err != nil {
+	log.Fatalf("Failed to delete documents: %v", err)
+}
+fmt.Printf("Deleting in operation %s\n", bulk.GetOperationId())
+```
+
 ## List Documents
 
 List documents in a bank with optional filtering by ID, tags, and time.

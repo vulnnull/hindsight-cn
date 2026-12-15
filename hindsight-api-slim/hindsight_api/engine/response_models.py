@@ -1262,3 +1262,20 @@ class MentalModelTrigger(BaseModel):
                 "a mental model refreshes either after consolidation or on a cron schedule, not both."
             )
         return self
+
+
+class DocumentDeleteCounts(BaseModel):
+    """What a bulk document delete removes, counted across the whole selection: an observation
+    built on several selected documents counts once, and a surviving source shared by several
+    removed observations is requeued once."""
+
+    documents: int = Field(default=0, description="Documents deleted.")
+    memory_units: int = Field(default=0, description="Memory units extracted from those documents.")
+    observations: int = Field(
+        default=0, description="Distinct observations removed because one of their sources is deleted."
+    )
+    sources_requeued: int = Field(
+        default=0,
+        description="Distinct surviving facts (from other documents) reset for re-consolidation because an "
+        "observation they fed was removed.",
+    )

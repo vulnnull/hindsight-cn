@@ -36,11 +36,14 @@ from .base import (
     AttachmentRef,
     BankContentCounts,
     DeletedDocument,
+    DeletedDocuments,
     DeletePredicate,
     DocumentBase,
     DocumentChunkState,
     DocumentCursor,
+    DocumentSelector,
     DocumentSourceUnits,
+    DocumentsSourceUnits,
     DocumentTags,
     EntityPrunePassResult,
     EntityResolverHandle,
@@ -989,6 +992,35 @@ class PostgresMemories(MemoriesExtension):
     ) -> DeletedDocument:
         return await documents.delete_document_rows(
             conn=conn, ops=ops, fq_table=fq_store_table, bank_id=bank_id, document_id=document_id, unit_ids=unit_ids
+        )
+
+    async def select_document_ids(self, *, conn, fq_table, bank_id: str, selector: DocumentSelector) -> list[str]:
+        return await documents.select_document_ids(
+            conn=conn, fq_table=fq_store_table, bank_id=bank_id, selector=selector
+        )
+
+    async def lock_document_rows(self, *, conn, fq_table, bank_id: str, document_ids: list[str]) -> None:
+        await documents.lock_document_rows(
+            conn=conn, fq_table=fq_store_table, bank_id=bank_id, document_ids=document_ids
+        )
+
+    async def documents_source_units(
+        self, *, conn, fq_table, bank_id: str, document_ids: list[str]
+    ) -> DocumentsSourceUnits:
+        return await documents.documents_source_units(
+            conn=conn, fq_table=fq_store_table, bank_id=bank_id, document_ids=document_ids
+        )
+
+    async def delete_documents_rows(
+        self, *, conn, ops, fq_table, bank_id: str, document_ids: list[str], unit_ids: list[str]
+    ) -> DeletedDocuments:
+        return await documents.delete_documents_rows(
+            conn=conn,
+            ops=ops,
+            fq_table=fq_store_table,
+            bank_id=bank_id,
+            document_ids=document_ids,
+            unit_ids=unit_ids,
         )
 
     async def current_document_tags(
