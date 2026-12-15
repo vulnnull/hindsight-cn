@@ -1498,3 +1498,47 @@ class TestHandlerConnectionSource:
         backend = await memory._get_backend()
 
         assert getattr(backend, "dsn", None), "the pool's DSN must be reachable for out-of-pool DDL"
+
+
+class _RecordingConnection:
+    """Records the SQL the admin connection runs on open; one extension sits in a stranded schema."""
+
+    def __init__(self) -> None:
+        self.executed: list[str] = []
+
+    async def set_type_codec(self, *args, **kwargs) -> None:
+        pass
+
+    async def fetch(self, sql: str, *args):
+        return [("extensions",)]
+
+    async def execute(self, sql: str, *args) -> str:
+        self.executed.append(sql)
+        return "SET"
+
+
+@pytest.mark.parametrize("extension", ["vchord", "native"])
+async def test_admin_connection_puts_vchord_schemas_on_search_path(monkeypatch, extension):
+    """repair-bank re-tokenizes observations with vchord's tokenize(), which lives in
+    tokenizer_catalog. The admin connection must add those schemas (and any stranded
+    extension schema) before any command runs, or the rebuild fails with
+    "function tokenize(...) does not exist" (#7331). Other backends keep the role's path."""
+    conn = _RecordingConnection()
+
+    async def fake_connect(url):
+        return conn
+
+    async def fake_resolve(url):
+        return url
+
+    monkeypatch.setattr(cli.asyncpg, "connect", fake_connect)
+    monkeypatch.setattr(cli, "resolve_database_url", fake_resolve)
+    monkeypatch.setattr(cli, "get_config", lambda: type("C", (), {"text_search_extension": extension})())
+
+    assert await cli._admin_connect("postgresql://unused") is conn
+    if extension == "vchord":
+        assert conn.executed == [
+            'SET search_path TO "$user", "public", "bm25_catalog", "tokenizer_catalog", "extensions"'
+        ]
+    else:
+        assert conn.executed == []

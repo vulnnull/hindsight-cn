@@ -99,11 +99,13 @@ _ADVISORY_LOCK_ALLOWED = {_API_ROOT / "migrations.py"}
 
 # The pool's own session GUCs (this is the state the reset used to wipe and the
 # per-acquire setup used to re-send) plus extension bootstrap, which runs on a
-# SQLAlchemy migration connection rather than the asyncpg pool.
+# SQLAlchemy migration connection rather than the asyncpg pool. The admin CLI sets
+# the vchord search_path on its own asyncpg.connect() connection, never a pooled one (#7331).
 _SESSION_SET_ALLOWED = {
     _API_ROOT / "engine" / "db" / "postgresql.py",
     _API_ROOT / "engine" / "memory_engine.py",
     _API_ROOT / "_pg_extensions.py",
+    _API_ROOT / "admin" / "cli.py",
 }
 
 _LISTEN = re.compile(r"(?<!UN)\bLISTEN\b|\bNOTIFY\b", re.IGNORECASE)
