@@ -7284,6 +7284,7 @@ def _register_routes(app: FastAPI):
         # Old path, kept for existing callers. Remove in 2.x.
         deprecated=True,
     )
+    @audited("create_page_folder", request_param="body")
     async def api_create_page_folder(
         bank_id: str,
         body: CreateFolderRequest,
@@ -7329,6 +7330,7 @@ def _register_routes(app: FastAPI):
         # Old path, kept for existing callers. Remove in 2.x.
         deprecated=True,
     )
+    @audited("create_page", request_param="body")
     async def api_create_page(
         bank_id: str,
         body: CreatePageRequest,
@@ -7541,6 +7543,7 @@ def _register_routes(app: FastAPI):
         # Old path, kept for existing callers. Remove in 2.x.
         deprecated=True,
     )
+    @audited("update_page_node", request_param="body")
     async def api_update_page_node(
         bank_id: str,
         node_id: str,
@@ -7615,6 +7618,7 @@ def _register_routes(app: FastAPI):
         # Old path, kept for existing callers. Remove in 2.x.
         deprecated=True,
     )
+    @audited("delete_page_node", request_param=None)
     async def api_delete_page_node(
         bank_id: str,
         node_id: str,
