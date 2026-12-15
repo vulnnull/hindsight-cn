@@ -872,6 +872,10 @@ class WorkerPoller:
                 serialization_key,
                 max_peers,
             )
+            # Fold only up to the first peer waiting out a retry or deferral: taking the
+            # ready ones behind it would store their turns before its own (#7449).
+            first_waiting = next((i for i, p in enumerate(peer_rows) if not p["ready"]), len(peer_rows))
+            peer_rows = peer_rows[:first_waiting]
             if not peer_rows:
                 return []
 

@@ -4740,12 +4740,13 @@ class MemoryEngine(MemoryEngineInterface):
             newer = await self._supersede_by_newer_retain_of_same_document(operation_id)
             if newer:
                 # A replace carries the whole document, so one SENT later and already finished holds
-                # a newer version. This one can only reach here after it by being retried: the claim
-                # predicate runs a document's retains in submission order, but a peer waiting out
-                # its retry delay does not hold the line. Running it would roll the document back
-                # and re-extract the older body (#6763). The orchestrator's own stale check cannot
-                # see this: it compares against when this run STARTED, which is after the newer
-                # version committed. Checked before `retain_batch_async` on purpose: nothing runs,
+                # a newer version. The claim predicate runs a document's queued retains in
+                # submission order, and since #7449 a peer waiting out its retry delay holds the
+                # line too (before that, the retried older version reached here after the newer one,
+                # #6763). A synchronous replace still skips the queue, so a newer one can land while
+                # this one waits. Running it would roll the document back and re-extract the older
+                # body. The orchestrator's own stale check cannot see this: it compares against when
+                # this run STARTED, which is after the newer version committed. Checked before `retain_batch_async` on purpose: nothing runs,
                 # so the retain's validator hooks and its retain.completed event (written only with
                 # stored memories, like the orchestrator's stale skip) have nothing to report.
                 logger.info(
@@ -5419,13 +5420,17 @@ class MemoryEngine(MemoryEngineInterface):
                         f"SELECT status FROM {fq_table('async_operations')} WHERE operation_id = $1",
                         uuid.UUID(operation_id),
                     )
-                    if not result or result["status"] == "cancelled":
-                        # Operation was cancelled, skip processing
-                        logger.info(f"Skipping cancelled operation: {operation_id}")
-                        return
+                cancelled = not result or result["status"] == "cancelled"
             except Exception as e:
                 logger.error(f"Failed to check operation status {operation_id}: {e}")
-                # Continue with processing if we can't check status
+                cancelled = False  # Continue with processing if we can't check status
+            if cancelled:
+                logger.info(f"Skipping cancelled operation: {operation_id}")
+                if len(task_dict.get("_fold_members") or []) > 1:
+                    # The folded peers are live and nothing ran: requeue them rather than let
+                    # this skip get them marked completed with their turns never stored (#7449).
+                    raise DeferOperation(exec_date=datetime.now(UTC), reason="a folded retain was cancelled")
+                return
 
         from .llm_trace import background_operation
 
@@ -7666,12 +7671,17 @@ class MemoryEngine(MemoryEngineInterface):
             total_usage = TokenUsage()
             total_processed_content_tokens = 0
             cancelled = False
+            # A fold runs several submitted operations as one; any of them may be cancelled.
+            live_ids = (
+                [m.operation_id for m in fold_members] if fold_members else [operation_id] if operation_id else []
+            )
             for group_idx, group in enumerate(groups):
                 # Checkpoint: abort if the operation was cancelled or deleted (bank
                 # deleted) between documents, mirroring the sub-batch loop's checkpoint.
-                if operation_id and not await self._check_op_alive(operation_id):
+                if live_ids and not all([await self._check_op_alive(op_id) for op_id in live_ids]):
                     logger.info(
-                        f"[BATCH_RETAIN] bank={bank_id} operation {operation_id} cancelled, "
+                        f"[BATCH_RETAIN] bank={bank_id} operation {operation_id} (or an operation folded into it) "
+                        "cancelled, "
                         f"stopping after {group_idx}/{len(groups)} documents"
                     )
                     cancelled = True
@@ -7747,6 +7757,12 @@ class MemoryEngine(MemoryEngineInterface):
         # A cancelled run (bank deleted mid-flight) skips the completion side
         # effects, mirroring the pre-grouping early return from the sub-batch loop.
         if cancelled:
+            if fold_members and len(fold_members) > 1:
+                # A fold is one document, and its checkpoints all sit before that document is
+                # written, so nothing was stored. Returning would get every member still
+                # 'processing' marked completed with its turn never stored (#7449). Requeue the
+                # fold instead: the cancelled members stay cancelled, the rest run again without them.
+                raise DeferOperation(exec_date=datetime.now(UTC), reason="a folded retain was cancelled")
             if return_usage:
                 return result, total_usage
             return result
