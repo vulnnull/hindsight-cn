@@ -2882,20 +2882,13 @@ def _assemble_graph_data(
         for source_id in unit["source_memory_ids"] or ():
             source_to_observations.setdefault(source_id, []).append(unit["id"])
 
-    # Build entity mapping
+    # Build entity mapping. An observation's rows are already its inherited ones: the store
+    # resolves them (`graph_entity_rows`), keeping only sources inside the observation's scope.
+    # This used to copy every source's entities here, which named a private source's entities
+    # on a company observation (#7380); the source rows alone can't tell which are in scope.
     entity_map: dict[Any, list[str]] = {}
     for row in unit_entities:
         entity_map.setdefault(row["unit_id"], []).append(row["canonical_name"])
-
-    # For observations, inherit entities from source memories
-    for unit in units:
-        if unit["source_memory_ids"] and unit["id"] not in entity_map:
-            source_entities = [
-                name for source_id in unit["source_memory_ids"] for name in entity_map.get(source_id, ())
-            ]
-            if source_entities:
-                # Deduplicate while preserving order
-                entity_map[unit["id"]] = list(dict.fromkeys(source_entities))
 
     def direct_links() -> Iterator[dict[str, Any]]:
         for link in links:
