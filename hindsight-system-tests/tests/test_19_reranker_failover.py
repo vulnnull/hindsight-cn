@@ -61,6 +61,6 @@ async def test_a_failed_over_recall_names_its_reranker_and_joins_its_logs(
     assert warning, f"no failover warning with a recall id in the server log:\n{logs[-4000:]}"
     recall_id = warning.group(1)
     assert recall_id.startswith(bank_id[:8])
-    assert f"[RECALL {recall_id}] Starting recall for query: {QUERY}" in logs, (
+    assert f"[RECALL {recall_id}] Starting recall, query_length={len(QUERY)}" in logs, (
         "the failover warning's id must match the start line of the recall it belongs to"
     )

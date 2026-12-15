@@ -11,7 +11,7 @@ import type {
   ServiceConfig,
 } from "./types.js";
 
-// Regressions for the OpenClaw issue sweep: #6073, #6196, #6201, #6303, #6515, #6572.
+// Regressions for the OpenClaw issue sweep: #6073, #6196, #6201, #6303, #6515, #6572, #7024.
 
 const dirs: string[] = [];
 let service: ServiceConfig | undefined;
@@ -265,5 +265,27 @@ describe("OpenClaw issue regressions", () => {
     const begin = Date.now();
     await started!.start();
     expect(Date.now() - begin).toBeLessThan(1000);
+  });
+
+  it("gives the recall hook more time than recallTimeoutMs, so the host never cuts it first (#7024)", () => {
+    const recallHookTimeout = (recallTimeoutMs?: number): number | undefined => {
+      let timeoutMs: number | undefined;
+      registerPlugin({
+        config: {
+          plugins: {
+            entries: { "hindsight-openclaw": { config: { recallTimeoutMs, logLevel: "off" } } },
+          },
+        },
+        registerService: () => {},
+        on: (name, _handler, opts) => {
+          if (name === "before_prompt_build") timeoutMs = opts?.timeoutMs;
+        },
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+      });
+      return timeoutMs;
+    };
+    // The default keeps OpenClaw's own 15 s budget; a longer deadline raises it.
+    expect(recallHookTimeout()).toBe(15_000);
+    expect(recallHookTimeout(30_000)).toBe(35_000);
   });
 });

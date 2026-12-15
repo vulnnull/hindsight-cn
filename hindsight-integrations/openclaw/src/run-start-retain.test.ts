@@ -28,12 +28,17 @@ async function loadPlugin(extraConfig: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "hindsight-run-start-"));
   dirs.push(dir);
   const retained: string[] = [];
+  const recalled: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (request.url.endsWith("/version")) {
         return Response.json({ api_version: "1.1.0", features: { store_document_text: true } });
+      }
+      if (request.url.includes("/memories/recall")) {
+        recalled.push(((await request.json()) as { query: string }).query);
+        return Response.json({ results: [] });
       }
       if (request.method === "POST" && request.url.includes("/memories")) {
         const body = (await request.json()) as { items: Array<{ content: string }> };
@@ -72,7 +77,7 @@ async function loadPlugin(extraConfig: Record<string, unknown> = {}) {
   };
   registerPlugin(api);
   await service!.start();
-  return { hooks, retained };
+  return { hooks, retained, recalled };
 }
 
 const ctx = {
@@ -197,5 +202,81 @@ describe("prepareRetentionTranscript with a run start", () => {
     const result = prepareRetentionTranscript(messages, { retainFormat: "text" }, false, 6);
     expect(result?.transcript).toContain("Only direct flights please");
     expect(result?.transcript).not.toContain("Research flights to Lisbon");
+  });
+});
+
+// #6918: OpenClaw's Advisor steers a running turn with a role "user" message the
+// user never wrote. It is not the user's words and not a turn.
+const advisor = {
+  role: "user",
+  display: false,
+  content: "ADVISOR: stop retrying the same search",
+  provenance: { kind: "internal_system", sourceTool: "plugin:advisor" },
+  __openclaw: { senderIsOwner: false, pluginSteering: { pluginId: "advisor" } },
+};
+
+describe("plugin steering messages are not user turns (#6918)", () => {
+  it("is not retained and does not cut off the run's request", async () => {
+    const { hooks, retained } = await loadPlugin({ retainFormat: "text" });
+    await hooks.get("agent_end")!(
+      { success: true, messages: [...earlier, first, progress, advisor, answer] },
+      ctx
+    );
+
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).toContain("Research flights to Lisbon");
+    expect(retained[0]).toContain("The direct TAP flight at 9:05 fits.");
+    expect(retained[0]).not.toContain("ADVISOR");
+  });
+
+  it("does not shrink the chunked retain window", async () => {
+    const { hooks, retained } = await loadPlugin({ retainFormat: "text", retainEveryNTurns: 2 });
+    const turn1 = [first, progress];
+    await hooks.get("agent_end")!({ success: true, messages: turn1 }, ctx);
+    await hooks.get("agent_end")!(
+      { success: true, messages: [...turn1, steer, advisor, answer] },
+      ctx
+    );
+
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).toContain("Research flights to Lisbon");
+    expect(retained[0]).toContain("Only direct flights please");
+    expect(retained[0]).not.toContain("ADVISOR");
+  });
+
+  it("does not hide where the next run starts", async () => {
+    const { hooks, retained } = await loadPlugin({ retainFormat: "text" });
+    // The previous run ended on a steering message; the run start marker must be a
+    // message retain still sees, or the run's first request is cut off.
+    const before = [...earlier, advisor];
+    await hooks.get("before_prompt_build")!(
+      { messages: before, currentUserMessage: first.content },
+      ctx
+    );
+    await hooks.get("agent_end")!(
+      { success: true, messages: [...before, first, progress, steer, answer] },
+      ctx
+    );
+
+    expect(retained).toHaveLength(1);
+    expect(retained[0]).toContain("Research flights to Lisbon");
+    expect(retained[0]).toContain("Only direct flights please");
+    expect(retained[0]).not.toContain("Old question");
+  });
+
+  it("is left out of the recall query's prior context", async () => {
+    const { hooks, recalled } = await loadPlugin({ autoRecall: true, recallContextTurns: 2 });
+    await hooks.get("before_prompt_build")!(
+      {
+        prompt: steer.content,
+        currentUserMessage: steer.content,
+        messages: [first, progress, advisor, answer, steer],
+      },
+      ctx
+    );
+
+    expect(recalled).toHaveLength(1);
+    expect(recalled[0]).toContain("Research flights to Lisbon");
+    expect(recalled[0]).not.toContain("ADVISOR");
   });
 });

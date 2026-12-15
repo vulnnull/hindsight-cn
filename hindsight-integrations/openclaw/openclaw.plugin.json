@@ -315,7 +315,7 @@
       "recallTimeoutMs": {
         "type": "integer",
         "minimum": 1000,
-        "description": "Timeout for auto-recall in milliseconds. Increase if recall times out with high budget.",
+        "description": "Timeout for auto-recall in milliseconds. Increase if recall times out with high budget. The plugin raises OpenClaw's before_prompt_build hook timeout to this value plus 5 s; a hooks.timeouts.before_prompt_build override for this plugin still takes precedence.",
         "default": 10000
       },
       "recallInjectionPosition": {

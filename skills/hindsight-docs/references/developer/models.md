@@ -104,6 +104,14 @@ export HINDSIGHT_API_LLM_MODEL=gpt-5.6-luna   # default: gpt-6-luna
 
 The `openai` provider calls the Chat Completions API (`/v1/chat/completions`), so it works with **any OpenAI-compatible API** (Together AI, vLLM, a gateway, ...): set `HINDSIGHT_API_LLM_BASE_URL` to the URL that serves `/chat/completions`. For most providers that is the URL ending in `/v1`, **not** the account or resource root. Azure OpenAI doesn't serve the API at the resource root, so `https://<resource>.openai.azure.com` alone returns `404 Resource not found`; see [Azure OpenAI Setup](#azure-openai-setup) for the URL shapes that work.
 
+**Rapid-MLX and other local OpenAI-compatible servers.** Local servers such as [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) (Apple silicon) need no API key. Use the keyless `lmstudio` provider and point the base URL at the server:
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=lmstudio
+export HINDSIGHT_API_LLM_BASE_URL=http://127.0.0.1:8000/v1   # Rapid-MLX default port
+export HINDSIGHT_API_LLM_MODEL=qwen3.5-4b-4bit               # the model the server has loaded
+```
+
 </ProviderSetup>
 
 ### OpenAI Responses API {#openai-responses-api}
@@ -1695,7 +1703,7 @@ Answers short typed questions (yes or no, pick one of these, how likely is this)
 
 <ModelProviderSearch only="decision" />
 
-Reflect and page refresh support only `hindsight` and `typesafe` for now. With another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it. To pair another provider with `hindsight` or `typesafe` for reflect, override the reflect provider (see [OpenAI Decisions](#decision-openai)).
+Reflect and page refresh support only `hindsight`, `typesafe` and `gemini` for now. With another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it. To pair another provider with one of those for reflect, override the reflect provider (see [OpenAI Decisions](#decision-openai)).
 
 When the endpoint serves another model than the provider's default, also set `HINDSIGHT_API_DECISION_MODEL_MODEL` and `HINDSIGHT_API_DECISION_MODEL_TOKENIZER`, and set `HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS` to that model's context window less a margin. On Hindsight Inference it is not needed: it fits each request to the window of the model that serves it.
 
@@ -1759,5 +1767,23 @@ export HINDSIGHT_API_DECISION_MODEL_API_KEY=your-openai-key
 export HINDSIGHT_API_REFLECT_DECISION_MODEL_PROVIDER=typesafe
 export HINDSIGHT_API_REFLECT_DECISION_MODEL_API_KEY=your-typesafe-key
 ```
+
+</ProviderSetup>
+
+### Gemini Decisions {#decision-gemini}
+
+Google's [Gemini Decisions API](https://aistudio.google.com/docs/models/gemini-decision-1) (beta), `gemini-decision-1` by default. Used by every operation: recall, consolidation, reflect and pages. Images are not sent to it yet.
+
+<ProviderSetup>
+
+With Gemini as your LLM too, its key serves both:
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=gemini
+export HINDSIGHT_API_LLM_API_KEY=your-gemini-key
+export HINDSIGHT_API_DECISION_MODEL_PROVIDER=gemini
+```
+
+Otherwise set `HINDSIGHT_API_DECISION_MODEL_API_KEY=your-gemini-key`.
 
 </ProviderSetup>

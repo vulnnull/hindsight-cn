@@ -156,7 +156,7 @@ def _set_up_for_reflect(monkeypatch, setup) -> None:
 
 @pytest.mark.parametrize("provider", ["cloudflare", "openai"])
 def test_a_provider_reflect_cannot_speak_leaves_agent_turns(engine, monkeypatch, provider):
-    """Reflect runs on System One only: its first round is tuned to it."""
+    """Reflect runs only on the providers it was measured on."""
     from hindsight_api.config import DecisionModelConfig
 
     setup = DecisionModelConfig(
@@ -173,9 +173,10 @@ def test_a_provider_reflect_cannot_speak_leaves_agent_turns(engine, monkeypatch,
     assert engine._reflect_decision_model() is None
 
 
-@pytest.mark.parametrize("provider", ["typesafe", "hindsight"])
+@pytest.mark.parametrize("provider", ["typesafe", "hindsight", "gemini"])
 def test_a_system_one_provider_drives_reflect(engine, monkeypatch, provider):
-    """Hindsight Inference serves System One too, so reflect and pages run on it."""
+    """Hindsight Inference serves System One too, so reflect and pages run on it; so does Gemini,
+    checked on every reflect and page question (#7396)."""
     from hindsight_api.config import DecisionModelConfig
     from hindsight_api.engine.decision_model import DecisionModel, decision_engine
 

@@ -44,14 +44,7 @@ def test_every_successful_metric_has_a_matching_span():
     assert checked > 0, "no provider records successful calls — the scan is broken"
 
 
-# A handler catching one of these and looping back is retrying a failed attempt.
-# JSON-parse retries are left out: the reply is in hand there and the wrapper traces it.
-_RETRIED_FAILURES = {"TimeoutError", "ClientError", "APIConnectionError", "Exception"}
-
-
-def _caught_names(handler: ast.ExceptHandler) -> set[str]:
-    types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-    return {t.attr if isinstance(t, ast.Attribute) else getattr(t, "id", "") for t in types if t is not None}
+_ENGINE_DIR = _PROVIDERS_DIR.parent
 
 
 def _calls_named(node: ast.AST, name: str) -> bool:
@@ -60,21 +53,74 @@ def _calls_named(node: ast.AST, name: str) -> bool:
     )
 
 
-def test_every_retried_timeout_leaves_a_span():
-    """A timed-out attempt that is retried must be traced before the retry (#6624).
+def _is_retry_loop(loop: ast.AST) -> bool:
+    """``for attempt in range(...)``, or a ``while`` loop counting ``attempt += 1`` (codex)."""
+    if isinstance(loop, ast.For):
+        return isinstance(loop.target, ast.Name) and "attempt" in loop.target.id
+    return isinstance(loop, ast.While) and any(
+        isinstance(n, ast.AugAssign) and getattr(n.target, "id", None) == "attempt" for n in ast.walk(loop)
+    )
 
-    Only the final failure reaches the wrapper's error span, so an attempt a provider
-    retries on its own was a gap in the trace with only a log line to explain it.
+
+def _is_retry_point(stmt: ast.stmt) -> bool:
+    """A statement that starts the next attempt: loop back, back off, or call itself again."""
+    if isinstance(stmt, ast.Continue):
+        return True
+    if _calls_named(stmt, "sleep"):
+        return True
+    return isinstance(stmt, ast.Return) and any(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "call"
+        and getattr(n.func.value, "id", None) == "self"
+        for n in ast.walk(stmt)
+    )
+
+
+def _unrecorded_retries(body: list[ast.stmt], record: str, recorded: bool = False) -> list[int]:
+    """Lines in ``body`` that retry with no ``record`` call before them on their path."""
+    missed: list[int] = []
+    for stmt in body:
+        if isinstance(stmt, (ast.For, ast.AsyncFor, ast.While, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue  # an inner loop's continue is not this loop's retry
+        blocks = [getattr(stmt, f) for f in ("body", "orelse", "finalbody") if isinstance(getattr(stmt, f, None), list)]
+        blocks += [h.body for h in getattr(stmt, "handlers", [])]
+        blocks += [c.body for c in getattr(stmt, "cases", [])]
+        if blocks:
+            for block in blocks:
+                missed += _unrecorded_retries(block, record, recorded)
+        elif _calls_named(stmt, record):
+            recorded = True
+        elif _is_retry_point(stmt) and not recorded:
+            missed.append(stmt.lineno)
+    return missed
+
+
+# Every file holding a retry loop around a traced model call, with the helper that traces
+# a retried attempt there. LLM providers trace with the messages; embedding and rerank
+# calls with the traced call ``trace_model_call`` bound.
+_RETRYING_FILES = [(path, "record_retried_attempt") for path in sorted(_PROVIDERS_DIR.glob("*_llm.py"))] + [
+    (_ENGINE_DIR / name, "record_retried_model_attempt")
+    for name in ("remote_retry.py", "embeddings.py", "cross_encoder.py")
+]
+
+
+def test_every_retry_leaves_a_span():
+    """Every attempt that is retried must be traced before the retry (#6624, #6630).
+
+    Only the final failure reaches the wrapper's error span, so an attempt retried on its
+    own (a timeout, a dropped connection, a 429/5xx, a reply that did not parse) was a gap
+    in the trace, and a billed one's tokens were charged to whichever span came next. The
+    scan covers every branch of every retry loop, so a new branch cannot skip it: each
+    ``continue``, backoff ``sleep`` or self-call in a retry loop needs the record call
+    before it on its path.
     """
     checked = 0
-    for path in sorted(_PROVIDERS_DIR.glob("*.py")):
-        for handler in ast.walk(ast.parse(path.read_text())):
-            if not isinstance(handler, ast.ExceptHandler) or not (_caught_names(handler) & _RETRIED_FAILURES):
+    for path, record in _RETRYING_FILES:
+        for loop in ast.walk(ast.parse(path.read_text())):
+            if not _is_retry_loop(loop):
                 continue
-            if not any(isinstance(n, ast.Continue) for n in ast.walk(handler)):
-                continue
-            assert _calls_named(handler, "record_retried_attempt"), (
-                f"{path.name}:{handler.lineno} retries a failed attempt without record_retried_attempt"
-            )
+            missed = _unrecorded_retries(loop.body, record)  # type: ignore[attr-defined]
+            assert not missed, f"{path.name}: lines {missed} retry an attempt without {record}"
             checked += 1
-    assert checked > 0, "no provider retries a failed attempt — the scan is broken"
+    assert checked >= 15, f"only {checked} retry loops found — the scan is broken"

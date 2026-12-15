@@ -63,6 +63,16 @@ def _words(max_request_tokens: int = 1_000) -> decision_rerank_interface.Decisio
     )
 
 
+def test_listwise_requests_hold_at_most_max_questions_candidates():
+    """An endpoint capped at 64 questions (Clef, #7355) gets runs of at most 64, in order."""
+    capped = decision_rerank_interface.DecisionRerank(
+        count=lambda t: len(t.split()), truncate=lambda t, n: t, max_request_tokens=None, max_questions=64
+    )
+    requests = capped.requests("q", [f"doc {i}" for i in range(130)])
+    assert [len(request.slots) for request in requests] == [64, 64, 2]
+    assert [slot for request in requests for slot in request.slots] == list(range(130))
+
+
 def test_a_query_picture_goes_in_the_question_and_without_one_the_question_is_unchanged():
     words = _words()
     (plain,) = words.requests("q", ["a"])

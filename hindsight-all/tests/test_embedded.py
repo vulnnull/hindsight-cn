@@ -44,6 +44,9 @@ def llm_config():
         "llm_provider": provider,
         "llm_api_key": api_key,
         "llm_model": model,
+        # CI's shared LLM can answer 429 for minutes and the daemon keeps retrying;
+        # the client's 300s default gave up first (#7345).
+        "timeout": 900.0,
     }
 
 

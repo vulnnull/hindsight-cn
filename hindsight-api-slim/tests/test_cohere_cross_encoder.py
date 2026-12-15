@@ -7,6 +7,7 @@ base_url goes through our aiohttp client, stubbed with a real in-process server.
 """
 
 import asyncio
+import json
 import os
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -14,8 +15,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from aiohttp import web
 
+from hindsight_api.config import HindsightConfig
 from hindsight_api.engine.aiohttp_session import UpstreamHTTPError
-from hindsight_api.engine.cross_encoder import CohereCrossEncoder, create_cross_encoder_from_env
+from hindsight_api.engine.cross_encoder import (
+    CohereCrossEncoder,
+    create_cross_encoder,
+    create_cross_encoder_from_env,
+)
 from tests.aiohttp_stub import stub_server
 
 AZURE_INVOKE_PATH = "/models/cohere-rerank-v3-english/invoke"
@@ -369,3 +375,50 @@ class TestFactoryFunction:
                     == "https://my-endpoint.inference.ai.azure.com/models/cohere-rerank-v3-english/invoke"
                 )
                 assert encoder.max_concurrent == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("member_index", [0, 1])
+async def test_openrouter_extra_body_reaches_the_rerank_request(member_index: int):
+    """OPENROUTER_EXTRA_BODY, on the primary and on an indexed member, lands in the rerank body (#7055)."""
+    prefix = "HINDSIGHT_API_RERANKER_" if member_index == 0 else f"HINDSIGHT_API_RERANKER_{member_index}_"
+    bodies: list[dict[str, Any]] = []
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        bodies.append(await request.json())
+        return web.json_response({"results": [{"index": 0, "relevance_score": 0.9}]})
+
+    extra = {"provider": {"zdr": True, "data_collection": "deny"}}
+    async with stub_server(handler) as base_url:
+        env = {
+            "HINDSIGHT_API_RERANKER_PROVIDER": "openrouter",
+            f"{prefix}PROVIDER": "openrouter",
+            f"{prefix}OPENROUTER_API_KEY": "k",
+            f"{prefix}OPENROUTER_BASE_URL": f"{base_url}/api/v1/rerank",
+            f"{prefix}OPENROUTER_EXTRA_BODY": json.dumps(extra),
+        }
+        with patch.dict(os.environ, env, clear=False):
+            member = HindsightConfig.from_env().reranker_chain()[member_index]
+        encoder = create_cross_encoder(member)
+        await encoder.initialize()
+        assert await encoder.predict([("q", "doc")]) == [0.9]
+
+    assert bodies[0]["provider"] == extra["provider"]
+    assert bodies[0]["model"] == "cohere/rerank-v3.5"
+
+
+@pytest.mark.asyncio
+async def test_rerank_body_has_no_extra_fields_by_default():
+    """Without an extra body the request is unchanged."""
+    bodies: list[dict[str, Any]] = []
+
+    async def handler(request: web.Request) -> web.StreamResponse:
+        bodies.append(await request.json())
+        return web.json_response({"results": [{"index": 0, "relevance_score": 0.5}]})
+
+    async with stub_server(handler) as base_url:
+        encoder = CohereCrossEncoder(api_key="k", model="m", base_url=f"{base_url}/rerank")
+        await encoder.initialize()
+        await encoder.predict([("q", "doc")])
+
+    assert set(bodies[0]) == {"model", "query", "documents", "return_documents"}

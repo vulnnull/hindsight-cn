@@ -11,7 +11,7 @@ This is a complete, runnable application demonstrating Hindsight integration.
 :::
 
 
-An AI agent that processes insurance claims through a multi-step workflow. The agent starts as a "confused rookie" and becomes a "seasoned expert" as [Hindsight](https://github.com/anthropics/hindsight) memories accumulate.
+An AI agent that processes insurance claims through a multi-step workflow. The agent starts as a "confused rookie" and becomes a "seasoned expert" as [Hindsight](https://github.com/hindsightai/hindsight) memories accumulate.
 
 Watch the agent learn coverage rules, adjuster assignments, and escalation patterns in real-time through a pipeline dashboard.
 
@@ -20,7 +20,7 @@ Watch the agent learn coverage rules, adjuster assignments, and escalation patte
 ### 1. Start Hindsight API (port 8888)
 
 ```bash
-docker run -p 8888:8888 ghcr.io/anthropics/hindsight:latest
+docker run -p 8888:8888 images.hindsight.ai/hindsight:latest
 ```
 
 ### 2. Start Backend (port 8000)

@@ -153,7 +153,20 @@ def test_ensure_started_calls_manager(embedded_client):
         mock_manager.get_url.assert_called_once_with(embedded_client.profile)
 
         # Verify Hindsight client was created
-        mock_hindsight_class.assert_called_once_with(base_url="http://localhost:54321")
+        mock_hindsight_class.assert_called_once_with(base_url="http://localhost:54321", timeout=300.0)
+
+
+def test_timeout_reaches_the_client():
+    """A custom timeout is what the daemon client waits, not the 300s default (#7345)."""
+    client = HindsightEmbedded(profile="test", timeout=900.0)
+    client._manager = Mock()
+    client._manager.ensure_running.return_value = True
+    client._manager.get_url.return_value = "http://localhost:54321"
+
+    with patch("hindsight.embedded.Hindsight") as mock_hindsight_class:
+        client._ensure_started()
+
+    mock_hindsight_class.assert_called_once_with(base_url="http://localhost:54321", timeout=900.0)
 
 
 def test_namespace_singleton_behavior(embedded_client):

@@ -11,7 +11,8 @@ The fix:
 - ``strict_schema=True`` holds the reply to the response schema through the Responses
   API's ``text.format`` json_schema (constrained decoding). It was a single forced
   function tool until no request could carry tools (see ``tools_via_schema``).
-- The non-strict fallback now repairs invalid ``\\escape`` sequences before giving up.
+- The non-strict fallback repairs invalid ``\\escape`` sequences before giving up, through the
+  shared ``parse_json_reply`` every provider uses since #7231.
 """
 
 import json
@@ -20,11 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
-from hindsight_api.engine.providers.codex_llm import (
-    CodexLLM,
-    _CodexStreamReply,
-    _repair_invalid_json_escapes,
-)
+from hindsight_api.engine.providers.codex_llm import CodexLLM, _CodexStreamReply
 from hindsight_api.engine.providers.tools_via_schema import ResponseSchema, schema_format
 from tests.codex_stream_stub import CodexReply, stub_codex_stream
 
@@ -41,44 +38,6 @@ def build_llm() -> CodexLLM:
             base_url="https://chatgpt.com/backend-api",
             model="gpt-5.4-mini",
         )
-
-
-# ---------------------------------------------------------------------------
-# _repair_invalid_json_escapes — pure unit tests
-# ---------------------------------------------------------------------------
-
-
-def test_repair_fixes_invalid_escape_in_json():
-    # `\d` and `\s` are not valid JSON escapes; raw json.loads fails.
-    broken = r'{"fact": "regex \d+\s matches digits"}'
-    import json
-
-    with pytest.raises(json.JSONDecodeError):
-        json.loads(broken)
-    repaired = _repair_invalid_json_escapes(broken)
-    assert json.loads(repaired) == {"fact": r"regex \d+\s matches digits"}
-
-
-def test_repair_preserves_valid_escapes():
-    import json
-
-    valid = r'{"fact": "line1\nline2\ttab \"quoted\" \\backslash é"}'
-    # Already valid — repair must not corrupt it.
-    assert json.loads(_repair_invalid_json_escapes(valid)) == json.loads(valid)
-
-
-def test_repair_handles_windows_paths():
-    import json
-
-    # Uses path segments whose first char isn't a valid JSON escape letter
-    # (b/f/n/r/t/u), where the repair is unambiguous.
-    broken = r'{"path": "C:\Windows\System32\app.exe"}'
-    assert json.loads(_repair_invalid_json_escapes(broken)) == {"path": r"C:\Windows\System32\app.exe"}
-
-
-def test_repair_handles_trailing_backslash():
-    # A lone trailing backslash must be escaped, not dropped.
-    assert _repair_invalid_json_escapes("abc\\") == "abc\\\\"
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +159,37 @@ async def test_non_strict_repairs_invalid_escapes_without_retrying():
     assert mock_stream.call_count == 1
     assert isinstance(result, _Fact)
     assert result.fact == r"run rig-control \d serial \s command"
+
+
+@pytest.mark.asyncio
+async def test_non_strict_repairs_a_trailing_comma_without_retrying():
+    """#7231: a small slip in a completed stream is repaired and validated, not re-requested."""
+    llm = build_llm()
+    stream = _sse("response.output_text.delta", {"output_index": 0, "delta": '{"fact": "editors",}'})
+    stream += _sse("response.completed", {"response": {}})
+    with stub_codex_stream(llm, CodexReply(text=stream)) as mock_stream:
+        result = await llm.call(
+            messages=[{"role": "user", "content": "x"}],
+            response_format=_Fact,
+            strict_schema=False,
+            max_retries=2,
+            initial_backoff=0,
+        )
+    assert result.content == _Fact(fact="editors")
+    assert mock_stream.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stream_that_ended_incomplete_is_not_repaired():
+    """A reply cut at the token cap would repair into a short answer passed off as whole."""
+    llm = build_llm()
+    stream = _sse("response.output_text.delta", {"output_index": 0, "delta": '{"fact": "edi'})
+    stream += _sse("response.incomplete", {"response": {"incomplete_details": {"reason": "max_output_tokens"}}})
+    with stub_codex_stream(llm, CodexReply(text=stream)):
+        with pytest.raises(json.JSONDecodeError):
+            await llm.call(
+                messages=[{"role": "user", "content": "x"}], response_format=_Fact, strict_schema=False, max_retries=0
+            )
 
 
 @pytest.mark.asyncio

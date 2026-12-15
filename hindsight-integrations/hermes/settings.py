@@ -246,6 +246,18 @@ def _clears_min_scores(result: Any, floors: dict[str, float]) -> bool:
     return all((value := getattr(scores, name, None)) is not None and value >= floor for name, floor in floors.items())
 
 
+def _filter_by_min_scores(results: list[Any], floors: dict[str, float]) -> list[Any]:
+    """The results of one bank's recall that clear *floors* (see ``_clears_min_scores``).
+
+    When no result carries a ``reranker`` score, the server ranked them without a pointwise
+    reranker (a failover to ``rrf``) and ignored ``min_scores.reranker`` itself: the reranker
+    floor is dropped too, or every result fails it and the reranker outage blanks recall (#7384).
+    The other floors still apply."""
+    if "reranker" in floors and all(getattr(getattr(r, "scores", None), "reranker", None) is None for r in results):
+        floors = {name: floor for name, floor in floors.items() if name != "reranker"}
+    return [r for r in results if _clears_min_scores(r, floors)]
+
+
 def _normalize_observation_scopes(value: Any) -> Any:
     """Normalize observation_scopes to a keyword string, ``list[list[str]]`` (one inner
     list per consolidation pass), or ``None`` (Hindsight's ``combined`` default).

@@ -37,8 +37,8 @@ class PagesClient(FakeClient):
         self.page_calls.append(("get", kwargs))
         return SimpleNamespace(name="Renovation", body="Kitchen is done.\n")
 
-    async def aget_page_tree(self, **kwargs):
-        self.page_calls.append(("tree", kwargs))
+    async def aget_page_tree(self, bank_id, detail=None):
+        self.page_calls.append(("tree", {"bank_id": bank_id, "detail": detail}))
         return SimpleNamespace(roots=[_node("f1", "Home", "folder", [_node("p1", "Renovation")]), _node("p2", "Car")])
 
     async def acreate_page(self, **kwargs):
@@ -137,6 +137,8 @@ def test_read_list_and_create_output(provider):
     instance, _ = provider({"page_create_tool": True}, client=client)
     assert _call(instance, "hindsight_read_page", page_id="p1") == "Kitchen is done."
     assert _call(instance, "hindsight_list_pages") == "- Home/\n  - Renovation (p1)\n- Car (p2)"
+    # basic: the server skips the per-page staleness scan the list never shows (#7002).
+    assert client.page_calls[-1] == ("tree", {"bank_id": instance._bank_id, "detail": "basic"})
     out = _call(instance, "hindsight_create_page", name="Car", question="What is the state of the car?")
     assert out.startswith("Created page Car (p9).")
     assert client.page_calls[-1] == (
@@ -155,6 +157,20 @@ def test_list_is_capped(provider, monkeypatch):
     instance, _ = provider(client=client)
     lines = _call(instance, "hindsight_list_pages").split("\n")
     assert len(lines) == 101 and lines[-1].startswith("… 30 more")
+
+
+def test_list_on_a_client_without_detail_sends_the_bank_only(provider):
+    client = PagesClient()
+    calls = []
+
+    async def tree_before_1_3_1(bank_id):  # hindsight-client before 1.3.1 takes no detail
+        calls.append(bank_id)
+        return SimpleNamespace(roots=[_node("p2", "Car")])
+
+    client.aget_page_tree = tree_before_1_3_1
+    instance, _ = provider(client=client)
+    assert _call(instance, "hindsight_list_pages") == "- Car (p2)"
+    assert calls == [instance._bank_id]
 
 
 def test_legacy_client_names_are_used(provider):

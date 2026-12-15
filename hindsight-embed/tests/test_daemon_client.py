@@ -10,9 +10,13 @@ import pytest
 from hindsight_embed import daemon_client
 from hindsight_embed.daemon_embed_manager import DaemonEmbedManager, _parse_non_negative_int
 
-from .http_stub import closed_port, replies, reply, serve
+from .http_stub import by_path, closed_port, replies, reply, serve
 
 _HEALTHY = {"status": "healthy", "database": "connected"}
+_VERSION = {"api_version": "1.3.2", "features": {}}
+# What a hindsight-worker answers on its own port: the same /health fields as
+# the API, but no /version (issue #7466).
+_WORKER_HEALTH = {**_HEALTHY, "worker_id": "hermes", "is_shutdown": False}
 
 # What /proc/<pid>/cmdline reports for a daemon this manager would have started.
 # Ownership is decided on the listener's command line, so tests that expect a
@@ -210,12 +214,31 @@ class TestClearPort:
         """
         manager = DaemonEmbedManager()
         with (
-            serve(reply(200, _HEALTHY)) as stub,
+            serve(by_path({"/version": reply(200, _VERSION)}, reply(200, _HEALTHY))) as stub,
             patch.object(DaemonEmbedManager, "_is_port_in_use", return_value=True),
             patch.object(DaemonEmbedManager, "_listening_pids") as mock_find_pid,
             patch.object(DaemonEmbedManager, "_kill_process") as mock_kill,
         ):
             assert manager._clear_port(stub.port) is True
+            mock_find_pid.assert_not_called()
+            mock_kill.assert_not_called()
+
+    def test_port_occupied_by_healthy_worker_is_neither_reused_nor_killed(self):
+        """Regression for #7466: a worker answers /health like the API but is not it.
+
+        Reusing it sent every retain to a server with no memory routes. Its
+        command line can carry the hindsight markers, so it must not be
+        reclaimed either.
+        """
+        manager = DaemonEmbedManager()
+        with (
+            serve(by_path({"/version": reply(404, {"detail": "Not Found"})}, reply(200, _WORKER_HEALTH))) as stub,
+            patch.object(DaemonEmbedManager, "_is_port_in_use", return_value=True),
+            patch.object(DaemonEmbedManager, "_listening_pids") as mock_find_pid,
+            patch.object(DaemonEmbedManager, "_kill_process") as mock_kill,
+        ):
+            assert manager._clear_port(stub.port) is False
+            assert stub.paths == ["/health", "/version"]
             mock_find_pid.assert_not_called()
             mock_kill.assert_not_called()
 
@@ -280,7 +303,12 @@ class TestClearPort:
         """Port bound before /health is ready — wait briefly and reuse when healthy."""
         manager = DaemonEmbedManager()
         with (
-            serve(replies(reply(503), reply(503), reply(200, _HEALTHY))) as stub,
+            serve(
+                by_path(
+                    {"/version": reply(200, _VERSION)},
+                    replies(reply(503), reply(503), reply(200, _HEALTHY)),
+                )
+            ) as stub,
             patch.object(DaemonEmbedManager, "_is_port_in_use", return_value=True),
             patch.object(DaemonEmbedManager, "_listening_pids") as mock_find_pid,
             patch.object(DaemonEmbedManager, "_kill_process") as mock_kill,
@@ -288,7 +316,7 @@ class TestClearPort:
             patch("hindsight_embed.daemon_embed_manager.PORT_HEALTH_CHECK_INTERVAL", 0.01),
         ):
             assert manager._clear_port(stub.port) is True
-            assert stub.paths == ["/health"] * 3
+            assert stub.paths == ["/health"] * 3 + ["/version"]
             mock_find_pid.assert_not_called()
             mock_kill.assert_not_called()
 

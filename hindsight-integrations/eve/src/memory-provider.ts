@@ -23,7 +23,6 @@
  */
 import {
   defineMemoryProvider,
-  type MemoryCompactionCompletedContext,
   type MemoryProvider,
   type MemoryRecallResult,
   type MemoryToolSet,
@@ -68,11 +67,9 @@ export function hindsightMemory(options: MemoryProviderOptions = {}): MemoryProv
 
   // A failed recall must never fail the turn (eve fails the turn on a throwing
   // recall), so errors are reported and the turn proceeds without memory.
-  const recall = async (
-    ctx: MemoryTurnStartedContext | MemoryCompactionCompletedContext
-  ): Promise<MemoryRecallResult> => {
+  const recall = async (ctx: MemoryTurnStartedContext): Promise<MemoryRecallResult> => {
     const bank = cfg.bank(ctx.memory.scope);
-    const query = buildRecallQuery(ctx.turn?.input ?? [], cfg.recallQuery);
+    const query = buildRecallQuery(ctx.turn.input, cfg.recallQuery);
     try {
       const { results } = await client.recall(bank, query, {
         budget: cfg.budget,
@@ -137,10 +134,7 @@ export function hindsightMemory(options: MemoryProviderOptions = {}): MemoryProv
   };
 
   return defineMemoryProvider({
-    recall: {
-      "turn.started": recall,
-      "compaction.completed": recall,
-    },
+    recall: { "turn.started": recall },
     ...(cfg.capture ? { capture: { "turn.completed": capture } } : {}),
     tools,
   });

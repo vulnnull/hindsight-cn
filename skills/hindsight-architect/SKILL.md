@@ -33,7 +33,7 @@ fi
 
 # Check project dependencies for SDK type
 if [ "$_DEPLOY_MODE" = "unknown" ]; then
-  if grep -q "hindsight-all" pyproject.toml requirements*.txt 2>/dev/null; then
+  if grep -q "hindsight-all" pyproject.toml requirements*.txt package.json 2>/dev/null; then
     _HS_CONFIGURED="yes"
     _DEPLOY_MODE="local"
   elif grep -q "hindsight-client\|hindsight" pyproject.toml requirements*.txt package.json 2>/dev/null; then
@@ -495,9 +495,10 @@ For Python projects:
 - B) Local (embedded) — `hindsight-all`, everything in-process
 - C) Self-hosted — your own server
 
-For Node.js projects (no Local option):
+For Node.js projects:
 - A) Hindsight Cloud — managed, no infrastructure
-- B) Self-hosted — your own server
+- B) Local (embedded) — `@vectorize-io/hindsight-all` runs a local daemon (needs `uv` on PATH)
+- C) Self-hosted — your own server
 
 Then ask via AskUserQuestion:
 
@@ -690,13 +691,11 @@ result = client.create_mental_model(
 **Node.js (create with auto-refresh):**
 ```javascript
 // {What this model learns}
-const result = await client.createMentalModel(BANK_ID, {
-    name: '{name}',
-    sourceQuery: '{query}',
+const result = await client.createMentalModel(BANK_ID, '{name}', '{query}', {
     tags: [{tags}],
     trigger: { refreshAfterConsolidation: true }
 });
-// Store result.mentalModelId for later retrieval
+// Store result.mental_model_id for later retrieval
 ```
 
 Then show code for **fetching** and **injecting** the mental model content. Fetching is a direct lookup by ID — fast and cheap, suitable for every request:
@@ -751,7 +750,7 @@ client = HindsightEmbedded(
 BANK_ID = os.environ["HINDSIGHT_BANK_ID"]
 ```
 
-**Node.js:**
+**Node.js (Cloud / Self-hosted):**
 ```javascript
 import { HindsightClient } from '@vectorize-io/hindsight-client';
 
@@ -759,6 +758,25 @@ const client = new HindsightClient({
     baseUrl: process.env.HINDSIGHT_API_URL,
     apiKey: process.env.HINDSIGHT_API_KEY
 });
+const BANK_ID = process.env.HINDSIGHT_BANK_ID;
+```
+
+**Node.js (Local / embedded):**
+```javascript
+import { HindsightServer } from '@vectorize-io/hindsight-all';
+import { HindsightClient } from '@vectorize-io/hindsight-client';
+
+const server = new HindsightServer({
+    profile: '{project_name}',
+    env: {
+        HINDSIGHT_API_LLM_PROVIDER: process.env.HINDSIGHT_LLM_PROVIDER ?? 'openai',
+        HINDSIGHT_API_LLM_MODEL: process.env.HINDSIGHT_LLM_MODEL ?? 'gpt-6-luna',
+        HINDSIGHT_API_LLM_API_KEY: process.env.OPENAI_API_KEY
+    }
+});
+await server.start();
+
+const client = new HindsightClient({ baseUrl: server.getBaseUrl() });
 const BANK_ID = process.env.HINDSIGHT_BANK_ID;
 ```
 
@@ -787,7 +805,7 @@ HINDSIGHT_API_KEY=<your API key from https://ui.hindsight.ai>
 HINDSIGHT_API_URL=<your server URL>
 ```
 
-**Local (Python only):**
+**Local:**
 ```
 HINDSIGHT_LLM_PROVIDER=openai
 HINDSIGHT_LLM_MODEL=gpt-6-luna

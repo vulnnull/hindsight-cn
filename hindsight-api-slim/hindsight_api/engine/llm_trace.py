@@ -191,6 +191,46 @@ def add_provider_input_tokens(count: int | None) -> None:
         sink.count += count
 
 
+@dataclass
+class _TracedModelCall:
+    """The embedding or rerank call :func:`trace_model_call` is tracing, for its retried attempts."""
+
+    provider: str
+    model: str
+    scope: str
+    input_count: int
+    request: Any
+
+
+_traced_call_ctx: ContextVar[_TracedModelCall | None] = ContextVar("hindsight_traced_model_call_ctx", default=None)
+
+
+def record_retried_model_attempt(error: BaseException, started: float) -> None:
+    """Trace an embedding or rerank attempt that failed and is about to be retried (#6630).
+
+    The traced call's own row covers only the attempt that ends it, so a retried attempt
+    was a gap in the trace with a log line to explain it, as LLM retries were before
+    ``record_retried_attempt``. ``started`` is the attempt's ``time.monotonic()`` start.
+    A no-op outside :func:`trace_model_call`. No tokens: a failed attempt reported none.
+    """
+    call = _traced_call_ctx.get()
+    if call is None:
+        return
+    get_span_recorder().record_llm_call(
+        provider=call.provider,
+        model=call.model,
+        scope=call.scope,
+        messages=[],
+        structured_input=call.request,
+        response_content=None,
+        input_tokens=0,
+        output_tokens=0,
+        duration=time.monotonic() - started,
+        error=error,
+        input_count=call.input_count,
+    )
+
+
 _T = TypeVar("_T")
 
 
@@ -215,7 +255,19 @@ async def trace_model_call(
     """
     result: Any = None
     tokens = ProviderInputTokens()
+    model = getattr(owner, "model", None)
+    if not isinstance(model, str):
+        model = getattr(owner, "model_name", None)
+    traced = _TracedModelCall(
+        # getattr: callers pass any duck-typed backend, and a trace must never fail a call.
+        provider=str(getattr(owner, "provider_name", None) or type(owner).__name__),
+        model=model if isinstance(model, str) else "",
+        scope=scope,
+        input_count=input_count,
+        request=request,
+    )
     reset = _input_tokens_ctx.set(tokens)
+    reset_traced = _traced_call_ctx.set(traced)
     started = time.monotonic()
     error: BaseException | None = None
     try:
@@ -225,14 +277,11 @@ async def trace_model_call(
         error = e
         raise
     finally:
+        _traced_call_ctx.reset(reset_traced)
         _input_tokens_ctx.reset(reset)
-        model = getattr(owner, "model", None)
-        if not isinstance(model, str):
-            model = getattr(owner, "model_name", None)
         get_span_recorder().record_llm_call(
-            # getattr: callers pass any duck-typed backend, and a trace must never fail a call.
-            provider=str(getattr(owner, "provider_name", None) or type(owner).__name__),
-            model=model if isinstance(model, str) else "",
+            provider=traced.provider,
+            model=traced.model,
             scope=scope,
             messages=[],
             structured_input=request,

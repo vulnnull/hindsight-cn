@@ -400,7 +400,7 @@ class TestProfileManager:
         # Successful health check (the probe's transport is covered by test_http_probe.py)
         with patch(
             "hindsight_embed.profile_manager.probe_get",
-            return_value=ProbeResponse(status_code=200, text=""),
+            return_value=ProbeResponse(status_code=200, text='{"api_version": "1.3.2"}'),
         ):
             profile_manager.create_profile("test", {"KEY": "value"})
             profiles = profile_manager.list_profiles()

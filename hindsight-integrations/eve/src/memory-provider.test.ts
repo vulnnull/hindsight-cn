@@ -125,11 +125,15 @@ describe("hindsightMemory recall", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it("recalls after compaction with the fallback query when there is no turn", async () => {
+  it("falls back to recallQuery when the turn has no user text", async () => {
     const fetchFn = mockFetch([]);
     const provider = hindsightMemory({ ...OPTS, recallQuery: "profile" });
-    await provider.recall["compaction.completed"]!(turnStarted("", { turn: null }) as never);
+    await provider.recall["turn.started"](turnStarted(""));
     expect(JSON.parse(fetchFn.mock.calls[0][1].body).query).toBe("profile");
+  });
+
+  it("registers only eve 1.x's turn.started recall phase", () => {
+    expect(Object.keys(hindsightMemory(OPTS).recall)).toEqual(["turn.started"]);
   });
 
   it("uses a custom bank resolver", async () => {

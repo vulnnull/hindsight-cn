@@ -497,13 +497,14 @@ export default function BankPage() {
                               label: t("memoryDefense"),
                               icon: FEATURE_ICONS.memoryDefense,
                             },
-                            {
-                              id: "configuration" as const,
-                              label: t("configuration"),
-                              icon: FEATURE_ICONS.configuration,
-                            },
                           ]
                         : []),
+                      // Always shown: directives live here and don't need the bank config API.
+                      {
+                        id: "configuration" as const,
+                        label: t("configuration"),
+                        icon: FEATURE_ICONS.configuration,
+                      },
                       { id: "webhooks", label: t("webhooks"), icon: FEATURE_ICONS.webhooks },
                       {
                         id: "audit-logs",
@@ -539,7 +540,7 @@ export default function BankPage() {
                         <MemoryDefenseSection bankId={bankId} />
                       </div>
                     )}
-                    {bankConfigTab === "configuration" && bankConfigEnabled && (
+                    {bankConfigTab === "configuration" && (
                       <div className="space-y-6">
                         <BankConfigView />
                       </div>

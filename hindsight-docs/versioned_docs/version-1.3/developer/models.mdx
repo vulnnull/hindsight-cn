@@ -111,6 +111,14 @@ export HINDSIGHT_API_LLM_MODEL=gpt-5.6-luna   # default: gpt-6-luna
 
 The `openai` provider calls the Chat Completions API (`/v1/chat/completions`), so it works with **any OpenAI-compatible API** (Together AI, vLLM, a gateway, ...): set `HINDSIGHT_API_LLM_BASE_URL` to the URL that serves `/chat/completions`. For most providers that is the URL ending in `/v1`, **not** the account or resource root. Azure OpenAI doesn't serve the API at the resource root, so `https://<resource>.openai.azure.com` alone returns `404 Resource not found`; see [Azure OpenAI Setup](#azure-openai-setup) for the URL shapes that work.
 
+**Rapid-MLX and other local OpenAI-compatible servers.** Local servers such as [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) (Apple silicon) need no API key. Use the keyless `lmstudio` provider and point the base URL at the server:
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=lmstudio
+export HINDSIGHT_API_LLM_BASE_URL=http://127.0.0.1:8000/v1   # Rapid-MLX default port
+export HINDSIGHT_API_LLM_MODEL=qwen3.5-4b-4bit               # the model the server has loaded
+```
+
 </ProviderSetup>
 
 ### OpenAI Responses API {#openai-responses-api}

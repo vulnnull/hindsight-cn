@@ -39,6 +39,24 @@ class ProbeResponse:
         return json.loads(self.text)
 
 
+def is_hindsight_api_version(response: ProbeResponse | None) -> bool:
+    """Whether a ``GET /version`` answer comes from the Hindsight API.
+
+    A 200 from /health is not enough to call a port "the daemon": the queue
+    worker (``hindsight-worker``) serves /health with the same status and
+    database fields but none of the memory API, so adopting it made every
+    retain 404 (issue #7466). Only the API answers /version with an
+    ``api_version``.
+    """
+    if response is None or response.status_code != 200:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and "api_version" in body
+
+
 def _timeout(read: float, connect: float | None) -> aiohttp.ClientTimeout:
     # Per phase, like httpx.Timeout(read, connect=...): ``connect`` bounds pool
     # wait + connect, ``sock_read`` each socket read. No ``total``.

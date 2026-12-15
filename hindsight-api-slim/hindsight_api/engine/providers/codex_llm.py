@@ -44,7 +44,7 @@ from hindsight_api.engine.llm_interface import (
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
 from hindsight_api.engine.llm_transport import build_aiohttp_timeout
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
-from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences, record_retried_attempt
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.providers.openai_responses_llm import _reply_message_index, _to_responses_content
 from hindsight_api.engine.providers.tools_via_schema import with_schema_on_turn
 from hindsight_api.engine.response_models import TokenUsage
@@ -52,7 +52,6 @@ from hindsight_api.engine.structured_output import provider_json_schema, strict_
 from hindsight_api.metrics import get_metrics_collector
 from hindsight_api.worker.stage import set_stage
 
-from ..llm_wrapper import validate_reply
 from ..response_models import LLMCallResult
 from .codex_auth import (
     _CODEX_CLIENT_ID,
@@ -83,46 +82,6 @@ logger = logging.getLogger(__name__)
 _CODEX_ORIGINATOR = "codex_cli_rs"
 _CODEX_USER_AGENT = "codex_cli_rs/0.0.0 (Hindsight)"
 
-# Valid JSON string escape characters (the char that may follow a backslash).
-_VALID_JSON_ESCAPE_CHARS = set('"\\/bfnrtu')
-
-
-def _repair_invalid_json_escapes(text: str) -> str:
-    """Best-effort repair of invalid ``\\escape`` sequences in a JSON string.
-
-    Escape-heavy content (code, serial/CLI commands, Windows paths, regexes)
-    makes weaker models emit backslashes that aren't valid JSON escapes (e.g.
-    ``\\d``, ``\\s``, ``C:\\Users``), so ``json.loads`` fails deterministically
-    and every retry re-fails the same way (issue #2504). This doubles any
-    backslash that isn't part of a valid escape so the payload parses. It is a
-    lenient fallback only — the strict_schema ``text.format`` path is the real fix.
-    """
-    result: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "\\" and i + 1 < n:
-            nxt = text[i + 1]
-            if nxt in _VALID_JSON_ESCAPE_CHARS:
-                # Preserve the valid escape (both chars) verbatim.
-                result.append(ch)
-                result.append(nxt)
-                i += 2
-                continue
-            # Invalid escape: escape the lone backslash so JSON parses.
-            result.append("\\\\")
-            i += 1
-            continue
-        if ch == "\\" and i + 1 == n:
-            # Trailing lone backslash — escape it.
-            result.append("\\\\")
-            i += 1
-            continue
-        result.append(ch)
-        i += 1
-    return "".join(result)
-
 
 def _prompt_cache_key(messages: Any) -> str:
     """Key that lets the backend reuse its prompt cache across one operation's calls.
@@ -140,14 +99,14 @@ def _prompt_cache_key(messages: Any) -> str:
 # ``llm_timeout`` / the per-operation override.
 _DEFAULT_CODEX_TIMEOUT = 120.0
 
-# Hard ceiling on one SSE response body, counted in decoded characters (so a
-# multi-byte body is cut off a little later than the name suggests, which is
-# fine for a backstop). The Codex backend can wedge
-# into runaway generation and emit megabytes of deltas for a request whose real
-# answer is a few hundred bytes (issue #3898); a structured-output call bounded
-# by ``max_completion_tokens`` never approaches this, so blowing past it means
-# the stream is not going to end on its own.
-_MAX_SSE_BODY_CHARS = 4 * 1024 * 1024
+# Ceiling on the reply text one stream may carry, in characters. A backstop for a
+# backend wedged into runaway generation (issue #3898); the per-request deadline
+# in ``_stream_request`` is the main bound. It used to count the raw SSE body
+# (4 MiB), but every streamed token arrives wrapped in a JSON event of ~300 bytes,
+# so a legitimate reply of ~13k output tokens hit it, failed, and was retried and
+# paid for again (#7430). Counting only the reply text lets real long replies
+# through: 1M characters is ~250k tokens, far past any output limit.
+_MAX_REPLY_CHARS = 1_000_000
 
 
 # The characters ``str.splitlines`` breaks a line on.
@@ -321,6 +280,8 @@ class _CodexStreamReply:
     text: str
     # None when the stream ended without a ``response.completed`` usage block.
     usage: TokenUsage | None
+    # True when the stream ended on ``response.incomplete`` (e.g. the token cap): its text is cut off.
+    incomplete: bool = False
 
 
 class CodexLLM(LLMInterface):
@@ -652,17 +613,22 @@ class CodexLLM(LLMInterface):
                 else:
                     system_instruction += schema_msg
 
-        # Build Codex request payload
+        # The system text goes in as the first input message (role ``developer``), not in
+        # ``instructions``. The backend does not reuse ``instructions`` as a cached prefix
+        # once the input after it changes (on gpt-6.2-sol: 0 cached tokens across calls
+        # sharing a 3.6k-token system prompt), while the same text as the first input
+        # message is cached (#6564). ``instructions`` is sent empty, which the backend accepts.
+        input_messages = [{"role": "developer", "content": system_instruction}] if system_instruction else []
         payload = {
             "model": self.model,
-            "instructions": system_instruction,
+            "instructions": "",
             "input": [
                 {
                     "type": "message",
                     "role": msg.get("role", "user"),
                     "content": _to_responses_content(msg.get("content", ""), msg.get("role", "user")),
                 }
-                for msg in user_messages
+                for msg in input_messages + user_messages
             ],
             "reasoning": self._reasoning_payload(),
             "store": False,  # Codex uses stateless mode
@@ -732,30 +698,32 @@ class CodexLLM(LLMInterface):
                     # Models may wrap JSON in markdown; the shared helper strips
                     # fences line-based, so a JSON value that itself contains the
                     # text "```json" is no longer truncated (#4819).
-                    clean_content = _strip_code_fences(content)
-
+                    #
+                    # Small slips are repaired before burning a retry (#7231). Escape-heavy
+                    # content (``\d``, ``C:\Users``) deterministically re-fails every retry
+                    # (#2504); a codex-only invalid-escape fixer handled that before the shared
+                    # repair, which covers it, took over. A stream that ended on
+                    # ``response.incomplete`` (token cap) is parsed strictly, never repaired.
                     try:
-                        json_data = json.loads(clean_content)
+                        result = parse_json_reply(
+                            content, response_format, skip_validation=skip_validation, complete=not reply.incomplete
+                        )
                     except json.JSONDecodeError as e:
-                        # Escape-heavy content deterministically re-fails every
-                        # retry (issue #2504). Try a lenient invalid-escape repair
-                        # before burning a retry / re-raising.
-                        try:
-                            json_data = json.loads(_repair_invalid_json_escapes(clean_content))
-                            logger.info("Codex JSON parsed after repairing invalid escape sequences")
-                        except json.JSONDecodeError:
-                            logger.warning(f"Codex JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {e}")
-                            if attempt < max_retries:
-                                backoff = min(initial_backoff * (2**attempt), max_backoff)
-                                await asyncio.sleep(backoff)
-                                attempt += 1
-                                continue
-                            raise
-
-                    if skip_validation:
-                        result = json_data
-                    else:
-                        result = validate_reply(response_format, json_data)
+                        logger.warning(f"Codex JSON parse error (attempt {attempt + 1}/{max_retries + 1}): {e}")
+                        if attempt < max_retries:
+                            record_retried_attempt(
+                                provider=self.provider,
+                                model=self.model,
+                                scope=scope,
+                                messages=messages,
+                                error=e,
+                                started=attempt_started,
+                            )
+                            backoff = min(initial_backoff * (2**attempt), max_backoff)
+                            await asyncio.sleep(backoff)
+                            attempt += 1
+                            continue
+                        raise
                 else:
                     result = content
 
@@ -822,6 +790,14 @@ class CodexLLM(LLMInterface):
                             # budget slot — this is a dedicated auth-recovery
                             # attempt that shouldn't compete with backoff.
                             headers["Authorization"] = f"Bearer {self.access_token}"
+                            record_retried_attempt(
+                                provider=self.provider,
+                                model=self.model,
+                                scope=scope,
+                                messages=messages,
+                                error=e,
+                                started=attempt_started,
+                            )
                             logger.info("Codex auth refreshed after auth error; retrying request once")
                             continue
                         except CodexRefreshExpiredError as refresh_err:
@@ -859,6 +835,14 @@ class CodexLLM(LLMInterface):
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     logger.warning(
                         f"Codex HTTP error {status_code} (attempt {attempt + 1}/{max_retries + 1}): {error_detail}"
+                    )
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
                     )
                     await asyncio.sleep(backoff)
                     attempt += 1
@@ -929,12 +913,7 @@ class CodexLLM(LLMInterface):
             ) from e
 
     async def _iter_sse_lines(self, response: aiohttp.ClientResponse) -> AsyncIterator[str]:
-        """Yield SSE lines, abandoning the response if the body runs away.
-
-        The deadline in ``_stream_request`` already bounds wall time; this bounds
-        volume, so a backend generating at speed is cut off in seconds rather than
-        held onto until the deadline expires. Volume is counted as the body
-        arrives, so a runaway that never emits a line break is caught too.
+        """Yield SSE lines as the body arrives.
 
         Lines split the way ``str.splitlines`` does (what httpx's ``aiter_lines``
         did), including a ``\\r\\n`` that straddles two chunks. aiohttp's own line
@@ -942,15 +921,8 @@ class CodexLLM(LLMInterface):
         """
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         pending: list[str] = []
-        seen_chars = 0
         async for chunk in response.content.iter_any():
             text = decoder.decode(chunk)
-            seen_chars += len(text)
-            if seen_chars > _MAX_SSE_BODY_CHARS:
-                raise CodexRunawayStreamError(
-                    f"Codex response exceeded {_MAX_SSE_BODY_CHARS} characters without completing; "
-                    "abandoning the stream"
-                )
             if not _LINE_BREAK_RE.search(text):
                 # Still inside one line: defer the join so a long line costs linear time.
                 pending.append(text)
@@ -986,7 +958,9 @@ class CodexLLM(LLMInterface):
         streamed: set[Any] = set()
         phases: dict[Any, str] = {}
         usage: TokenUsage | None = None
+        incomplete = False
         event_type = None
+        reply_chars = 0
 
         async for line in self._iter_sse_lines(response):
             if not line:
@@ -1006,6 +980,7 @@ class CodexLLM(LLMInterface):
                     data = json.loads(data_str)
                     _raise_on_sse_failure(event_type, data)
                     _raise_on_content_filter(event_type, data)
+                    incomplete = incomplete or event_type == "response.incomplete"
                     usage = _usage_from_completed_event(event_type, data) or usage
 
                     if (
@@ -1016,6 +991,12 @@ class CodexLLM(LLMInterface):
                         key = data.get("output_index", data.get("item_id"))
                         texts[key] = texts.get(key, "") + data["delta"]
                         streamed.add(key)
+                        reply_chars += len(data["delta"])
+                        if reply_chars > _MAX_REPLY_CHARS:
+                            raise CodexRunawayStreamError(
+                                f"Codex reply exceeded {_MAX_REPLY_CHARS} characters without completing; "
+                                "abandoning the stream"
+                            )
                     # Only message items are the reply: a reasoning item can carry content too.
                     elif (
                         isinstance(data.get("item"), dict)
@@ -1041,10 +1022,10 @@ class CodexLLM(LLMInterface):
                     pass
 
         if not texts:
-            return _CodexStreamReply(text="", usage=usage)
+            return _CodexStreamReply(text="", usage=usage, incomplete=incomplete)
         keys = list(texts)
         reply_key = keys[_reply_message_index([phases.get(key) for key in keys])]
-        return _CodexStreamReply(text=texts[reply_key], usage=usage)
+        return _CodexStreamReply(text=texts[reply_key], usage=usage, incomplete=incomplete)
 
     async def cleanup(self) -> None:
         """Clean up HTTP sessions."""

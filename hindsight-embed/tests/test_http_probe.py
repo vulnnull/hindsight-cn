@@ -14,7 +14,7 @@ from hindsight_embed.control_center import lifecycle
 from hindsight_embed.daemon_embed_manager import DaemonEmbedManager
 from hindsight_embed.profile_manager import ProfileManager
 
-from .http_stub import closed_port, reply, serve
+from .http_stub import by_path, closed_port, reply, serve
 
 
 class TestProbe:
@@ -134,14 +134,62 @@ class TestControlCenterHealth:
         assert lifecycle._health_ok(closed_port()) is False
 
 
+_API_VERSION = reply(200, {"api_version": "1.3.2", "features": {}})
+# A hindsight-worker serves /health like the API but has no /version (issue #7466).
+_WORKER = by_path(
+    {"/version": reply(404, {"detail": "Not Found"})},
+    reply(200, {"status": "healthy", "database": "connected", "worker_id": "hermes", "is_shutdown": False}),
+)
+
+
+class TestIsRunning:
+    """DaemonEmbedManager.is_running: the port has to answer as the Hindsight API."""
+
+    @staticmethod
+    def _manager(stub, tmp_path, monkeypatch) -> DaemonEmbedManager:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path))
+        manager = DaemonEmbedManager()
+        monkeypatch.setattr(manager, "get_url", lambda profile: stub.base_url)
+        return manager
+
+    def test_api(self, tmp_path, monkeypatch):
+        with serve(by_path({"/version": _API_VERSION}, reply(200, {"status": "healthy"}))) as stub:
+            assert self._manager(stub, tmp_path, monkeypatch).is_running("hermes") is True
+            assert stub.paths == ["/health", "/version"]
+
+    def test_worker_is_not_the_daemon(self, tmp_path, monkeypatch):
+        with serve(_WORKER) as stub:
+            assert self._manager(stub, tmp_path, monkeypatch).is_running("hermes") is False
+
+    @pytest.mark.parametrize(
+        "version",
+        [reply(200, {"status": "ok"}), reply(200, ["api_version"]), reply(200, text="1.3.2")],
+        ids=["no-api-version", "json-array", "not-json"],
+    )
+    def test_version_without_api_version(self, version, tmp_path, monkeypatch):
+        with serve(by_path({"/version": version}, reply(200, {"status": "healthy"}))) as stub:
+            assert self._manager(stub, tmp_path, monkeypatch).is_running("hermes") is False
+
+    def test_down(self, tmp_path, monkeypatch):
+        with serve(reply(503)) as stub:
+            assert self._manager(stub, tmp_path, monkeypatch).is_running("hermes") is False
+            assert stub.paths == ["/health"]
+
+
 class TestProfileDaemonCheck:
-    """ProfileManager._check_daemon_running: any 200 from /health."""
+    """ProfileManager._check_daemon_running: a 200 from /health, from the API."""
 
     def test_200(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HOME", str(tmp_path))
-        with serve(reply(200, {"status": "starting"})) as stub:
+        with serve(by_path({"/version": _API_VERSION}, reply(200, {"status": "starting"}))) as stub:
             assert ProfileManager()._check_daemon_running(stub.port) is True
-            assert stub.paths == ["/health"]
+            assert stub.paths == ["/health", "/version"]
+
+    def test_worker(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        with serve(_WORKER) as stub:
+            assert ProfileManager()._check_daemon_running(stub.port) is False
 
     def test_non_200(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HOME", str(tmp_path))

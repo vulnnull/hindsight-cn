@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import sys
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +34,7 @@ def _fake_recall(provider, answers: dict, queried: list | None = None) -> None:
                 raise answer
             return SimpleNamespace(results=[SimpleNamespace(text=t) for t in answer])
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
 
 
 def _discover(start: Path, trusted: list) -> str | None:
@@ -89,6 +90,62 @@ def test_provider_uses_trusted_repository_config_over_the_template(tmp_path: Pat
     with patch.object(plugin, "_load_config", return_value=config):
         provider.initialize(session_id="s1", cwd=str(sub))
     assert provider._bank_id == "project-x-bank"
+
+
+def _hermes_resolves_session_cwd(monkeypatch, cwd: str) -> list:
+    """Stand in for Hermes' Relay resolver: *cwd* is the folder the session's turn is scoped to."""
+    asked = []
+
+    def _resolve(agent, task_id, session_id, platform):
+        asked.append((session_id, platform))
+        return cwd, cwd
+
+    monkeypatch.setitem(sys.modules, "agent.relay_cwd", SimpleNamespace(resolve_relay_scope_cwds=_resolve))
+    return asked
+
+
+def test_a_gateway_session_without_cwd_uses_its_session_folder(tmp_path: Path, monkeypatch, caplog):
+    """#7040/#7042: Desktop, Webapp, ``hermes -z`` and Kanban sessions get no ``cwd`` kwarg, yet run
+    in a folder Hermes knows. Its repository config and {project} apply, and the log says why."""
+    sub = _repo_with_config(tmp_path / "work" / "acme", "acme-bank")
+    asked = _hermes_resolves_session_cwd(monkeypatch, str(sub))
+    config = {"bank_id": "personal", "trusted_project_dirs": str(tmp_path / "work")}
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value=config), caplog.at_level(logging.INFO):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "acme-bank"
+    # A non-cli platform: the resolver must never fall back to the gateway's launch directory.
+    assert asked == [("s1", "memory")]
+    assert "bank=acme-bank (from repository config, folder from session cwd)" in caplog.text
+
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal", "bank_id_template": "{project}"}):
+        provider.initialize(session_id="s2")
+    assert provider._bank_id == "acme"
+
+
+def test_the_session_folder_is_not_consulted_when_nothing_needs_it(tmp_path: Path, monkeypatch):
+    asked = _hermes_resolves_session_cwd(monkeypatch, str(tmp_path))
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal"}):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "personal" and asked == []
+
+
+@pytest.mark.parametrize("cwd", ["", "relative/dir"])
+def test_no_absolute_session_folder_keeps_the_static_bank(monkeypatch, cwd):
+    _hermes_resolves_session_cwd(monkeypatch, cwd)
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal", "bank_id_template": "{project}"}):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "personal"
+
+
+def test_an_older_hermes_without_the_resolver_keeps_the_static_bank(monkeypatch):
+    monkeypatch.setitem(sys.modules, "agent.relay_cwd", None)  # makes the import raise ImportError
+    provider = HindsightMemoryProvider()
+    with patch.object(plugin, "_load_config", return_value={"bank_id": "personal", "bank_id_template": "{project}"}):
+        provider.initialize(session_id="s1")
+    assert provider._bank_id == "personal"
 
 
 def _bank_for(cwd: str, template: str, **session) -> str:
@@ -473,6 +530,21 @@ def test_a_failing_extra_bank_is_skipped_for_the_cooldown_and_warns_once(caplog)
     assert "bank vault is answering again" in caplog.text
 
 
+def test_a_dropped_connection_does_not_cool_the_extra_banks_down():
+    # One pooled connection dropped: every extra bank fails at once with the same error (#6928).
+    provider = _provider_with({"bank_id": "primary", "recall_additional_banks": ["a", "b"]})
+    disconnected = ConnectionError("Server disconnected")
+    answers = {"primary": ["from primary"], "a": disconnected, "b": disconnected}
+    queried = []
+    _fake_recall(provider, answers, queried)
+
+    assert [r.text for r in provider._recall("q")] == ["from primary"]
+    assert provider._extra_bank_down_until == {}
+    answers.update(a=["from a"], b=["from b"])
+    assert [r.text for r in provider._recall("q")] == ["from primary", "from a", "from b"]
+    assert queried == ["primary", "a", "b"] * 2
+
+
 def test_writes_skip_an_extra_bank_while_it_cools_down():
     provider = _provider_with({"bank_id": "primary", "additional_banks": ["broken", "shared"]})
     written = _fake_retain(provider, failing={"broken"})
@@ -558,7 +630,7 @@ def test_single_bank_recall_returns_the_server_response_unchanged():
         async def arecall(self, bank_id, **kwargs):
             return SimpleNamespace(results=results)
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
     assert provider._recall("q") == results
 
 
@@ -600,7 +672,7 @@ def test_score_floors_apply_to_every_recall_bank():
                 results=[SimpleNamespace(text=t, scores=SimpleNamespace(semantic=s)) for t, s in scores[bank_id]]
             )
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
 
     assert [r.text for r in provider._recall("query")] == ["p-strong", "v-strong"]
     assert sent == [{"semantic": 0.5}] * 2
@@ -626,7 +698,7 @@ def _recalled_max_tokens(cfg: dict) -> dict:
             seen[bank_id] = kwargs["max_tokens"]
             return SimpleNamespace(results=[])
 
-    provider._run_hindsight_operation = lambda op: asyncio.run(op(_Client()))
+    provider._run_hindsight_operation = lambda op, **_: asyncio.run(op(_Client()))
     provider._recall("query")
     return seen
 

@@ -9,7 +9,7 @@ this module is what the tests exercise directly.
 from dataclasses import asdict, dataclass
 
 from .. import daemon_client
-from .._http_probe import ProbeResponse, probe_get
+from .._http_probe import ProbeResponse, is_hindsight_api_version, probe_get
 from ..profile_manager import ENV_API_PORT, ENV_CP_PORT, ProfileManager, parse_env_file, write_private_file
 
 # Env var names the wizard owns. Writing config replaces these; everything else
@@ -322,6 +322,9 @@ def health(name: str) -> HealthView:
             api_detail = f"{data.get('status', 'ok')} · db {data.get('database', '?')}"
         except Exception:
             api_ok, api_detail = True, "ok"
+        # A hindsight-worker on this port answers /health just like the API (issue #7466).
+        if api_ok and not is_hindsight_api_version(_http_get(f"http://127.0.0.1:{paths.port}/version")):
+            api_ok, api_detail = False, "not a Hindsight API server (no /version)"
     return HealthView(api_ok=api_ok, api_detail=api_detail, ui_ok=daemon_client.is_ui_running(name))
 
 

@@ -257,6 +257,40 @@ async def test_call_keeps_a_fence_marker_inside_a_json_value(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_call_repairs_a_trailing_comma_without_a_retry(monkeypatch):
+    """#7231: the repair runs on the first reply, not only once the retries are spent."""
+    import claude_agent_sdk
+
+    reply = '{"fact": "alpha",}'
+    queries = 0
+
+    async def fake_query(prompt: str, options: _FakeOptions):
+        nonlocal queries
+        queries += 1
+        yield _FakeAssistantMessage(content=[_FakeTextBlock(text=reply)])
+        yield _FakeResultMessage(subtype="success", is_error=False, result=reply)
+
+    monkeypatch.setattr(claude_agent_sdk, "ClaudeAgentOptions", _FakeOptions)
+    monkeypatch.setattr(claude_agent_sdk, "AssistantMessage", _FakeAssistantMessage)
+    monkeypatch.setattr(claude_agent_sdk, "TextBlock", _FakeTextBlock)
+    monkeypatch.setattr(claude_agent_sdk, "ResultMessage", _FakeResultMessage)
+    monkeypatch.setattr(claude_agent_sdk, "query", fake_query)
+
+    result = (
+        await _instantiate_provider().call(
+            messages=[{"role": "user", "content": "extract facts"}],
+            response_format=_StructuredResponse,
+            max_retries=2,
+            initial_backoff=0,
+            scope="retain_extract_facts",
+        )
+    ).content
+
+    assert result == _StructuredResponse(fact="alpha")
+    assert queries == 1
+
+
+@pytest.mark.asyncio
 async def test_call_turns_a_subscription_limit_into_a_reset_time(monkeypatch):
     """#5394: a session limit must reach the worker as its defer signal, raised on the
     first attempt — retrying inside the backoff cannot outlast the limit."""

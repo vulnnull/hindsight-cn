@@ -240,7 +240,7 @@ Some keys also accept an older name: `apiKey` for `api_key`, `budget` for `recal
 | `mode` | `cloud` | `cloud`, `local_embedded`, or `local_external` |
 | `api_url` | `https://api.hindsight.ai` (cloud), `http://localhost:8888` (local_external) | API URL. Falls back to `HINDSIGHT_API_URL` when unset. |
 | `api_key` | — | Hindsight API key. Required for cloud, optional for local_external. Falls back to `HINDSIGHT_API_KEY` when unset; the setup wizard stores it there. |
-| `timeout` | `120` | Seconds to wait for each Hindsight API request. Falls back to `HINDSIGHT_TIMEOUT` when unset. |
+| `timeout` | `120` | Seconds to wait for each Hindsight API request. Falls back to `HINDSIGHT_TIMEOUT` when unset. The reply waits on a memory tool call, so `hindsight_recall` and the page tools give up after 30 seconds at most; `hindsight_reflect`, which can legitimately run for a minute on a big bank, keeps the full `timeout`. |
 
 ### Memory Bank
 
@@ -261,7 +261,7 @@ The primary bank is chosen in this order: a `chats` entry's `bank_id`, then a `.
 
 The three list settings take a JSON list or comma-separated text; use the JSON form for a value that contains a comma.
 
-A failing extra bank is skipped for five minutes, with one warning when it goes down and one info line when it answers again; recall and writes cool down separately, and a bank misses the writes made while its writes are cooling down. An extra bank that has not answered after 80% of `timeout` counts as failing, so it never costs the primary its results. A failing primary bank fails the call exactly as it does with a single bank, and a write stops there, before any extra bank is touched.
+A failing extra bank is skipped for five minutes (a recall that failed because the connection dropped skips the bank for that turn only: every bank sharing the connection fails at once, and none of them is down), with one warning when it goes down and one info line when it answers again; recall and writes cool down separately. An automatic save an extra bank missed, by failing or by cooling down, is kept and sent to that bank once it answers again, without holding back the primary. An extra bank that has not answered after 80% of `timeout` counts as failing, so it never costs the primary its results. A failing primary bank fails the call exactly as it does with a single bank, and a write stops there, before any extra bank is touched.
 
 A repository that is itself inside one of the `trusted_project_dirs` (a linked worktree is judged by where the worktree is) can name its bank in `.hindsight/config.toml` at its root or in any folder below it:
 
@@ -270,6 +270,11 @@ bank_id = "acme-billing"
 ```
 
 The lookup stops at the repository root. Only `bank_id` is read.
+
+The folder is the one the Hermes session runs in, for `{project}` too. Sessions the gateway hosts (Desktop, Webapp,
+`hermes -z`, Kanban workers) take it from the session, and the init log says `folder from session cwd`. A session with
+no folder, such as a Telegram chat or an API-server call, keeps the static `bank_id`: the folder the gateway was started
+in never counts.
 
 ### Per-chat settings — `chats`
 
@@ -390,7 +395,8 @@ Each recalled memory, in auto-recall and in the `hindsight_recall` tool, carries
 > into an empty recall. The server only guarantees `reranker` and `final` floors; a `semantic` or `keyword` floor
 > prunes just its own retrieval arm there, and a result found by another arm still comes back with a `null` score
 > for that stage. The plugin therefore also checks every floor against the scores each result reports, and rejects
-> a result that does not report the floored stage. Check the scores on your own bank before tuning a floor: with a
+> a result that does not report the floored stage. When no result carries a `reranker` score (the server fell back to
+> `rrf` ranking because its reranker is down), a `reranker` floor is skipped rather than rejecting everything. Check the scores on your own bank before tuning a floor: with a
 > multilingual embedding model, `{"semantic": 0.5}` separated relevant from unrelated queries better than the
 > reranker did. Unset by default, so nothing changes unless you opt in.
 
@@ -411,7 +417,7 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 |-----|---------|-------------|
 | `auto_retain` | `true` | Automatically retain conversation turns. Sub-agent (`delegate_task`) runs are never auto-retained, and kanban workers only with `retain_kanban`; their parent session keeps its own turns. |
 | `retain_cron` | `false` | Also auto-retain scheduled (cron) runs. Off by default, so job output stays out of the user's memory; the `hindsight_retain` tool still works in cron runs. |
-| `retain_kanban` | `false` | Let kanban workers write to memory: auto-retain of their turns, the `hindsight_retain` tool and the copy of built-in memory writes. Off by default, so a worker recalls and reflects on its profile's bank but never writes to it. Turn it on when the workers' runs are the only record of their work. |
+| `retain_kanban` | `false` | Let kanban workers write to memory: auto-retain of their turns, the `hindsight_retain` tool and the copy of built-in memory writes. Off by default, so a worker recalls and reflects on its profile's bank but never writes to it. Turn it on when the workers' runs are the only record of their work. Every run on a task appends to one document per task and profile (`kanban-<task>-<profile>`, tagged `kanban:<task>`), so the task card each run repeats is not stored again as new. |
 | `mirror_builtin_memory` | `true` | Copy built-in memory writes (`MEMORY.md`, `USER.md` adds and replaces) into the bank, tagged `builtin-memory`. Turn it off to keep those notes out of a curated bank; the `hindsight_retain` tool and auto-retain are not affected. |
 | `retain_async` | `true` | Process retain asynchronously on the Hindsight server |
 | `retain_every_n_turns` | `1` | Retain every N turns (1 = every turn) |
@@ -422,17 +428,19 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 | `retain_strategy` | — | Named retain strategy sent with every stored item (`HINDSIGHT_RETAIN_STRATEGY`). The bank must define it under `retain_strategies`; an unknown name is ignored by the server. Empty lets the bank decide. |
 | `retain_indicator` | `true` | Show a `💭 Hindsight — saving to memory…` status line when a turn is saved (or that earlier saves failed, so a broken save path is not silent). Turn off for customer-facing agents. |
 | `retain_user_prefix` | `User` | Label used before user turns in auto-retained transcripts. A turn Hermes marks as written by another agent gets that agent's name as its role and label instead (`Bot` when it has none) |
-| `retain_assistant_prefix` | `Assistant` | Label used before assistant turns in auto-retained transcripts. The tools the agent called that turn go just before it, as one `Tool call: name(args)` line each (arguments cut short, output never sent), so a reply that summarises a page or video is not stored as the agent's or the user's own experience |
+| `retain_assistant_prefix` | `Assistant` | Label used before assistant turns in auto-retained transcripts. The tools the agent called that turn go just before it, as one `Tool call: name(url, ...)` line each (only the web addresses among its arguments, output never sent), so a reply that summarises a page or video is not stored as the agent's or the user's own experience. Files and pages attached with `@file:`/`@url:` are saved as a one-line note naming them, not their content, and the recalled-memory block Hermes adds to a turn is never saved |
 | `prefetch_waits_for_retain` | `true` | Before the background recall for the next turn, wait until the turn just saved can be found, so recall includes it. Runs off the reply path and adds no response time. |
 | `prefetch_retain_drain_timeout` | `10` | Most seconds that background recall waits for the save above before recalling anyway |
 
 **When a save fails.** Automatic saves are not dropped on the first error:
 
-- If the server can't be reached, times out or answers with a 5xx, the save is kept and sent again before the next one (and once more at exit), up to 5 tries. Each save carries its own operation id, so a resend the server already received is not stored twice.
-- If the server accepts a save and its processing fails later, the plugin asks the server to retry it, up to 3 times. It checks before each new save, so a failure after the process exits is not retried; retry it from the control plane.
+- If the server can't be reached, times out, answers with a 5xx, or answers 401, 403 or 404 (a wrong `api_url`, port or key), the save is kept and sent again before the next one (and once more at exit), up to 5 tries. After that it is written to `~/.hermes/hindsight/unsent-retains/` for the next session instead of being dropped. Each save carries its own operation id, so a resend the server already received is not stored twice.
+- Five failed saves in a row with the same error log one ERROR naming the URL, at most once an hour.
+- After three 404s in a row, the plugin asks the server for its version. If it is not a Hindsight API (another service on that port), the plugin reads the URL again (the config's `api_url`, or the profile's port in `local_embedded`), so fixing the config heals a running Hermes without a restart. One ERROR names the old and the new URL.
+- If the server accepts a save and its processing fails later, the plugin asks the server to retry it, up to 3 times. It checks before each new save; operations still running at exit are checked by the next session.
 - If the bank keeps no document text (`store_document_text` off), it can't append to a session document. The plugin then stops appending and stores the turns in a separate document per process instead.
-- An error that can never succeed (any other 4xx) is logged and the save is dropped.
-- Saves still unsent when Hermes exits (queued, failed, or not finished within 10 seconds) are written to `~/.hermes/hindsight/unsent-retains/`, and Hermes shows how many. The next session sends them first, to the banks they were meant for. A save that was mid-send at exit may be sent again; with `retain_async` on, the server treats that as a replay. A hard crash (`kill -9`, power loss) can still lose saves that were only queued.
+- Any other 4xx (a 400 or 422, say: the server refused the save itself) is logged and the save is dropped.
+- Saves still unsent when Hermes exits (queued, failed, or not finished within 10 seconds) are written to `~/.hermes/hindsight/unsent-retains/`, and Hermes shows how many. The next session sends them first, to the banks they were meant for. The files are readable by you only, and past 200 files the oldest are deleted. A save that was mid-send at exit may be sent again; with `retain_async` on, the server treats that as a replay. A hard crash (`kill -9`, power loss) can still lose saves that were not written there yet.
 
 **Context compression.** Every turn is already saved as it happens, so a normal compression loses nothing. With Hermes' `compression.checkpoint_required: true`, the plugin also saves the messages about to be compressed, and waits for the server to confirm, before Hermes compresses them. The save goes into its own document tagged `checkpoint:pre-compress`, and waits up to `timeout` seconds; raise `timeout` if your server's retain takes longer. If that save fails or times out, Hermes keeps the full conversation and does not compress. Kanban workers without `retain_kanban` cannot write, so with that setting Hermes never compresses their conversations.
 

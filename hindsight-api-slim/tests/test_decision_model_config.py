@@ -14,6 +14,7 @@ from hindsight_api.config import DecisionModelConfig, HindsightConfig
 from hindsight_api.engine.aiohttp_session import UpstreamHTTPError
 from hindsight_api.engine.decision_model import (
     MAX_REQUEST_BYTES,
+    PLUGIN_IDENTITY_HEADER,
     DecisionAnswer,
     DecisionAsset,
     DecisionModel,
@@ -227,7 +228,7 @@ class _Upstream:
     async def handle(self, request: web.Request) -> web.StreamResponse:
         self.paths.append(request.path)
         self.bodies.append(await request.json())
-        self.auth.append(request.headers["Authorization"])
+        self.auth.append(request.headers.get("Authorization", ""))
         self.headers.append(dict(request.headers))
         return web.json_response(self.reply)
 
@@ -268,31 +269,64 @@ def test_with_vision_a_model_that_takes_images_is_shown_the_ones_system_one_acce
 def test_no_picture_is_shown_without_vision_or_to_a_model_that_takes_none():
     assert _client("typesafe", "https://example.invalid", "m").shown([_png()]) == {}
     assert _client("openai", "https://example.invalid", "m", vision=True).shown([_png()]) == {}
+    assert _client("gemini", "https://example.invalid", "m", vision=True).shown([_png()]) == {}
 
 
-@pytest.mark.parametrize("provider", ["typesafe", "cloudflare", "openai"])
-async def test_extra_headers_go_on_that_request(provider):
+@pytest.mark.parametrize("flag", ["HINDSIGHT_API_LLM_SEND_BANK_AS_USER", "HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER"])
+@pytest.mark.parametrize("provider", ["typesafe", "cloudflare", "openai", "gemini"])
+async def test_every_decision_request_names_its_bank_when_attribution_is_on(monkeypatch, provider, flag):
+    """A gateway books decision-model spend per bank like the LLM's and the reranker's (#6554):
+    any request (here a plain ask, as triage and the page gate send) carries the bank header
+    under either attribution switch, and none without a bank in context or with both off."""
+    from hindsight_api.config import clear_config_cache
+    from hindsight_api.schema_context import _current_bank_id
+
     reply = {"answers": []} if provider == "openai" else _SYSTEM_ONE_ANSWERS
     upstream = _Upstream(reply={"result": reply} if provider == "cloudflare" else reply)
-    async with stub_server(upstream.handle) as base_url:
-        client = _client(provider, base_url, "m")
-        await client.ask("x", _QUESTIONS, scope="decision_test", headers={"X-Hindsight-Bank-Id": "b1"})
-        await client.ask("x", _QUESTIONS, scope="decision_test")
+    monkeypatch.setenv(flag, "true")
+    clear_config_cache()
+    try:
+        async with stub_server(upstream.handle) as base_url:
+            client = _client(provider, base_url, "m")
+            token = _current_bank_id.set("bank-7")
+            try:
+                await client.ask("x", _QUESTIONS, scope="decision_test")
+            finally:
+                _current_bank_id.reset(token)
+            await client.ask("x", _QUESTIONS, scope="decision_test")
+            monkeypatch.delenv(flag)
+            clear_config_cache()
+            token = _current_bank_id.set("bank-7")
+            try:
+                await client.ask("x", _QUESTIONS, scope="decision_test")
+            finally:
+                _current_bank_id.reset(token)
+    finally:
+        clear_config_cache()
 
-    assert upstream.headers[0]["X-Hindsight-Bank-Id"] == "b1"
-    assert "X-Hindsight-Bank-Id" not in upstream.headers[1]
-    assert upstream.auth == ["Bearer k", "Bearer k"]
+    assert [h.get("X-Hindsight-Bank-Id") for h in upstream.headers] == ["bank-7", None, None]
+    assert upstream.auth == ([""] * 3 if provider == "gemini" else ["Bearer k"] * 3)
 
 
-async def test_extra_headers_and_the_image_header_go_together():
+async def test_the_bank_header_and_the_image_header_go_together(monkeypatch):
+    from hindsight_api.config import clear_config_cache
+    from hindsight_api.schema_context import _current_bank_id
+
     upstream = _Upstream(reply=_SYSTEM_ONE_ANSWERS)
-    async with stub_server(upstream.handle) as base_url:
-        client = _client("typesafe", base_url, "m", vision=True)
-        assets = as_assets(client.shown([_png()]))
-        await client.ask("Sign: [[picture-1]]", _QUESTIONS, scope="decision_test", assets=assets, headers={"X-A": "1"})
+    monkeypatch.setenv("HINDSIGHT_API_RERANKER_SEND_BANK_AS_HEADER", "true")
+    clear_config_cache()
+    token = _current_bank_id.set("bank-7")
+    try:
+        async with stub_server(upstream.handle) as base_url:
+            client = _client("typesafe", base_url, "m", vision=True)
+            assets = as_assets(client.shown([_png()]))
+            await client.ask("Sign: [[picture-1]]", _QUESTIONS, scope="decision_test", assets=assets)
+    finally:
+        _current_bank_id.reset(token)
+        clear_config_cache()
 
     assert upstream.headers[0]["TypeSafe-Danger-Zone-Images"] == "true"
-    assert upstream.headers[0]["X-A"] == "1"
+    assert upstream.headers[0]["X-Hindsight-Bank-Id"] == "bank-7"
     assert list(upstream.bodies[0]["assets"]) == ["[[picture-1]]"]
 
 
@@ -345,14 +379,101 @@ async def test_a_question_looking_at_an_image_goes_alone_with_its_image():
     assert [(set(body["questions"]), header) for body, header in seen if "assets" not in body] == [({"m1", "m2"}, None)]
 
 
-async def test_openai_takes_no_images():
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+async def test_openai_and_gemini_take_no_images(provider):
     with pytest.raises(ValueError, match="no images"):
-        await _client("openai", "http://unused", "gpt").ask(
+        await _client(provider, "http://unused", "m").ask(
             "q",
             {"m0": DecisionQuestion(type="noul", instructions="img-0")},
             scope="decision_test",
             assets={"img-0": DecisionAsset(format="jpg", data_base64="aGk=")},
         )
+
+
+async def test_gemini_posts_system_one_questions_to_the_decisions_api_and_reads_its_answers():
+    """Google's Decisions API (#7396): the same question kinds keyed the same way, under ``input``,
+    instructions as one string, keyed with x-goog-api-key, not a bearer token."""
+    reply = {
+        "answers": {
+            "urgent": {"type": "noul", "noul": 0.9, "confidence": 0.9},
+            "team": {
+                "type": "choice",
+                "choice": "ops",
+                "probabilities": {"billing": 0.2, "ops": 0.8},
+                "confidence": 0.8,
+            },
+            "severity": {
+                "type": "score",
+                "score": 1.6,
+                "legend": {"0": "None", "1": "Minor", "2": "Critical"},
+                "probabilities": {"0": 0.1, "1": 0.2, "2": 0.7},
+                "confidence": 0.7,
+            },
+        },
+        "usage": {"total_input_tokens": 211, "total_tokens": 211, "total_output_tokens": 0},
+    }
+    upstream = _Upstream(reply=reply)
+    questions = {**_QUESTIONS, "pair": DecisionQuestion(type="noul", instructions={"task": "same?", "a": "x"})}
+    async with stub_server(upstream.handle) as base_url:
+        response = await _client("gemini", base_url, "gemini-decision-1").ask(
+            {"ticket": "Checkout is down"}, questions, scope="decision_test"
+        )
+
+    assert upstream.paths == ["/v1beta/decisions"]
+    assert upstream.headers[0]["x-goog-api-key"] == "k" and upstream.auth == [""]
+    body = upstream.bodies[0]
+    assert body["model"] == "gemini-decision-1"
+    assert body["input"] == '{"ticket": "Checkout is down"}'
+    assert body["questions"]["team"] == {
+        "type": "choice",
+        "instructions": "Which team?",
+        "criteria": {"billing": "Payments", "ops": None},
+    }
+    assert body["questions"]["pair"]["instructions"] == '{"task": "same?", "a": "x"}'
+    assert response.answers["urgent"].noul == 0.9
+    assert response.answers["team"].choice == "ops" and response.answers["team"].probabilities["ops"] == 0.8
+    assert response.answers["severity"].score == 1.6
+    assert response.usage.input_tokens == 211
+
+
+async def test_gemini_blocked_input_raises():
+    """A blocked input answers nothing: an empty answer map must not read as every question skipped."""
+    upstream = _Upstream(reply={"answers": {}, "prompt_feedback": {"block_reason": "safety"}})
+    async with stub_server(upstream.handle) as base_url:
+        with pytest.raises(DecisionRefusedError, match="safety"):
+            await _client("gemini", base_url, "gemini-decision-1").ask("q", _QUESTIONS, scope="decision_test")
+
+
+def test_gemini_defaults_and_borrows_the_gemini_llm_key(monkeypatch):
+    """One Google key serves both when the LLM is Gemini; an explicit decision key still wins."""
+    env = {
+        "HINDSIGHT_API_DECISION_MODEL_PROVIDER": "gemini",
+        "HINDSIGHT_API_LLM_PROVIDER": "gemini",
+        "HINDSIGHT_API_LLM_API_KEY": "llm-key",
+    }
+    reflect = _config(monkeypatch, env).decision_model_config("reflect")
+    assert (reflect.provider, reflect.model, reflect.base_url, reflect.api_key) == (
+        "gemini",
+        "gemini-decision-1",
+        "https://generativelanguage.googleapis.com",
+        "llm-key",
+    )
+    assert (
+        _config(monkeypatch, {**env, "HINDSIGHT_API_DECISION_MODEL_API_KEY": "own"})
+        .decision_model_config("recall")
+        .api_key
+        == "own"
+    )
+
+
+def test_gemini_does_not_borrow_another_providers_llm_key(monkeypatch):
+    env = {
+        "HINDSIGHT_API_DECISION_MODEL_PROVIDER": "gemini",
+        "HINDSIGHT_API_LLM_PROVIDER": "openai",
+        "HINDSIGHT_API_LLM_API_KEY": "openai-key",
+    }
+    with pytest.raises(ValueError, match="HINDSIGHT_API_DECISION_MODEL_API_KEY"):
+        _config(monkeypatch, env).decision_model_config("recall")
 
 
 async def test_cloudflare_posts_system_one_to_the_workers_ai_model_and_unwraps_the_envelope():
@@ -493,6 +614,7 @@ def test_the_default_request_ceiling_fits_a_32k_window(monkeypatch):
         "HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS=500",
         "HINDSIGHT_API_DECISION_MODEL_MAX_CONCURRENT=-1",
         "HINDSIGHT_API_DECISION_MODEL_TIMEOUT=-5",
+        "HINDSIGHT_API_DECISION_MODEL_MAX_QUESTIONS=0",
     ],
 )
 def test_a_setting_no_request_can_work_with_fails_at_startup(monkeypatch, setting):
@@ -524,7 +646,11 @@ class _Answering:
             return web.json_response({"detail": {"error_type": "max_tokens_exceeded"}}, status=400)
         if self.down in body["questions"]:
             return web.json_response({"detail": "down"}, status=503)
-        return web.json_response({"answers": {key: {"noul": 0.5} for key in body["questions"]}})
+        # Stamped like hs-decide-1-flash's serving plugin stamps every answer.
+        return web.json_response(
+            {"answers": {key: {"noul": 0.5} for key in body["questions"]}},
+            headers={PLUGIN_IDENTITY_HEADER: "hs-decide-1-flash"},
+        )
 
 
 def _splitting_client(
@@ -566,6 +692,41 @@ async def test_a_pool_over_the_question_cap_is_split():
     async with stub_server(upstream.handle) as base_url:
         await _splitting_client(base_url).ask_all("q", _nouls(MAX_QUESTIONS + 5, "x"), scope="decision_test")
     assert sorted(len(body["questions"]) for body in upstream.bodies) == [5, MAX_QUESTIONS]
+
+
+def test_the_question_cap_is_a_setting_and_clef_defaults_to_its_own(monkeypatch):
+    """Clef refuses a request of more than 64 questions (#7355); others take System One's default."""
+    assert _config(monkeypatch, _GLOBAL).decision_model_config("recall").max_questions is None
+    clef = {
+        "HINDSIGHT_API_DECISION_MODEL_PROVIDER": "cloudflare",
+        "HINDSIGHT_API_DECISION_MODEL_API_KEY": "k",
+        "HINDSIGHT_API_DECISION_MODEL_BASE_URL": "https://api.cloudflare.com/client/v4/accounts/a/ai/run",
+    }
+    assert _config(monkeypatch, clef).decision_model_config("recall").max_questions == 64
+    monkeypatch.setenv("HINDSIGHT_API_DECISION_MODEL_MAX_QUESTIONS", "32")
+    assert _config(monkeypatch, _GLOBAL).decision_model_config("recall").max_questions == 32
+
+
+@pytest.mark.parametrize("max_request_tokens", [26_000, None])
+async def test_an_endpoint_capped_at_64_questions_gets_at_most_64_a_request(max_request_tokens):
+    """A recall pool of 300 went out whole and came back 400 from Clef (#7355): split at the cap,
+    with or without a token ceiling, and every question is still answered once."""
+    upstream = _Answering()
+    async with stub_server(upstream.handle) as base_url:
+        client = DecisionModel(
+            provider="typesafe",
+            api_key="k",
+            model="clef:27b",
+            base_url=base_url,
+            timeout=5.0,
+            max_concurrent=2,
+            max_request_tokens=max_request_tokens,
+            max_questions=64,
+        )
+        answers = await client.ask_all("q", _nouls(300, "x"), scope="decision_test")
+    assert max(len(body["questions"]) for body in upstream.bodies) == 64
+    assert len(upstream.bodies) == 5
+    assert len(answers) == 300
 
 
 async def test_hindsight_sends_a_recall_pool_in_one_request():

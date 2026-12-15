@@ -1,0 +1,78 @@
+name: hindsight-hs-decide
+# Example: Hindsight with its decision model, hs-decide-1-flash, on your own GPU.
+#
+# The model runs from the hs-decide-1-flash image: vLLM with the model's serving plugin, started
+# with `hindsight-decision serve`. Don't swap it for plain `vllm serve`: vLLM then answers
+# /v1/systemone with its own built-in route, which refuses most of Hindsight's requests, and
+# Hindsight refuses its answers (it logs why).
+#
+# Embeddings and reranking use Hindsight's own open models (hs-embed-1, hs-rerank-1) inside the
+# API process. The LLM still needs a provider and key.
+#
+# Requirements on the host: an NVIDIA GPU, its driver, and the NVIDIA Container Toolkit.
+# No GPU: use Hindsight Inference (https://inference.hindsight.ai) instead; on CPU a request takes
+# minutes.
+#
+# Quick start:
+#   export HINDSIGHT_API_LLM_API_KEY=sk-xxx
+#   docker compose -f docker/docker-compose/hs-decide/docker-compose.yaml up
+
+services:
+  hs-decide:
+    image: images.hindsight.ai/hs-decide-1-flash:${HS_DECIDE_VERSION:-1127}
+    container_name: hindsight-hs-decide-model
+    # Flags after the image's entrypoint go to `vllm serve`. On an Ada or Hopper GPU (L4, L40S,
+    # H100), add "--quantization", "fp8_per_tensor": about 22% more requests a second at the same
+    # ranking quality, as measured for Hindsight Inference.
+    command: ["--api-key", "${HS_DECIDE_API_KEY:-hs-decide-local}"]
+    # vLLM's workers share tensors through /dev/shm, which Docker caps at 64 MB.
+    ipc: host
+    ports:
+      # Exposed so you can call the model directly; drop it to keep it private to Hindsight.
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  hindsight:
+    image: images.hindsight.ai/hindsight:${HINDSIGHT_VERSION:-latest}
+    stop_grace_period: 75s  # outlasts start-all.sh's 60s shutdown wait
+    container_name: hindsight-hs-decide
+    depends_on:
+      hs-decide:
+        condition: service_healthy
+    ports:
+      - "8888:8888"
+      - "9999:9999"
+    environment:
+      HINDSIGHT_API_LLM_PROVIDER: ${HINDSIGHT_API_LLM_PROVIDER:-openai}
+      HINDSIGHT_API_LLM_API_KEY: ${HINDSIGHT_API_LLM_API_KEY:-}
+
+      # The decision model, on the service above. The `hindsight` provider speaks /v1/systemone.
+      HINDSIGHT_API_DECISION_MODEL_PROVIDER: hindsight
+      HINDSIGHT_API_DECISION_MODEL_BASE_URL: http://hs-decide:8000
+      HINDSIGHT_API_DECISION_MODEL_MODEL: hs-decide-1-flash
+      HINDSIGHT_API_DECISION_MODEL_API_KEY: ${HS_DECIDE_API_KEY:-hs-decide-local}
+      # Recall ranks with the reranker below; set HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=hindsight
+      # to rank with the decision model instead (slower, and better on hard queries).
+
+      # Hindsight's open embedding and reranking models, in the API process.
+      HINDSIGHT_API_EMBEDDINGS_PROVIDER: local
+      HINDSIGHT_API_EMBEDDINGS_LOCAL_MODEL: hindsight-ai/hs-embed-1
+      HINDSIGHT_API_RERANKER_PROVIDER: local
+      HINDSIGHT_API_RERANKER_LOCAL_MODEL: hindsight-ai/hs-rerank-1
+    volumes:
+      - pg_data:/home/hindsight/.pg0
+
+volumes:
+  pg_data:

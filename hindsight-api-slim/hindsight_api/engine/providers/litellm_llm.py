@@ -27,13 +27,12 @@ from hindsight_api.engine.llm_interface import (
     ProviderContentPolicyError,
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
-from hindsight_api.engine.llm_wrapper import parse_llm_json, validate_reply
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
 from hindsight_api.engine.providers.openai_compatible_llm import (
     ProviderResponseError,
     _raise_if_generation_failed,
     _served_by,
-    _strip_code_fences,
+    parse_json_reply,
     record_retried_attempt,
     visible_token_usage,
 )
@@ -430,23 +429,13 @@ class LiteLLMLLM(LLMInterface):
                 if response_format is not None:
                     # Fences are stripped line-based by the shared helper, so a
                     # JSON value that itself contains the text "```json" is no
-                    # longer truncated mid-payload (#4819).
-                    try:
-                        json_data = json.loads(_strip_code_fences(content))
-                    except json.JSONDecodeError:
-                        if attempt < max_retries:
-                            # Prefer a clean re-roll first — a fresh generation
-                            # usually beats repairing a malformed one.
-                            raise
-                        # Retry budget spent: structural repair as a last
-                        # resort (#2547/#2544). Raises again if unrecoverable,
-                        # which the outer handler surfaces loudly.
-                        json_data = parse_llm_json(content)
-
-                    if skip_validation:
-                        result = json_data
-                    else:
-                        result = validate_reply(response_format, json_data)
+                    # longer truncated mid-payload (#4819). A small slip is
+                    # repaired before any retry (#7231); until then the repair
+                    # (#2547/#2544) waited for the retry budget to run out, so
+                    # every slip paid for a re-roll. A "length" reply was raised
+                    # above, so no cut-off body reaches the repair. Unrecoverable
+                    # JSON raises to the retry handler below.
+                    result = parse_json_reply(content, response_format, skip_validation=skip_validation)
                 else:
                     result = content
 
@@ -515,6 +504,14 @@ class LiteLLMLLM(LLMInterface):
                 last_exception = e
                 if attempt < max_retries:
                     logger.warning("LiteLLM returned invalid JSON, retrying...")
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     await asyncio.sleep(backoff)
                     continue
@@ -566,15 +563,15 @@ class LiteLLMLLM(LLMInterface):
                 # failed on its first attempt -- and a 400 mentioning a "limit" was
                 # retried (#5009).
                 if attempt < max_retries and _is_retryable(e):
-                    if isinstance(e, ProviderResponseError):
-                        record_retried_attempt(
-                            provider=self.provider,
-                            model=self.model,
-                            scope=scope,
-                            messages=messages,
-                            error=e,
-                            started=attempt_started,
-                        )
+                    # Every retried error, a 429/5xx too, not just an unusable reply (#6630).
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     await asyncio.sleep(jittered_backoff(attempt, initial_backoff, max_backoff))
                     continue
 

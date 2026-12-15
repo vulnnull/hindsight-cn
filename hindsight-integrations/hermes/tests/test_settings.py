@@ -4,6 +4,7 @@ import types
 
 from hindsight_hermes.settings import (
     _clears_min_scores,
+    _filter_by_min_scores,
     _normalize_min_scores,
     _normalize_observation_scopes,
     _normalize_string_list,
@@ -76,6 +77,18 @@ def test_clears_min_scores_rejects_a_result_that_does_not_report_the_floored_sta
     assert not _clears_min_scores(_result(reranker=0.5), {"semantic": 0.5})
     # ...but it is judged on the stages it does report.
     assert _clears_min_scores(_result(semantic=None, reranker=0.5), {"reranker": 0.1})
+
+
+def test_min_scores_drop_the_reranker_floor_when_the_server_fell_back_to_rrf():
+    # No result carries a reranker score: the server ranked by RRF and ignored the floor (#7384).
+    on_topic, weak = _result(semantic=0.8, reranker=None), _result(semantic=0.3, reranker=None)
+    assert _filter_by_min_scores([on_topic, weak], {"reranker": 0.25}) == [on_topic, weak]
+    assert _filter_by_min_scores([on_topic, weak], {"reranker": 0.25, "semantic": 0.5}) == [on_topic]
+
+
+def test_min_scores_keep_the_reranker_floor_when_any_result_was_reranked():
+    strong, low, unscored = _result(reranker=0.4), _result(reranker=0.1), _result(reranker=None)
+    assert _filter_by_min_scores([strong, low, unscored], {"reranker": 0.25}) == [strong]
 
 
 def test_clears_min_scores_keeps_a_result_with_no_scores_at_all():

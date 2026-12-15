@@ -11,6 +11,7 @@ import base64
 import io
 import json
 import logging
+import os
 import re
 import time
 from contextlib import AbstractAsyncContextManager, nullcontext
@@ -26,9 +27,8 @@ from hindsight_api.engine.llm_interface import (
     ProviderContentPolicyError,
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
-from hindsight_api.engine.llm_wrapper import parse_llm_json, validate_reply
 from hindsight_api.engine.providers.llm_debug import dump_request_on_4xx
-from hindsight_api.engine.providers.openai_compatible_llm import record_retried_attempt
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.providers.tools_via_schema import SchemaFormat
 from hindsight_api.engine.remote_retry import jittered_backoff
 from hindsight_api.engine.response_models import (
@@ -256,7 +256,14 @@ class GeminiLLM(LLMInterface):
         if not self.api_key:
             raise ValueError("Gemini provider requires api_key")
 
-        self._client = genai.Client(api_key=self.api_key)
+        # google-genai 3.x defaults the Gemini API to v1, which has no cachedContents,
+        # so every context-cache create 404s (#7472). Pin v1beta (the 2.x default)
+        # unless the user chose a version with GOOGLE_GENAI_API_VERSION. Vertex AI is
+        # unaffected: the SDK still defaults it to v1beta1.
+        http_options = None
+        if not os.environ.get("GOOGLE_GENAI_API_VERSION"):
+            http_options = genai_types.HttpOptions(api_version="v1beta")
+        self._client = genai.Client(api_key=self.api_key, http_options=http_options)
         logger.info(f"Gemini API: model={self.model}")
 
     def _apply_service_tier(self, config_kwargs: dict[str, Any]) -> None:
@@ -514,6 +521,14 @@ class GeminiLLM(LLMInterface):
 
                     if attempt < max_retries:
                         logger.warning(f"Gemini returned empty response (reason: {block_reason}), retrying...")
+                        record_retried_attempt(
+                            provider=self.provider,
+                            model=self.model,
+                            scope=scope,
+                            messages=messages,
+                            error=RuntimeError(f"Gemini returned empty response (reason: {block_reason})"),
+                            started=attempt_started,
+                        )
                         backoff = min(initial_backoff * (2**attempt), max_backoff)
                         await asyncio.sleep(backoff)
                         continue
@@ -522,13 +537,21 @@ class GeminiLLM(LLMInterface):
                             f"Gemini returned empty response after {max_retries + 1} attempts (reason: {block_reason})"
                         )
 
-                # Parse structured output if requested
+                finish_reason = None
+                if hasattr(response, "candidates") and response.candidates:
+                    if hasattr(response.candidates[0], "finish_reason"):
+                        finish_reason = str(response.candidates[0].finish_reason)
+
+                # Parse structured output if requested. A small slip is repaired rather than
+                # retried, but a reply cut at MAX_TOKENS is parsed strictly: repairing it would
+                # close its brackets and return the cut-off half as a whole reply (#7231).
                 if response_format is not None:
-                    json_data = parse_llm_json(content)
-                    if skip_validation:
-                        result = json_data
-                    else:
-                        result = validate_reply(response_format, json_data)
+                    result = parse_json_reply(
+                        content,
+                        response_format,
+                        skip_validation=skip_validation,
+                        complete=not (finish_reason and "MAX_TOKENS" in finish_reason),
+                    )
                 else:
                     result = content
 
@@ -568,11 +591,6 @@ class GeminiLLM(LLMInterface):
 
                 # Record trace span
                 from hindsight_api.tracing import get_span_recorder
-
-                finish_reason = None
-                if hasattr(response, "candidates") and response.candidates:
-                    if hasattr(response.candidates[0], "finish_reason"):
-                        finish_reason = str(response.candidates[0].finish_reason)
 
                 # Surface silent truncation. A non-empty response that stopped on
                 # MAX_TOKENS was cut off (often mid-word) yet still returns as a
@@ -635,11 +653,27 @@ class GeminiLLM(LLMInterface):
                     logger.warning("Gemini returned invalid JSON, retrying with prompt-side schema guidance...")
                     cache_active = False
                     use_schema_prompt_fallback = True
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     generation_config = _build_generation_config(cache_active)
                     await asyncio.sleep(min(initial_backoff * (2**attempt), max_backoff))
                     continue
                 if attempt < max_retries:
                     logger.warning("Gemini returned invalid JSON, retrying...")
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     backoff = min(initial_backoff * (2**attempt), max_backoff)
                     await asyncio.sleep(backoff)
                     continue
@@ -662,6 +696,14 @@ class GeminiLLM(LLMInterface):
                     if self._cache_manager is not None and cached_prefix is not None:
                         self._cache_manager.invalidate(cached_prefix)
                     cache_active = False
+                    record_retried_attempt(
+                        provider=self.provider,
+                        model=self.model,
+                        scope=scope,
+                        messages=messages,
+                        error=e,
+                        started=attempt_started,
+                    )
                     generation_config = _build_generation_config(cache_active)
                     continue
 
@@ -697,6 +739,14 @@ class GeminiLLM(LLMInterface):
                 if e.code in (429, 500, 502, 503, 504) or (e.code and e.code >= 500):
                     last_exception = e
                     if attempt < max_retries:
+                        record_retried_attempt(
+                            provider=self.provider,
+                            model=self.model,
+                            scope=scope,
+                            messages=messages,
+                            error=e,
+                            started=attempt_started,
+                        )
                         await asyncio.sleep(jittered_backoff(attempt, initial_backoff, max_backoff))
                     else:
                         logger.error(f"Gemini API error after {max_retries + 1} attempts: {str(e)}")

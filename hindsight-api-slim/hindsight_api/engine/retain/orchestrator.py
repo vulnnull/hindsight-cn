@@ -12,10 +12,10 @@ import logging
 import time
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from ...extensions.memory_defense import (
     DefenseAction,
@@ -148,7 +148,13 @@ async def _persist_facts_committed_checkpoint(
     )
 
 
-async def _persist_operation_document_id(conn: Any, table: str, operation_id: str, document_id: str) -> None:
+async def _persist_operation_document_id(
+    conn: Any,
+    table: str,
+    operation_id: str,
+    document_id: str,
+    list_key: Literal["document_ids", "appended_document_ids"] = "document_ids",
+) -> None:
     """Record a document id on an async operation for retry-safe retention.
 
     PostgreSQL can update the JSON atomically with jsonb operators. Oracle has
@@ -157,7 +163,7 @@ async def _persist_operation_document_id(conn: Any, table: str, operation_id: st
     """
     operation_uuid = uuid.UUID(operation_id)
     if conn.backend_type == "oracle":
-        await _oracle_append_operation_metadata(conn, table, operation_uuid, "document_ids", document_id)
+        await _oracle_append_operation_metadata(conn, table, operation_uuid, list_key, document_id)
         return
 
     await conn.execute(
@@ -165,11 +171,11 @@ async def _persist_operation_document_id(conn: Any, table: str, operation_id: st
         UPDATE {table}
         SET result_metadata = jsonb_set(
             COALESCE(result_metadata, '{{}}'::jsonb),
-            '{{document_ids}}',
+            '{{{list_key}}}',
             CASE
-                WHEN COALESCE(result_metadata->'document_ids', '[]'::jsonb) @> $1::jsonb
-                    THEN result_metadata->'document_ids'
-                ELSE COALESCE(result_metadata->'document_ids', '[]'::jsonb) || $1::jsonb
+                WHEN COALESCE(result_metadata->'{list_key}', '[]'::jsonb) @> $1::jsonb
+                    THEN result_metadata->'{list_key}'
+                ELSE COALESCE(result_metadata->'{list_key}', '[]'::jsonb) || $1::jsonb
             END,
             true
         ),
@@ -179,6 +185,46 @@ async def _persist_operation_document_id(conn: Any, table: str, operation_id: st
         json.dumps([document_id]),
         operation_uuid,
     )
+
+
+async def _persist_append_applied(conn: Any, operation_ids: Sequence[str], document_id: str) -> None:
+    """Record that the document's stored body now holds the text these appends added.
+
+    Must run in the transaction that writes the body: the mark is what stops an append that runs
+    again (the worker died, a later batch failed) from adding its text to a body that has it.
+    That transaction holds the document's lock, so the operation rows stay locked until it commits
+    too; the order is always document first, then operation ids sorted, so it cannot deadlock.
+
+    Postgres-held documents only. A store that owns its documents writes the body outside any SQL
+    transaction, so there is nowhere atomic to put the mark, and its appends are not covered yet.
+    """
+    for operation_id in sorted(operation_ids):
+        await _persist_operation_document_id(
+            conn, fq_table("async_operations"), operation_id, document_id, list_key="appended_document_ids"
+        )
+
+
+async def applied_append_operations(pool: Any, operation_ids: Iterable[str], document_id: str) -> set[str]:
+    """Which of these queued appends already wrote their text into the document's stored body."""
+    ids = [uuid.UUID(operation_id) for operation_id in set(operation_ids)]
+    if not ids:
+        return set()
+    async with acquire_with_retry(pool) as conn:
+        rows = await conn.fetch(
+            f"SELECT operation_id, result_metadata FROM {fq_table('async_operations')} WHERE operation_id = ANY($1)",
+            ids,
+        )
+        applied: set[str] = set()
+        for row in rows:
+            metadata = conn.parse_json(row["result_metadata"]) or {}
+            # `facts_committed_document_ids` is stamped once all batches are in, so it says the same
+            # for an operation that ran before `appended_document_ids` existed.
+            if document_id in [
+                *(metadata.get("appended_document_ids") or []),
+                *(metadata.get("facts_committed_document_ids") or []),
+            ]:
+                applied.add(str(row["operation_id"]))
+    return applied
 
 
 def utcnow():
@@ -653,7 +699,9 @@ async def _record_retain_event(
 # and only the resulting facts are wrong. Inverting it makes the safe case the
 # default — a new retain field round-trips unless someone deliberately excludes it,
 # and the single source of truth becomes what api_retain puts on the content dict.
-_RETAIN_PARAMS_NOT_REPLAYED = frozenset({"content", "document_id", "update_mode", "tags", "force_reextract"})
+_RETAIN_PARAMS_NOT_REPLAYED = frozenset(
+    {"content", "document_id", "update_mode", "tags", "force_reextract", "append_operation_id"}
+)
 
 
 def _relabel_observation_scopes(retain_params: dict[str, Any], config: "HindsightConfig") -> list | str | None:
@@ -1991,8 +2039,14 @@ async def retain_batch(
     # stored chunks as they are and re-cuts only the last one with the new text (#7212).
     append_split: _AppendSplit | None = None
     is_append = update_mode == "append" and bool(effective_doc_id) and is_first_batch
+    # The queued operations whose text this call adds, stamped in the transaction that writes the body.
+    append_operation_ids: list[str] = []
+    # An append that only finishes what an earlier run of it wrote: it adds no text.
+    append_resumes = False
 
     if is_append:
+        item_operation_ids = [item.pop("append_operation_id", None) for item in contents_dicts]
+        append_operation_ids = [op_id for op_id in item_operation_ids if op_id]
         # The base text comes from whichever store HOLDS it: the SQL `documents` row, or the
         # record of a store that owns the document store (whose SQL row, when there was one,
         # kept `original_text` NULL — reading it there silently turned the append into a replace).
@@ -2010,6 +2064,14 @@ async def retain_batch(
         # `sync_document_attachments` instead, so this stays empty there.)
         prior_filenames: dict[str, str] = base.attachment_filenames if base else {}
         first = contents_dicts[0]
+        if existing_text and append_operation_ids:
+            # Read after the body: text marked as applied is in the body just read, so it must not
+            # be added again (#7444).
+            applied = await applied_append_operations(pool, append_operation_ids, effective_doc_id)
+            contents_dicts = [
+                item for item, op_id in zip(contents_dicts, item_operation_ids, strict=True) if op_id not in applied
+            ]
+            append_resumes = not contents_dicts
         if existing_text:
             # Prepend existing text as a new content item at the beginning.
             #
@@ -2059,10 +2121,16 @@ async def retain_batch(
                 contents_dicts = [merged_item]
                 if existing_text and full_document_body is None:
                     append_split = _AppendSplit(stored_body=existing_text, tail=join_document_parts(_parts[1:]))
-            if existing_text or _merged_text is not None:
-                # Rebuild contents list to match
-                contents = _build_contents(contents_dicts, document_tags, bank_timezone(config))
-        if existing_text:
+        elif append_resumes and existing_text and full_document_body is None:
+            append_split = _AppendSplit(stored_body=existing_text, tail="")
+        if existing_text or len(contents_dicts) != len(contents):
+            # Rebuild contents list to match
+            contents = _build_contents(contents_dicts, document_tags, bank_timezone(config))
+        if append_resumes:
+            log_buffer.append(
+                f"[append] Document {effective_doc_id} already holds this append's text — finishing the earlier run"
+            )
+        elif existing_text:
             log_buffer.append(
                 f"[append] Prepended {len(existing_text):,} chars from existing document {effective_doc_id}"
             )
@@ -2182,6 +2250,7 @@ async def retain_batch(
                 document_body_hash=document_body_hash,
                 append_base_hash=append_base_hash,
                 append_split=append_split,
+                append_operation_ids=append_operation_ids,
                 attachment_loader=attachment_loader,
                 fact_filter=fact_filter,
                 vlm_config=vlm_config,
@@ -2270,6 +2339,8 @@ async def retain_batch(
             document_prefetch=document_prefetch,
             progress_callback=progress_callback,
             append_base_hash=append_base_hash,
+            append_operation_ids=append_operation_ids,
+            append_adds_text=is_append and not append_resumes,
             force_reextract=force_reextract,
             attachment_loader=attachment_loader,
             fact_filter=fact_filter,
@@ -2747,6 +2818,8 @@ async def _streaming_retain_batch(
     document_prefetch: "dict[str, dict] | asyncio.Task | None" = None,
     progress_callback: "Callable[..., Awaitable[None]] | None" = None,
     append_base_hash: str | None = None,
+    append_operation_ids: Sequence[str] = (),
+    append_adds_text: bool = False,
     force_reextract: bool = False,
     attachment_loader: "RetainAttachmentLoader | None" = None,
     fact_filter: "RetainFactFilter | None" = None,
@@ -3409,6 +3482,7 @@ async def _streaming_retain_batch(
                                 attachment_filenames=_attachment_filenames_for(contents),
                             )
                         doc_tracking_done[0] = True
+                        await _persist_append_applied(conn, append_operation_ids, effective_doc_id)
                         # Memory: combined_content has been persisted; release
                         # it now so the rest of the consumer loop doesn't pin
                         # a multi-MB string. Nothing reads it after tracking.
@@ -3628,6 +3702,7 @@ async def _streaming_retain_batch(
                             )
                             log_buffer.append(f"[streaming] Document {effective_doc_id} tracked (full content)")
                             document_cleared = True
+                        await _persist_append_applied(conn, append_operation_ids, effective_doc_id)
                     else:
                         # --- Later batches: verify we still own the document ---
                         # If another request took over (cascade-deleted our doc and
@@ -3804,8 +3879,11 @@ async def _streaming_retain_batch(
     # continues a document another sub-batch already started, so it must always do
     # its work — crash-safety for those chunks still comes from the per-chunk hash
     # recovery (existing_chunk_hashes) below.
+    #
+    # Nor may an append that brings new text: a later append can be folded into an operation that
+    # runs again, and that operation's checkpoint says nothing about it.
     facts_already_committed = False
-    if operation_id and chunk_index_offset == 0:
+    if operation_id and chunk_index_offset == 0 and not append_adds_text:
         try:
             async with acquire_with_retry(pool) as conn:
                 row = await conn.fetchrow(
@@ -3918,6 +3996,7 @@ async def _streaming_retain_batch(
                                 attachment_filenames=_attachment_filenames_for(contents),
                             )
                         doc_tracking_done[0] = True
+                        await _persist_append_applied(conn, append_operation_ids, effective_doc_id)
                         # Memory: combined_content has been persisted and won't be
                         # read again — release the per-document text now.
                         combined_content = ""
@@ -4121,6 +4200,7 @@ async def _try_delta_retain(
     document_body_hash: str | None = None,
     append_base_hash: str | None = None,
     append_split: "_AppendSplit | None" = None,
+    append_operation_ids: Sequence[str] = (),
     attachment_loader: "RetainAttachmentLoader | None" = None,
     fact_filter: "RetainFactFilter | None" = None,
     vlm_config: "LLMConfig | None" = None,
@@ -4661,6 +4741,7 @@ async def _try_delta_retain(
                             store_document_text=config.store_document_text,
                             attachment_filenames=_attachment_filenames_for(contents),
                         )
+                        await _persist_append_applied(conn, append_operation_ids, effective_doc_id)
                         # Re-store the document's bodies in the store's document store with the
                         # FULL new chunk set — put_document dedups by content hash, so unchanged chunks and
                         # text re-upload nothing; only what the delta changed moves. A no-op for Postgres.
@@ -5133,6 +5214,11 @@ async def _frozen_append_chunks(
         return None
     if not _chunk_ends_body(append.stored_body, texts[last], texts.get(last - 1)):
         return None
+    if not append.tail:
+        # The append's text is stored and extracted already: nothing to re-cut.
+        return _FrozenAppend(
+            hashes={c.chunk_index: c.content_hash or "" for c in existing_chunks}, texts=texts, old_text_indices=[]
+        )
 
     recut = list(
         _chunk_contents_for_delta(

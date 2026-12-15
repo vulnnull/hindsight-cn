@@ -1,0 +1,200 @@
+---
+title: "Happy Birthday, Hindsight: one year from zero to the most popular open source agent memory"
+description: "Hindsight is one year old. What we believe about agent memory, how the year went, and where year two is going."
+authors: [nicoloboschi]
+date: 2026-12-14T12:00
+slug: "2026/12/14/happy-birthday-hindsight"
+tags: [hindsight, agent-memory, open-source, milestone, community, deep-dive]
+hide_table_of_contents: false
+---
+
+Hindsight is one year old today.
+
+A year ago it was a small repo, a [paper](https://arxiv.org/abs/2512.12818) and one idea: an agent should learn from what happens to it. This week Hindsight became the most popular open-source agent memory, passing Mem0 to lead the category in GitHub stars with 72,809.
+
+In August, in our [20,000 stars post](/blog/2026/08/14/hindsight-20k-stars), we wrote: *"We should stay honest: Hindsight is not the most-starred project in the category."* Four months later, it is.
+
+This post is longer than our usual milestone notes. It covers the whole year: what we believe, what we built, and what we're working on next.
+
+<!-- truncate -->
+
+<div style={{position: "relative", paddingBottom: "56.25%", height: 0, margin: "1rem 0 2rem", borderRadius: "8px", overflow: "hidden"}}>
+  <iframe
+    style={{position: "absolute", top: 0, left: 0, width: "100%", height: "100%"}}
+    src="https://www.youtube.com/embed/hGbKbBjxJyQ"
+    title="Happy Birthday, Hindsight"
+    frameBorder="0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowFullScreen
+  ></iframe>
+</div>
+
+## TL;DR
+
+- In one year: 72,809 stars, over 1,000 people who opened an issue, and 81 releases.
+- Around the open-source project we built Hindsight Cloud (45,000+ users), Hindsight Enterprise with Memlake, and our own open-weight models.
+- The company changed its name: Vectorize is now Hindsight AI.
+- The ideas behind it: memory should learn, the hard work should happen once when a memory is written, the raw facts are kept and conclusions are rebuilt from them, it runs on Postgres, and our numbers are open for anyone to check.
+- Year two is Hindsight 2.0: cheaper memory built on decision models, knowledge and experience in one system, and deeper support for the agents people use every day.
+
+## Where it started
+
+Most agents forget everything when a session ends. You explain your project on Monday and explain it again on Tuesday. The usual fixes don't solve it. A bigger context window is working space that is wiped after every call. Search over documents finds what someone already wrote down, not what the agent learned while working.
+
+We wanted memory that works more like ours. Hindsight keeps three kinds of memory: facts about the world, the agent's own experiences, and observations, which are conclusions it draws from many facts over time. It does three things with them: retain (write down what matters), recall (find what fits the task right now) and reflect (reason across everything it knows).
+
+[v0.1.0](https://github.com/hindsightai/hindsight/releases/tag/v0.1.0) shipped in December 2025 with that shape, the paper alongside it, and four ways to search at once: by meaning, by keyword, through the graph of people and things, and by time. A year and 81 releases later, that shape hasn't changed.
+
+## What we believe
+
+These are the ideas behind most of the decisions we made this year.
+
+### 1. Memory should learn
+
+A memory that only stores is a log. A log is useful (we keep one), but it doesn't get better with use. Memory that learns has to pick what matters, connect it to what it already knows, notice when something changed, and draw conclusions no single conversation stated.
+
+That's why we've always said a [context window is not memory](/blog/2026/07/22/context-window-is-not-memory) and [RAG is not memory](/blog/2026/04/23/your-agent-is-not-forgetful). Both are useful, and neither one learns from what the agent did.
+
+### 2. Do the hard work once, when you write
+
+Every memory, a plain log included, has to decide what to keep, what to look up, and how to stay true when facts change. What differs is when you pay for those decisions.
+
+You can pay on every read: hand the agent the whole history and let the big model sort through it each time. Or you can pay once, at write time, on a small model, and reuse the result on every read after that. We chose the second. Last week we [measured both sides](/blog/2026/12/07/bitter-lesson-of-the-bitter-lesson). For answering questions about the past, a searchable log was as accurate as Hindsight, and we said so. The differences showed up elsewhere: after a schema change on CL Bench the log's score fell by half while ours held up better, Hindsight replied faster on DolphinBench, and on a help desk the log's cost per ticket kept growing while ours stayed flat.
+
+This is also why we built [Hindsight Models](/blog/2026/11/03/hindsight-models). Most of the work inside a memory is small judgments: is this new, is this the same person, does this replace that. A small, fast model trained for exactly those judgments can make them, and we released it with open weights.
+
+### 3. Keep the facts, rebuild the beliefs
+
+Hindsight never quietly throws away what you gave it. The raw facts are kept as they arrived. Conclusions sit one layer up, and they can always be rebuilt from the facts underneath. Removing a memory is reversible. You can always ask why the system believes something and get an answer.
+
+When people migrate to Hindsight, we tell them to [bring the facts, not the beliefs](/blog/2026/09/23/bring-facts-not-beliefs). A conclusion someone else's system reached isn't worth more than the evidence behind it.
+
+### 4. Boring infrastructure
+
+Hindsight runs on Postgres because you probably already run it, back it up and know how it fails. Most agent memory doesn't need a separate vector database ([we wrote the long version](/blog/2026/05/12/case-against-external-vector-dbs-agent-memory)), and adding one usually means one more thing to operate for no gain.
+
+When we built [Memlake](/blog/2026/10/13/memlake) for a billion memories and beyond, we said in the same post that most people don't need it, and if your banks are small, Postgres is still the right answer.
+
+### 5. Open, and checkable
+
+Hindsight is MIT licensed, free, and runs on your own hardware with open-weight models. The [Agent Memory Benchmark](/blog/2026/03/23/agent-memory-benchmark) is open too: the datasets, the judge prompts, the code. We built it so anyone can rerun our numbers instead of taking our word for them.
+
+That includes the numbers that don't favor us. In the raw-log comparison, our first run at the largest recall size beat the log by three points, and we were ready to lead with it. The repeat run came in lower, so we published both and called it a tie.
+
+### 6. Your memory is yours
+
+Memory shouldn't be locked inside one app or one model. One Hindsight bank can serve Claude Code, Codex, Cursor, OpenCode, Hermes, OpenClaw and dozens of other agents at the same time, and it stays with you when you switch tools. You can export a bank, move it, or run the whole thing yourself.
+
+### 7. The most popular, by more than stars
+
+Hindsight is the most popular open-source agent memory, and stars are only the headline. Over 1,000 different people have opened an issue, each one someone who ran Hindsight, hit something, and took the time to write it down. The repo has 9,127 forks, and the Python client is downloaded over a million times a month. Every one of those numbers points the same way.
+
+## The year, chapter by chapter
+
+![Hindsight's first year, month by month, from v0.1 to 72.8k stars](/img/blog/happy-birthday-hindsight/timeline.svg)
+
+### December 2025: the foundation
+
+[v0.1.0](https://github.com/hindsightai/hindsight/releases/tag/v0.1.0) shipped retain, recall and reflect on embedded Postgres, with no separate vector database to run, and the [paper](https://arxiv.org/abs/2512.12818) came out alongside it. Thirteen more releases followed before the end of the month. They added a local MCP server you could install in one step, `hindsight-embed` to run memory as a background service on your machine (with a ready-made agent skill), an extensions system, the first graph retriever, a standalone web UI, deleting documents from the UI, and LiteLLM, Gemini 3 Pro and GPT-5.2 support. Hindsight Cloud started with a waitlist.
+
+### January: many banks, and the learning layer begins
+
+v0.2 made isolation real: one server could hold a separate memory per user, agent or project, with MCP tools to work across them. You could pass your own entities when storing a memory, and Anthropic and LM Studio joined the providers. v0.3 added memory tags, backup and restore, multilingual content, Cohere, OpenAI embeddings with a choice of vector size, a different model for each operation, per-request token and latency metrics, and database upgrades that run offline for locked-down installs.
+
+On January 28, v0.4.0 taught Hindsight to [learn](/blog/learning-capabilities). Observations fold many facts into one conclusion. Mental models are standing answers that refresh themselves when the bank learns something new. Reflect became an agent that searches on its own, and directives let you shape how it reasons. The same release added a separate worker service for background work at scale. Seven more 0.4 releases followed that week, including OpenClaw support (then called Clawdbot), auth for MCP, and Vertex AI.
+
+### February – March: the learning layer grows
+
+Fifteen more v0.4 releases. The knowledge graph got entity resolution, entity labels, cause-and-effect links, and [conflict handling](/blog/2026/02/09/resolving-memory-conflicts) for when new facts contradict old ones. Hindsight learned to read PDFs, images and Office documents, to keep content word for word or as chunks only, to skip chunks that didn't change, and to run with no LLM at all for plain storage. Observation recall got 40x faster on large banks. You could now run Hindsight inside a Python program with no server, behind a reverse proxy, with OpenTelemetry tracing, with Supabase multi-tenancy, from a slimmer Docker image, and on MiniMax, Bedrock and an Apple Silicon reranker.
+
+The integrations wave started: Claude Code, Codex, LangGraph, CrewAI, Pydantic AI, AG2, Agno, Strands, LlamaIndex, the Vercel AI SDK, Hermes, Ollama, the [Chat SDK](/blog/2026/02/26/chat) for bots on Slack, Discord, Teams and Google Chat, a Go client and native Windows. We published the [Agent Memory Benchmark](/blog/2026/03/23/agent-memory-benchmark) with all of its code. Hindsight Cloud opened sign-ups to everyone in February, then added scoped API keys, [document upload](/blog/2026/03/09/hindsight-document-upload), multiple organizations per account, credit transfers, and [native OAuth for MCP](/blog/2026/03/30/mcp-oauth-native), so Claude Code, Cursor, Windsurf and ChatGPT connect without an API key.
+
+### April: proving it
+
+[#1 on BEAM](/blog/2026/04/02/beam-sota), the benchmark that tests memory at 10 million tokens, where you can't paste everything into the prompt. 10,000 stars [in four and a half months](/blog/2026/04/22/hindsight-10k-stars), and over 1,000 Cloud sign-ups.
+
+v0.5 made ingestion much faster with a three-phase retain pipeline, and added the [Constellation view](/blog/2026/04/16/constellation-view) of the entity graph, mental models that only re-read what's new, bank templates you can export and share, an "append" mode for documents, OpenRouter, Google embeddings and reranking, a built-in llama.cpp provider, LlamaParse, a CLI that covers every API endpoint with named profiles, and an npm package that runs the whole local server. Hermes made memory pluggable with Hindsight as a [native provider](/blog/2026/04/06/hermes-native-memory-provider), the [OpenClaw plugin 0.6](/blog/2026/04/13/openclaw-plugin-06) got a setup wizard and memory per channel, and ChatGPT and Perplexity got [long-term memory over MCP](/blog/2026/04/24/openai-perplexity-mcp-memory). New integrations: the OpenAI Agents SDK, AutoGen, Paperclip, OpenCode and Pipecat voice. The first [customer story](/blog/2026/04/13/hindsight-financial-ai-memory-customer-story) came from a fintech team running Hindsight on their own servers.
+
+### May: scaling the search layer
+
+v0.6 and v0.7 made search fast and correct at real sizes and reached the databases big companies already run: ParadeDB and PGroonga for keyword search in more languages, AlloyDB, Oracle Database as a second backend, and read replicas for recall traffic. Consolidation learned to put busy banks first, and long-running operations became cancellable. The control plane came in 8 languages. New providers: z.ai, Fireworks, ZeroEntropy, the Qwen3 reranker, and a router that falls back across LLM endpoints automatically. The Claude Code plugin learned to [share memory with subagents](/blog/2026/05/06/claude-code-subagents-shared-memory), and we wrote up [how Hindsight scales](/blog/2026/05/08/how-hindsight-scales). Integrations: Dify, n8n, SmolAgents and AWS Bedrock AgentCore. [15,000 stars](/blog/2026/05/29/hindsight-15k-stars).
+
+### June – July: built for production
+
+v0.8 was seven releases and over 230 changes about running Hindsight for real: background maintenance that keeps banks healthy on its own, progress that survives a restart, memories you can edit, retire and restore, deduplication of near-identical observations, a health check that says why the server is slow, whole-bank export and import, and lower bills from batch calls and prompt caching. It also added local embeddings with ONNX, LLM request tracing on by default, a preview of the facts a document would produce without saving them, mental models refreshed on a schedule, failover across several LLMs, an entity timeline, and constellation posters you can share. Another wave of integrations: Google ADK, Flowise, Roo Code, Vapi, Gemini Spark, GitHub Copilot, Cursor, Cline, Windsurf, Continue, Zed, Aider, OpenHands, Composio, Zapier, Obsidian, Haystack, the Microsoft Agent Framework, and the [Hermes desktop app](/blog/2026/06/22/hermes-desktop-memory-provider).
+
+The Python client passed [one million downloads](/blog/2026/06/11/one-million-downloads), three quarters of them in a single month, and per-star data showed Hindsight is the [fastest-growing open-source memory project ever](/blog/2026/06/09/fastest-growing-oss-ai-memory). On Cloud: SSO, enforced MFA, audit logs and Memory Defense, which checks what goes into a bank before it can poison it.
+
+### August: Knowledge Pages, and every coding agent
+
+v0.9 turned all of that outward. [Knowledge Pages](/blog/2026/08/13/knowledge-pages-coding-agents) are documents a bank writes about itself and keeps up to date as it learns. Hindsight Coding Agents gave ten coding agents (Claude Code, Codex, Cursor, OpenCode, Copilot and more) one shared memory from one package, and DeepSeek Harness and Prime Agent joined later in the month. Agents got [seven MCP tools](/blog/2026/08/26/knowledge-base-mcp-tools) to manage their own knowledge base, and retain's [memory use stayed flat](/blog/2026/08/27/retain-memory-budget) from a 4 MB document to a 90 MB one. You could now run the LLM on a SuperGrok or GitHub Copilot subscription, sync an Obsidian vault headlessly, and give recall an explicit time window. [Hindsight Academy](/blog/2026/08/20/hindsight-academy) launched as a free, hands-on course. [20,000 stars](/blog/2026/08/14/hindsight-20k-stars).
+
+### September: memory that sees, and the enterprise
+
+v0.10 made images and files first-class memory, cut the request path 3.2x, let you preview the exact prompt any operation will send, and let you clone, move and rename a whole bank. Later releases added signed webhooks, [Jev as a reranker](/blog/2026/09/24/adding-jev-reranker-what-we-learned), bank aliases so a bank's ID can change without downtime, and [a separate consolidation mission per scope](/blog/2026/09/30/per-scope-consolidation-strategies). [Coding Agents 0.5](/blog/2026/09/02/coding-agents-050-four-new-harnesses) brought pi, Qwen Code, Dcode and opencode 2, for sixteen agents, and TraeCode and Kimi Code followed. Hermes moved its memory providers into a [plugin catalog](/blog/2026/09/25/hindsight-hermes-plugin-catalog), and Hindsight went first. OpenClaw gave each agent its own bank, and [Meta Muse](/blog/2026/09/28/meta-muse-agent-memory) started reading Hindsight banks with no install.
+
+This is also when Hindsight Enterprise took shape. Teams running agents in production asked for the same things every time, and we [built them into Cloud](/blog/2026/09/03/hindsight-cloud-enterprise-features): single sign-on, MFA, role-based access, scoped keys, audit logs, Memory Defense, and Hindsight running in your own cloud or your own data center. [40,000 stars](/blog/2026/09/28/hindsight-40k-stars): the second 20,000 took 45 days.
+
+### October: 1.0 and Memlake
+
+[Hindsight 1.0](https://github.com/hindsightai/hindsight/releases/tag/v1.0.0): a year in production, over 30,000 users on Hindsight Cloud, first place on every dataset of the Agent Memory Benchmark, and an API we now treat as a promise. The same day, [Memlake](/blog/2026/10/13/memlake): a storage engine written in Rust that keeps memory in object storage, in a bucket you control, and serves 100 million memories at under 100ms. It's part of Hindsight Enterprise, four ways: on Hindsight Cloud, which runs entirely on it, as a dedicated instance we run for you, in your AWS or GCP account, or on-premises on your own storage. Two days later, [50,000 stars](/blog/2026/10/15/hindsight-50k-stars).
+
+OpenClaw made Hindsight its native memory provider in its 1.0. v1.1 added a change history for every document, Sign in with ChatGPT, NVIDIA NIM, keyless Anthropic auth, pages you can download as PDF or Markdown, and live requests that jump ahead of background jobs. [Nemotron 3.5 Embed](/blog/2026/10/21/nemotron-3-5-embed-in-hindsight) took the top spot on our embedding leaderboard. On Cloud, a bank's documents now [move in and out as a zip](/blog/2026/10/27/hindsight-cloud-october), and reflect shows its work. [Grok Bot](/blog/2026/10/09/grok-bot-agent-memory) and [OpenBot](/blog/2026/10/29/openbot-persistent-memory) started reading the banks your other tools wrote, and WorkBuddy and CodeBuddy joined the coding agents.
+
+### November: our own models
+
+[Hindsight Models](/blog/2026/11/03/hindsight-models): hs-decide-1-flash, a 0.8B model that makes the small judgments inside Hindsight, plus a reranker and an embedding model built for agent memory, with open weights and hosted. Memory became 2.5x cheaper and 2x faster, with better answers from six of seven LLMs, and the hosted reranker became the default. A [new checkpoint](/blog/2026/11/27/hs-decide-1-flash-1127) later in the month reads images and takes 131K-token requests. [Knowledge Banks](/blog/2026/11/24/knowledge-banks) gave agents your PDFs, images, audio and video, kept exactly as written, ranking first on LegalBench-RAG and ATM-Bench, and are now on by default.
+
+Also in November: switching embedding models without downtime, separate embedders for queries and stored text, custom LLM providers, a native Windows CLI, Knowledge Pages renamed to Pages, a bank's observations as a folder of markdown files, the Antigravity provider, the [Hermes plugin 2.0](/blog/2026/11/26/hermes-plugin-2-0-0), a Hindsight app in [OpenBot](/blog/2026/11/12/hindsight-openbot-app), and [coding agents 0.9](/blog/2026/11/30/coding-agents-090), with memory that survives a context compaction and knows which branch you're on.
+
+### December: one year
+
+On December 1, the company behind Hindsight took its name: [Vectorize is now Hindsight AI](https://hindsight.ai/blog/vectorize-is-now-hindsight-ai). We started out building data infrastructure for AI applications, and over the year almost everything we built became Hindsight, in the open-source project and in Hindsight Cloud. As the announcement put it: *"Our name should say that."* Same team, same roadmap. The repo now lives at [github.com/hindsightai](https://github.com/hindsightai), the website at [hindsight.ai](https://hindsight.ai), and Hindsight stays MIT licensed.
+
+[Wrapped 2026](/blog/2026/12/02/hindsight-wrapped-2026) played the year back for everyone's agents. [hs-date-1](/blog/2026/12/04/hs-date-1), a tiny open model that reads dates in 16 languages in about 1 ms, now powers recall, and recall shows how many facts back each observation. [Strands Stash](/blog/2026/12/01/strands-stash) gives coding agents a bank's knowledge as plain files. [Qwen4 35B A3B](/blog/2026/12/08/qwen4-35b-a3b-in-hindsight) passed 90.5% of our system evals, level with Claude Haiku 5.5, GPT-6 Luna and Gemini 3.8 Flash, at a sixth of Gemini's cost. v1.3.2 added search across mental models and faster recall. We [answered the "you don't need a memory system" argument](/blog/2026/12/07/bitter-lesson-of-the-bitter-lesson) with measurements. And this week we passed Mem0 in stars.
+
+## One year in numbers
+
+| | |
+|---|---|
+| Stars | **72,809** |
+| People who opened an issue | **1,071** |
+| Issues opened | 2,453 |
+| Forks | 9,127 |
+| Python client downloads, last 30 days | 1,179,845 |
+| TypeScript client downloads, all time | 1,296,736 |
+| Contributors | 289 |
+| Merged pull requests | 3,921 |
+| Releases | 81 |
+| Hindsight Cloud users | 45,000+ |
+| License | MIT |
+
+On average that's more than ten merged pull requests a day for a year, and a release about every four and a half days.
+
+## Year two: Hindsight 2.0
+
+We're already building it. Three focuses:
+
+1. **Memory for the models ahead.** Some of the best memory designs weren't possible a year ago, because models were too slow and too expensive to run on every write. That's changing, and decision models help further. We're rebuilding retain, recall, consolidation, reflect and Knowledge Pages around them, to use fewer LLM calls and less compute and get more right at every step.
+2. **Knowledge and experience in one memory.** Agents need what they've learned and what your team already wrote down: documents, wikis, runbooks. Knowledge Banks were the first step. 2.0 joins the two.
+3. **Deep support for the agents that matter.** General agents like Hermes and OpenClaw, and coding agents like Claude Code, Codex, OpenCode and Pi, are where memory pays off first. We're building deeper integrations, plus benchmarks that measure what memory does for them.
+
+What won't change: MIT license, runs on Postgres, open numbers.
+
+## Thank you
+
+Thank you to everyone who filed a bug with a real reproduction instead of a screenshot, sent a pull request for an integration we'd never heard of, or told us a design was wrong and turned out to be right. Several of the best parts of Hindsight exist because someone outside the team said *this is wrong*.
+
+289 people have code in Hindsight. For now we've had to pause outside pull requests: more came in than we could review well, and a pull request that waits for weeks isn't fair to the person who wrote it. Issues are open to everyone, and they're still the fastest way to change what we build next.
+
+None of it would exist without other open-source work either. [pgvector](https://github.com/pgvector/pgvector) does the search everything else builds on, and open-weight models are why you can run all of it on your own machine.
+
+If you haven't tried Hindsight yet, one command gives every coding agent on your machine one shared memory:
+
+```bash
+npx @vectorize-io/hindsight-coding-agents install all
+```
+
+Or start free on [Hindsight Cloud](https://ui.hindsight.ai). Come say hi in the [Slack community](https://hindsight.ai/slack).
+
+Happy birthday, Hindsight. See you at two.

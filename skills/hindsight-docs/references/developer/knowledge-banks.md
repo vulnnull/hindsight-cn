@@ -190,6 +190,12 @@ A knowledge bank isn't limited to text. Every passage, whatever it came from, go
 
 Which kinds of file a server takes depends on its embedder. The default, EmbeddingGemma 2, runs inside the server and reads text, images, audio and video. A text-only embedder takes text, and PDFs through their text layer. See [Configuration](./configuration.md#knowledge-banks) for the embedders and their settings.
 
+## Memory
+
+The default embedder, EmbeddingGemma 2, runs inside the server. It loads the first time a knowledge bank ingests or searches, then stays loaded: about 3.7 GB of RAM, and above 5 GB while it embeds PDF pages. That comes on top of the rest of the server, so give a server that uses knowledge banks about **8 GB**. See [Hardware](./installation.md#hardware).
+
+To keep that memory free, set `HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER` to a hosted embedder (`gemini`, `vertex`, `voyage`, `cohere`, `openai`), or to `text` to reuse the memory banks' embedder for text only.
+
 ---
 
 ## Over MCP

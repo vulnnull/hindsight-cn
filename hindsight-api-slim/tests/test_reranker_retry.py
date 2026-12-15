@@ -213,7 +213,7 @@ class TestEveryRemoteRerankerRetries:
             ),
             ("typesafe", {"reranker_typesafe_api_key": "k"}),
             ("hindsight", {"reranker_hindsight_api_key": "k"}),
-            ("alibaba", {"reranker_alibaba_api_key": "k"}),
+            ("alibaba", {"reranker_alibaba_api_key": "k", "reranker_alibaba_base_url": "https://example.invalid"}),
             ("google", {"reranker_google_project_id": "p"}),
             ("litellm", {"reranker_litellm_api_base": "https://example.invalid"}),
             ("litellm-sdk", {"reranker_litellm_sdk_api_key": "k"}),

@@ -245,7 +245,8 @@ async def test_repairable_json_is_recovered_instead_of_being_dropped():
 
     The trailing comma is what json_repair exists to fix. Before #3683 this
     provider parsed with bare json.loads and raised once the retries ran out,
-    so the facts in the response never reached the caller.
+    so the facts in the response never reached the caller. Until #7231 the repair
+    waited for the retry budget to run out; now the first reply is repaired.
     """
     llm = _llm()
     create = AsyncMock(return_value=_response(content='{"ok": true,}'))
@@ -262,6 +263,25 @@ async def test_repairable_json_is_recovered_instead_of_being_dropped():
         ).content
 
     assert result.ok is True
+    assert create.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_ollama_native_repairs_without_a_retry():
+    """#7231: the native /api/chat path repairs a slip on the first reply too."""
+    async with ollama_stub(chat_body('{"ok": true,}', done_reason="stop")) as stub:
+        with patch("hindsight_api.engine.providers.openai_compatible_llm.get_metrics_collector"):
+            result = (
+                await _ollama_llm(stub).call(
+                    messages=[{"role": "user", "content": "Return whether this worked."}],
+                    response_format=SimpleJsonResponse,
+                    max_retries=2,
+                    initial_backoff=0,
+                )
+            ).content
+
+    assert result.ok is True
+    assert len(stub.requests) == 1
 
 
 @pytest.mark.asyncio
@@ -276,8 +296,8 @@ async def test_repeated_output_does_not_cut_the_retry_budget_short():
     llm = _llm()
     create = AsyncMock(
         side_effect=[
-            _response(content='{"ok": true,}'),
-            _response(content='{"ok": true,}'),
+            _response(content="not json at all"),
+            _response(content="not json at all"),
             _response(content='{"ok": true}'),
         ]
     )
@@ -302,12 +322,14 @@ async def test_a_changed_response_still_earns_a_fresh_generation():
     """Flaky malformed output keeps its re-rolls (#3683).
 
     Output that differs each time is the case a fresh generation can actually
-    fix, so the retry ladder must run to the end of the budget.
+    fix, so the retry ladder must run to the end of the budget. Neither bad reply
+    can be saved locally: prose does not parse, and ``{"ok": `` repairs to an empty
+    string the schema rejects, which counts as unparseable too (#7231).
     """
     llm = _llm()
     create = AsyncMock(
         side_effect=[
-            _response(content='{"ok": true,}'),
+            _response(content="not json at all"),
             _response(content='{"ok": '),
             _response(content='{"ok": true}'),
         ]

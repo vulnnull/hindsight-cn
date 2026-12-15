@@ -11,33 +11,31 @@ Long-term memory for [OpenMausBot](https://github.com/milind-soni/OpenMausBot), 
 OpenMausBot is an open-source desktop app that runs a team of named Bots, scheduled routines and bot-to-bot handoffs. Each Bot keeps its own conversation and learned context, so one Bot cannot see what another worked out, and a scheduled routine starts every run from zero. Hindsight gives each Bot its own memory bank plus one shared bank for the whole team, and lets Bots read the banks your other agents (Claude Code, ChatGPT, Hermes, OpenClaw) already write to.
 
 :::tip Hindsight Cloud (recommended)
-[Sign up free](https://ui.hindsight.ai/signup). OpenMausBot connects with OAuth, so there is no API key to copy and nothing to configure.
+[Sign up free](https://ui.hindsight.ai/signup). Connecting uses OAuth — there's no API key to copy.
 :::
 
 ## Install
 
-:::info Marketplace listing in review
-Hindsight's OpenMausBot marketplace listing is still in review (its PR is open). Use the manual path below until it lands. This page will be updated when it does.
-:::
+Hindsight isn't in OpenMausBot's hosted-apps catalog — that catalog is limited to partner apps — so you add it yourself as a custom MCP server. It takes about a minute and uses the same browser sign-in.
 
-### Via the OpenMausBot marketplace (recommended)
+### Add Hindsight as a custom MCP server
 
-Open OpenMausBot's **Apps / Connect** panel, search for **Hindsight**, and click **Connect**. A browser opens Hindsight's OAuth sign-in — approve it. You are not asked for a URL or an API key: the listing is pinned to Hindsight Cloud's multi-bank address, `https://api.hindsight.ai/mcp`.
+In OpenMausBot, open **Settings → MCP** and add a server. Two ways to point it at Hindsight:
 
-Then grant the connection **per Bot** with the card's **Bot access** toggle. Connecting adds the memory tools, but a Bot only reaches them once it is enabled under Bot access — enable it for each Bot that should share the memory.
+**Multi-bank, browser sign-in (recommended)** — no API key:
 
-:::note Banks on this path
-Because the listing connects to the **multi-bank** address, Bots also get `list_banks`, `create_bank` and `get_bank_stats`, and every memory tool takes an optional `bank_id`. The skills below tell each Bot which bank to use.
-:::
+- **URL**: `https://api.hindsight.ai/mcp`
 
-### Add it manually as a custom MCP server
+OpenMausBot connects, Hindsight asks you to sign in, and a browser opens Hindsight's sign-in page — approve it. Because this is the **multi-bank** address, Bots also get `list_banks`, `create_bank` and `get_bank_stats`, and every memory tool takes an optional `bank_id`; the skills below tell each Bot which bank to use.
 
-Use this while the listing is in review, when you want one connection scoped to exactly one bank, or when you are self-hosting. In OpenMausBot's **"Connect to a URL"** custom MCP server, add:
+**Single bank, API key** — scope one connection to exactly one bank, or when self-hosting:
 
 - **URL**: `https://api.hindsight.ai/mcp/<bank>/`
 - **Header**: `Authorization: Bearer hsk_…` (a key from the [Connect page](https://ui.hindsight.ai/connect))
 
-You can also drive setup from a prompt: paste [`connect-prompt.md`](https://github.com/hindsightai/hindsight/blob/main/hindsight-integrations/openmausbot/connect-prompt.md) to any Bot. It tells the Bot to add Hindsight as a custom connector, walks it through the OAuth sign-in, and then carries the same rules the skills carry. Name the Bot first — its name becomes its bank id, so a Bot still called "OpenMausBot" is asked for a name before setup continues.
+Then enable the server **per Bot** under **Bot access** — a Bot only reaches the memory tools once it is enabled for it, so turn it on for each Bot that should share the memory.
+
+You can also drive setup from a prompt: paste [`connect-prompt.md`](https://github.com/hindsightai/hindsight/blob/main/hindsight-integrations/openmausbot/connect-prompt.md) to any Bot. It tells the Bot to add Hindsight as a custom connector, walks it through the sign-in, and then carries the same rules the skills carry. Name the Bot first — its name becomes its bank id, so a Bot still called "OpenMausBot" is asked for a name before setup continues.
 
 ## Memory Banks
 
@@ -66,7 +64,7 @@ The skills never call `delete_bank`, `clear_memories`, `invalidate_memory`, `del
 
 ## Make It Automatic
 
-Connecting the app gives Bots the memory _tools_; the skills give them the _habit_ — recall before acting, retain durable facts, carry state between routine runs, and hand work off through shared memory. Without the habit, asking a Bot to "save X" may never reach Hindsight. Pair the connection with the skills above (or the [`connect-prompt.md`](https://github.com/hindsightai/hindsight/blob/main/hindsight-integrations/openmausbot/connect-prompt.md) rules, which say the same thing) so every Bot uses Hindsight consistently rather than leaving it to chance.
+Connecting the server gives Bots the memory _tools_; the skills give them the _habit_ — recall before acting, retain durable facts, carry state between routine runs, and hand work off through shared memory. Without the habit, asking a Bot to "save X" may never reach Hindsight. Pair the connection with the skills above (or the [`connect-prompt.md`](https://github.com/hindsightai/hindsight/blob/main/hindsight-integrations/openmausbot/connect-prompt.md) rules, which say the same thing) so every Bot uses Hindsight consistently rather than leaving it to chance.
 
 ## Self-Hosted Hindsight
 

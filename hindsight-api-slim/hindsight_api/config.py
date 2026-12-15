@@ -190,6 +190,10 @@ ENV_LLM_DEFAULT_HEADERS = "HINDSIGHT_API_LLM_DEFAULT_HEADERS"
 # "openai_prompt_cache_key" sends OpenAI's prompt_cache_key field. See
 # engine/cache_affinity.py. Per-operation variants override the global one.
 ENV_LLM_CACHE_AFFINITY = "HINDSIGHT_API_LLM_CACHE_AFFINITY"
+# Extra hosts (comma-separated, exact or parent domain) treated like opencode.ai, so a
+# self-hosted gateway fronting OpenCode also gets the required x-opencode-session
+# header (#4071, #7434). Added on top of the built-in opencode.ai.
+ENV_LLM_OPENCODE_DOMAINS = "HINDSIGHT_API_LLM_OPENCODE_DOMAINS"
 # Grammar-enforced structured output. The global flag applies to every internal
 # LLM call; the per-operation variants override it for a single operation, so an
 # operator can enable strict schema where it fixes malformed/truncated JSON
@@ -745,6 +749,7 @@ ENV_RERANKER_TEI_HTTP_TIMEOUT = "HINDSIGHT_API_RERANKER_TEI_HTTP_TIMEOUT"
 ENV_RERANKER_COHERE_TIMEOUT = "HINDSIGHT_API_RERANKER_COHERE_TIMEOUT"
 ENV_RERANKER_COHERE_MAX_CONCURRENT = "HINDSIGHT_API_RERANKER_COHERE_MAX_CONCURRENT"
 ENV_RERANKER_OPENROUTER_TIMEOUT = "HINDSIGHT_API_RERANKER_OPENROUTER_TIMEOUT"
+ENV_RERANKER_OPENROUTER_EXTRA_BODY = "HINDSIGHT_API_RERANKER_OPENROUTER_EXTRA_BODY"
 ENV_RERANKER_ZEROENTROPY_TIMEOUT = "HINDSIGHT_API_RERANKER_ZEROENTROPY_TIMEOUT"
 ENV_RERANKER_SILICONFLOW_TIMEOUT = "HINDSIGHT_API_RERANKER_SILICONFLOW_TIMEOUT"
 ENV_RERANKER_ALIBABA_TIMEOUT = "HINDSIGHT_API_RERANKER_ALIBABA_TIMEOUT"
@@ -797,6 +802,8 @@ ENV_RERANKER_TYPESAFE_PRUNE_CANDIDATES = "HINDSIGHT_API_RERANKER_TYPESAFE_PRUNE_
 # Alibaba Cloud DashScope configuration (reranker only)
 ENV_RERANKER_ALIBABA_API_KEY = "HINDSIGHT_API_RERANKER_ALIBABA_API_KEY"
 ENV_RERANKER_ALIBABA_MODEL = "HINDSIGHT_API_RERANKER_ALIBABA_MODEL"
+ENV_RERANKER_ALIBABA_BASE_URL = "HINDSIGHT_API_RERANKER_ALIBABA_BASE_URL"
+ENV_RERANKER_ALIBABA_INSTRUCT = "HINDSIGHT_API_RERANKER_ALIBABA_INSTRUCT"
 
 # Google Discovery Engine reranker configuration
 ENV_RERANKER_GOOGLE_MODEL = "HINDSIGHT_API_RERANKER_GOOGLE_MODEL"
@@ -813,6 +820,7 @@ ENV_DECISION_MODEL_BASE_URL = "HINDSIGHT_API_DECISION_MODEL_BASE_URL"
 ENV_DECISION_MODEL_TIMEOUT = "HINDSIGHT_API_DECISION_MODEL_TIMEOUT"
 ENV_DECISION_MODEL_MAX_CONCURRENT = "HINDSIGHT_API_DECISION_MODEL_MAX_CONCURRENT"
 ENV_DECISION_MODEL_MAX_REQUEST_TOKENS = "HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS"
+ENV_DECISION_MODEL_MAX_QUESTIONS = "HINDSIGHT_API_DECISION_MODEL_MAX_QUESTIONS"
 ENV_DECISION_MODEL_VISION = "HINDSIGHT_API_DECISION_MODEL_VISION"
 ENV_DECISION_MODEL_TOKENIZER = "HINDSIGHT_API_DECISION_MODEL_TOKENIZER"
 ENV_RECALL_DECISION_MODEL_PRUNE = "HINDSIGHT_API_RECALL_DECISION_MODEL_PRUNE"
@@ -1780,6 +1788,9 @@ DEFAULT_RERANKER_TYPESAFE_MAX_CONCURRENT = 24
 DEFAULT_RERANKER_TYPESAFE_PRUNE_CANDIDATES = False
 
 DEFAULT_RERANKER_ALIBABA_MODEL = "qwen3-rerank"
+# Full rerank endpoint URL. A native DashScope URL (.../api/v1/services/rerank/...) switches
+# the request/response format to the native one; see DashScopeRerankClient.
+DEFAULT_RERANKER_ALIBABA_BASE_URL = "https://dashscope.aliyuncs.com/compatible-api/v1/reranks"
 
 DEFAULT_RERANKER_GOOGLE_MODEL = "semantic-ranker-default-004"
 
@@ -1798,6 +1809,8 @@ class _DecisionProviderDefaults:
     #: Most tokens one request may carry, sized for the model's window; None takes
     #: DEFAULT_DECISION_MODEL_MAX_REQUEST_TOKENS.
     max_request_tokens: int | None = None
+    #: Most questions one request may carry; None takes the System One default (700).
+    max_questions: int | None = None
     #: ``base_url`` fits each request to the window of the model serving it, so on that URL the
     #: client does not split by tokens. Any other URL (the model served on your own vLLM) does not.
     default_url_fits_requests: bool = False
@@ -1810,8 +1823,8 @@ class _DecisionProviderDefaults:
 # window of the model that serves it and merges the answers, so the whole pool goes in one request.
 # It used to split at 54k tokens there too, counted on the whole JSON body: about twice the text the
 # model reads, so pools that fit were sent as 2+ calls (#6489). The 54k still applies on a custom URL,
-# where nothing fits the request: hs-decide-1-flash has a 64k window, and the margin is for counting
-# it with o200k_base, not its own vocabulary.
+# where nothing fits the request: sized for hs-decide-1-flash's 64k window (release 1103; 1127 serves
+# 131k), with a margin for counting it with o200k_base, not its own vocabulary.
 DECISION_MODEL_PROVIDER_DEFAULTS = {
     "hindsight": _DecisionProviderDefaults(
         model="hs-decide-1-flash",
@@ -1820,13 +1833,22 @@ DECISION_MODEL_PROVIDER_DEFAULTS = {
         default_url_fits_requests=True,
     ),
     "typesafe": _DecisionProviderDefaults(model="jev-latest", base_url="https://api.typesafe.ai", tokenizer="jev"),
-    "cloudflare": _DecisionProviderDefaults(model="clef", base_url=None),
+    # Clef refuses a request of more than 64 questions ("questions must contain 1-64 fields", #7355).
+    "cloudflare": _DecisionProviderDefaults(model="clef", base_url=None, max_questions=64),
     "openai": _DecisionProviderDefaults(model="gpt-6-luna", base_url="https://api.openai.com"),
+    # Gemini's Decisions API: a 262,144-token window, less a margin for counting it with another
+    # vocabulary; up to 1,000 questions a request, so the System One default (700) already fits.
+    "gemini": _DecisionProviderDefaults(
+        model="gemini-decision-1",
+        base_url="https://generativelanguage.googleapis.com",
+        max_request_tokens=220_000,
+    ),
 }
 DECISION_MODEL_PROVIDERS = ("none", *DECISION_MODEL_PROVIDER_DEFAULTS)
-# Providers whose endpoint is System One itself (<base_url>/v1/systemone): the ones reflect's
-# decision-orchestrated mode runs on (MemoryEngine._reflect_decision_model).
-SYSTEM_ONE_DECISION_MODEL_PROVIDERS = frozenset({"hindsight", "typesafe"})
+# The providers reflect's decision-orchestrated mode and the delta page gate run on
+# (MemoryEngine._reflect_decision_model): the ones measured there. Every provider speaks the same
+# questions through DecisionModel, so this is a list of what was checked, not of what can work.
+REFLECT_DECISION_MODEL_PROVIDERS = frozenset({"hindsight", "typesafe", "gemini"})
 DEFAULT_DECISION_MODEL_PROVIDER = "none"
 DEFAULT_DECISION_MODEL_TIMEOUT = 60.0
 DEFAULT_DECISION_MODEL_MAX_CONCURRENT = 24
@@ -3335,6 +3357,8 @@ class RerankerMemberConfig:
     openrouter_model: str
     openrouter_base_url: str
     openrouter_timeout: float
+    # Merged into every rerank request body, e.g. {"provider": {"zdr": true}} for OpenRouter routing.
+    openrouter_extra_body: dict | None
     # flashrank
     flashrank_model: str
     flashrank_cache_dir: str | None
@@ -3379,6 +3403,8 @@ class RerankerMemberConfig:
     alibaba_api_key: str | None
     alibaba_model: str
     alibaba_timeout: float
+    alibaba_base_url: str
+    alibaba_instruct: str | None
     # google
     google_model: str
     google_project_id: str | None
@@ -3506,6 +3532,7 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 openrouter_model=_member_str(base, "OPENROUTER_MODEL", DEFAULT_RERANKER_OPENROUTER_MODEL),
                 openrouter_base_url=_member_str(base, "OPENROUTER_BASE_URL", DEFAULT_RERANKER_OPENROUTER_BASE_URL),
                 openrouter_timeout=_member_float(base, "OPENROUTER_TIMEOUT", DEFAULT_RERANKER_OPENROUTER_TIMEOUT),
+                openrouter_extra_body=json.loads(os.getenv(base + "OPENROUTER_EXTRA_BODY", "null")),
                 flashrank_model=_member_str(base, "FLASHRANK_MODEL", DEFAULT_RERANKER_FLASHRANK_MODEL),
                 flashrank_cache_dir=_member_opt_str(base, "FLASHRANK_CACHE_DIR"),
                 flashrank_cpu_mem_arena=_member_bool(
@@ -3551,6 +3578,8 @@ def _parse_reranker_members() -> list[RerankerMemberConfig]:
                 alibaba_api_key=_member_opt_str(base, "ALIBABA_API_KEY"),
                 alibaba_model=_member_str(base, "ALIBABA_MODEL", DEFAULT_RERANKER_ALIBABA_MODEL),
                 alibaba_timeout=_member_float(base, "ALIBABA_TIMEOUT", DEFAULT_RERANKER_ALIBABA_TIMEOUT),
+                alibaba_base_url=_member_str(base, "ALIBABA_BASE_URL", DEFAULT_RERANKER_ALIBABA_BASE_URL),
+                alibaba_instruct=_member_opt_str(base, "ALIBABA_INSTRUCT"),
                 google_model=_member_str(base, "GOOGLE_MODEL", DEFAULT_RERANKER_GOOGLE_MODEL),
                 google_project_id=_member_opt_str(base, "GOOGLE_PROJECT_ID"),
                 google_service_account_key=_member_opt_str(base, "GOOGLE_SERVICE_ACCOUNT_KEY"),
@@ -3626,6 +3655,8 @@ class DecisionModelConfig:
     max_concurrent: int
     #: None: the endpoint fits requests itself, so they are split only to stay under its body-size limit.
     max_request_tokens: int | None
+    #: Most questions one request may carry; None: the System One default (MAX_QUESTIONS).
+    max_questions: int | None = None
     #: The vocabulary ``max_request_tokens`` and the reranker's caps are counted in; None
     #: counts with HINDSIGHT_API_TOKENIZER_ENCODING.
     tokenizer: str | None = None
@@ -4066,6 +4097,8 @@ class HindsightConfig:
     reranker_alibaba_api_key: str | None
     reranker_alibaba_model: str
     reranker_alibaba_timeout: float
+    reranker_alibaba_base_url: str
+    reranker_alibaba_instruct: str | None
     reranker_google_model: str
     reranker_google_project_id: str | None
     reranker_google_service_account_key: str | None
@@ -4398,6 +4431,7 @@ class HindsightConfig:
     embeddings_gemini_batch_size: int = DEFAULT_EMBEDDINGS_GEMINI_BATCH_SIZE
     embeddings_openai_dimensions: int | None = None
     embeddings_openai_extra_body: dict | None = None
+    reranker_openrouter_extra_body: dict | None = None
     embeddings_query_prefix: str = DEFAULT_EMBEDDINGS_QUERY_PREFIX
     embeddings_passage_prefix: str = DEFAULT_EMBEDDINGS_PASSAGE_PREFIX
     embeddings_zeroentropy_api_key: str | None = None
@@ -4457,6 +4491,11 @@ class HindsightConfig:
     webhook_allowed_hosts: list[str] = field(default_factory=list)
     webhook_expose_response_body: bool = DEFAULT_WEBHOOK_EXPOSE_RESPONSE_BODY
 
+    # Extra OpenCode hosts (static, server-level): which hosts are OpenCode upstreams
+    # is a fact about the deployment's network, not a per-bank behaviour.
+    # See ENV_LLM_OPENCODE_DOMAINS and engine/cache_affinity.is_opencode_host.
+    llm_opencode_domains: list[str] = field(default_factory=list)
+
     # Headers forwarded to extensions via RequestContext.extra_headers (static,
     # server-level only — deliberately NOT per-bank configurable: a tenant must
     # not be able to widen the set of request headers its own extension code
@@ -4494,6 +4533,8 @@ class HindsightConfig:
     decision_model_max_concurrent: int = DEFAULT_DECISION_MODEL_MAX_CONCURRENT
     # None: the provider's default (DecisionModelConfig.max_request_tokens holds the resolved value).
     decision_model_max_request_tokens: int | None = None
+    # None: the provider's default (DecisionModelConfig.max_questions holds the resolved value).
+    decision_model_max_questions: int | None = None
     #: Whether the decision model is shown pictures (reflect's knowledge-bank pictures, when it
     #: asks "is this enough?"). Server-wide, for the System One providers only.
     decision_model_vision: bool = DEFAULT_DECISION_MODEL_VISION
@@ -4811,6 +4852,7 @@ class HindsightConfig:
             openrouter_model=self.reranker_openrouter_model,
             openrouter_base_url=self.reranker_openrouter_base_url,
             openrouter_timeout=self.reranker_openrouter_timeout,
+            openrouter_extra_body=self.reranker_openrouter_extra_body,
             # flashrank has no HindsightConfig fields — it is read from the env directly
             flashrank_model=os.environ.get(ENV_RERANKER_FLASHRANK_MODEL, DEFAULT_RERANKER_FLASHRANK_MODEL),
             flashrank_cache_dir=os.environ.get(ENV_RERANKER_FLASHRANK_CACHE_DIR, DEFAULT_RERANKER_FLASHRANK_CACHE_DIR),
@@ -4857,6 +4899,8 @@ class HindsightConfig:
             alibaba_api_key=self.reranker_alibaba_api_key,
             alibaba_model=self.reranker_alibaba_model,
             alibaba_timeout=self.reranker_alibaba_timeout,
+            alibaba_base_url=self.reranker_alibaba_base_url,
+            alibaba_instruct=self.reranker_alibaba_instruct,
             google_model=self.reranker_google_model,
             google_project_id=self.reranker_google_project_id,
             google_service_account_key=self.reranker_google_service_account_key,
@@ -5768,6 +5812,7 @@ class HindsightConfig:
             reranker_openrouter_timeout=float(
                 os.getenv(ENV_RERANKER_OPENROUTER_TIMEOUT, str(DEFAULT_RERANKER_OPENROUTER_TIMEOUT))
             ),
+            reranker_openrouter_extra_body=json.loads(os.getenv(ENV_RERANKER_OPENROUTER_EXTRA_BODY, "null")),
             # LiteLLM reranker (with backward-compatible fallback to shared config)
             reranker_litellm_api_base=os.getenv(ENV_RERANKER_LITELLM_API_BASE)
             or os.getenv(ENV_LITELLM_API_BASE, DEFAULT_LITELLM_API_BASE),
@@ -5835,6 +5880,8 @@ class HindsightConfig:
             reranker_alibaba_timeout=float(
                 os.getenv(ENV_RERANKER_ALIBABA_TIMEOUT, str(DEFAULT_RERANKER_ALIBABA_TIMEOUT))
             ),
+            reranker_alibaba_base_url=os.getenv(ENV_RERANKER_ALIBABA_BASE_URL) or DEFAULT_RERANKER_ALIBABA_BASE_URL,
+            reranker_alibaba_instruct=os.getenv(ENV_RERANKER_ALIBABA_INSTRUCT) or None,
             # Google Discovery Engine reranker (with fallback to LLM Vertex AI keys)
             reranker_google_model=os.getenv(ENV_RERANKER_GOOGLE_MODEL, DEFAULT_RERANKER_GOOGLE_MODEL),
             reranker_google_project_id=os.getenv(ENV_RERANKER_GOOGLE_PROJECT_ID)
@@ -5856,6 +5903,9 @@ class HindsightConfig:
                 int(max_request_tokens)
                 if (max_request_tokens := os.getenv(ENV_DECISION_MODEL_MAX_REQUEST_TOKENS))
                 else None
+            ),
+            decision_model_max_questions=(
+                int(max_questions) if (max_questions := os.getenv(ENV_DECISION_MODEL_MAX_QUESTIONS)) else None
             ),
             decision_model_tokenizer=os.getenv(ENV_DECISION_MODEL_TOKENIZER) or None,
             decision_model_vision=os.getenv(ENV_DECISION_MODEL_VISION, str(DEFAULT_DECISION_MODEL_VISION)).lower()
@@ -6556,6 +6606,9 @@ class HindsightConfig:
                 if t.strip()
             ],
             webhook_allowed_hosts=[h.strip() for h in os.getenv(ENV_WEBHOOK_ALLOWED_HOSTS, "").split(",") if h.strip()],
+            llm_opencode_domains=[
+                d.strip().lower() for d in os.getenv(ENV_LLM_OPENCODE_DOMAINS, "").split(",") if d.strip()
+            ],
             webhook_expose_response_body=_parse_boolean_env(
                 ENV_WEBHOOK_EXPOSE_RESPONSE_BODY, DEFAULT_WEBHOOK_EXPOSE_RESPONSE_BODY
             ),
@@ -6657,10 +6710,6 @@ class HindsightConfig:
             )
         if provider == "none":
             return None
-        # Hindsight's decision model is set up for consolidation, reflect and pages. Recall keeps
-        # its reranker unless the recall override names it: on recall the reranker evaluated better.
-        if provider == "hindsight" and operation == "recall" and own_provider is None:
-            return None
         defaults = DECISION_MODEL_PROVIDER_DEFAULTS[provider]
         inherits_global = provider == (self.decision_model_provider or "").lower()
 
@@ -6691,6 +6740,14 @@ class HindsightConfig:
                 f"not {max_request_tokens}"
             )
 
+        max_questions = (
+            self.decision_model_max_questions
+            if self.decision_model_max_questions is not None
+            else defaults.max_questions
+        )
+        if max_questions is not None and max_questions < 1:
+            raise ValueError(f"{ENV_DECISION_MODEL_MAX_QUESTIONS} must be at least 1, not {max_questions}")
+
         def required(value: str | None, env_setting: str) -> str:
             if not value:
                 raise ValueError(
@@ -6710,6 +6767,9 @@ class HindsightConfig:
             except ValueError as err:
                 raise ValueError(f"{ENV_DECISION_MODEL_TOKENIZER}: {err}") from err
         api_key = setting("api_key")
+        if not api_key and provider == "gemini" and self.llm_provider == "gemini":
+            # One Google key for both: the LLM's, when that is Gemini too.
+            api_key = self.llm_api_key
         if not api_key and provider == "hindsight":
             # Imported here: cloud_auth pulls in aiohttp's server, which only this provider needs.
             from .engine.providers.cloud_auth import saved_api_key
@@ -6728,6 +6788,7 @@ class HindsightConfig:
             timeout=self.decision_model_timeout,
             max_concurrent=self.decision_model_max_concurrent,
             max_request_tokens=max_request_tokens,
+            max_questions=max_questions,
             tokenizer=tokenizer,
             vision=self.decision_model_vision,
         )

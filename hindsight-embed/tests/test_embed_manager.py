@@ -842,7 +842,7 @@ def test_is_port_in_use_checks_both_loopback_families(monkeypatch):
 
 
 class _RecordingProbe:
-    """probe_get stand-in that answers 200 and records each probe's timeouts."""
+    """probe_get stand-in that answers 200 like the API and records each probe's timeouts."""
 
     def __init__(self):
         self.reads: list[float] = []
@@ -851,7 +851,7 @@ class _RecordingProbe:
     def __call__(self, url, *, read_timeout, connect_timeout=None):
         self.reads.append(read_timeout)
         self.connects.append(connect_timeout)
-        return ProbeResponse(status_code=200, text="")
+        return ProbeResponse(status_code=200, text='{"api_version": "1.3.2"}')
 
 
 def test_reclaim_probe_waits_long_enough_for_a_busy_daemon(monkeypatch):
@@ -891,7 +891,8 @@ def test_liveness_probes_stay_short(tmp_path, monkeypatch):
     assert manager.is_running("hermes") is True
     assert manager.is_ui_running("hermes", 19177) is True
 
-    assert probe.reads == [2.0, 2.0]
+    # is_running: /health, then /version; is_ui_running: one probe.
+    assert probe.reads == [2.0, 2.0, 2.0]
     assert all(c == daemon_embed_manager.PROBE_CONNECT_TIMEOUT for c in probe.connects)
 
     # An address that swallows the SYN hangs in connect, not in read, so the

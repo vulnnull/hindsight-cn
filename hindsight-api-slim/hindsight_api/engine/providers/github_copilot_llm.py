@@ -30,8 +30,7 @@ from hindsight_api.engine.llm_interface import (
     ProviderUnavailableError,
 )
 from hindsight_api.engine.llm_trace import LLMResponseUsage, stash_response_usage
-from hindsight_api.engine.llm_wrapper import validate_reply
-from hindsight_api.engine.providers.openai_compatible_llm import _strip_code_fences
+from hindsight_api.engine.providers.openai_compatible_llm import parse_json_reply, record_retried_attempt
 from hindsight_api.engine.response_models import TokenUsage
 from hindsight_api.engine.structured_output import provider_json_schema
 from hindsight_api.metrics import get_metrics_collector
@@ -556,6 +555,7 @@ class GitHubCopilotLLM(LLMInterface):
         start_time = time.perf_counter()
 
         for attempt in range(max_retries + 1):
+            attempt_started = time.perf_counter()
             try:
                 system_suffix = ""
                 if response_format is not None:
@@ -593,8 +593,15 @@ class GitHubCopilotLLM(LLMInterface):
                     )
 
                 if response_format is not None:
-                    data = json.loads(_strip_code_fences(invocation.content.strip()))
-                    result = data if skip_validation else validate_reply(response_format, data)
+                    # The turn ran to idle, so the reply is whole unless the token cap cut it
+                    # ("length", which the SDK reports when it reports anything); a small slip in a
+                    # whole reply is repaired rather than retried (#7231).
+                    result = parse_json_reply(
+                        invocation.content,
+                        response_format,
+                        skip_validation=skip_validation,
+                        complete=invocation.finish_reason != "length",
+                    )
                 else:
                     if not invocation.content:
                         raise RuntimeError("GitHub Copilot returned an empty response")
@@ -630,6 +637,14 @@ class GitHubCopilotLLM(LLMInterface):
                     attempt + 1,
                     max_retries + 1,
                     error,
+                )
+                record_retried_attempt(
+                    provider=self.provider,
+                    model=self.model,
+                    scope=scope,
+                    messages=messages,
+                    error=error,
+                    started=attempt_started,
                 )
                 await asyncio.sleep(backoff)
 

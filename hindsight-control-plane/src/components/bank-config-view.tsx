@@ -918,6 +918,10 @@ export function BankConfigView() {
             ),
           })}
         </p>
+        {/* Directives have their own endpoints, so they stay manageable here. */}
+        <div className="w-full max-w-3xl mt-6 border rounded-lg text-left">
+          <DirectivesRows bankId={bankId} />
+        </div>
       </div>
     );
   }

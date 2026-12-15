@@ -49,8 +49,8 @@ export interface MemoryProviderOptions extends ConnectionOptions {
    */
   bankId?: string | BankResolver;
   /**
-   * Query used when the turn carries no user text (image-only input, or a
-   * recall after compaction). Defaults to a broad profile query.
+   * Query used when the turn carries no user text (e.g. image-only input).
+   * Defaults to a broad profile query.
    */
   recallQuery?: string;
   /** Recall result budget. Defaults to `"mid"`. */

@@ -151,3 +151,37 @@ def test_a_refused_schema_keyword_is_not_a_refused_output_config():
     assert not _rejects_output_format(
         Exception("output_config.format.schema: For 'array' type, property 'maxItems' is not supported")
     )
+
+
+def _text_response(text: str, stop_reason: str):
+    resp = _json_response({})
+    resp.content[0].text = text
+    resp.stop_reason = stop_reason
+    return resp
+
+
+@pytest.mark.asyncio
+async def test_a_trailing_comma_is_repaired_without_a_retry():
+    """#7231: a small slip in a finished reply is repaired and validated, not paid for again."""
+    provider = _make_anthropic_provider()
+    reply = _text_response('{"action": "keep", "reason": "same",}', "end_turn")
+    provider._client.messages.create = AsyncMock(return_value=reply)
+    with patch("hindsight_api.engine.providers.anthropic_llm.get_metrics_collector"):
+        result = await provider.call(
+            messages=[{"role": "user", "content": "x"}], response_format=_Decision, max_retries=2, initial_backoff=0
+        )
+    assert result.content == _Decision(action="keep", reason="same")
+    assert provider._client.messages.create.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reply_cut_at_max_tokens_is_not_repaired():
+    """Repair would close the cut-off reply's brackets and return half of it as whole."""
+    provider = _make_anthropic_provider()
+    reply = _text_response('{"action": "keep", "reason": "sa', "max_tokens")
+    provider._client.messages.create = AsyncMock(return_value=reply)
+    with patch("hindsight_api.engine.providers.anthropic_llm.get_metrics_collector"):
+        with pytest.raises(json.JSONDecodeError):
+            await provider.call(
+                messages=[{"role": "user", "content": "x"}], response_format=_Decision, max_retries=0, initial_backoff=0
+            )

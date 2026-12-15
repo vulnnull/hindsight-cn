@@ -421,4 +421,27 @@ async def test_create_cache_times_out_and_falls_back():
     assert mgr._entries == {}
 
 
+def _gemini_client_api_version() -> str:
+    from hindsight_api.engine.providers.gemini_llm import GeminiLLM
+
+    llm = GeminiLLM(provider="gemini", api_key="fake-key", base_url="", model="gemini-2.5-flash")
+    return llm._client._api_client._http_options.api_version
+
+
+def test_gemini_client_targets_v1beta_for_context_cache(monkeypatch):
+    """google-genai 3.x defaults to v1, which has no cachedContents, so every
+    cache create 404'd (#7472). The client must target v1beta."""
+    monkeypatch.delenv("GOOGLE_GENAI_API_VERSION", raising=False)
+    assert _gemini_client_api_version() == "v1beta"
+
+
+def test_gemini_client_leaves_user_chosen_api_version_to_sdk(monkeypatch):
+    """With GOOGLE_GENAI_API_VERSION set, the SDK's own choice stands."""
+    from google import genai
+
+    monkeypatch.setenv("GOOGLE_GENAI_API_VERSION", "v1")
+    sdk_choice = genai.Client(api_key="fake-key")._api_client._http_options.api_version
+    assert _gemini_client_api_version() == sdk_choice
+
+
 # ---- Tools: cache key + create wiring -----------------------------------

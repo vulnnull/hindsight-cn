@@ -60,7 +60,7 @@ from ..config import (
     DEFAULT_STORE_DOCUMENT_TEXT,
     ENV_MODEL_INIT_TIMEOUT,
     LLM_STRATEGY_METADATA,
-    SYSTEM_ONE_DECISION_MODEL_PROVIDERS,
+    REFLECT_DECISION_MODEL_PROVIDERS,
     ConfigLike,
     HindsightConfig,
     LLMMemberConfig,
@@ -4694,6 +4694,21 @@ class MemoryEngine(MemoryEngineInterface):
                     f"retain {newer}, sent after it, already replaced the document"
                 )
                 return
+        # Present when the claim folded other queued retains for this document into this task;
+        # drives one post-retain hook per member.
+        fold_members = FoldMemberRef.list_from_payload(task_dict.get("_fold_members"))
+        if operation_id:
+            # An append knows which operation queued it, so that running the operation again does
+            # not append the same text twice (#7444).
+            item_operation_ids = (
+                [member.operation_id for member in fold_members for _ in range(member.items_count)]
+                if fold_members
+                else [operation_id] * len(contents)
+            )
+            contents = [
+                {**item, "append_operation_id": item_operation_id} if item.get("update_mode") == "append" else item
+                for item, item_operation_id in zip(contents, item_operation_ids, strict=True)
+            ]
         await self.retain_batch_async(
             bank_id=bank_id,
             contents=contents,
@@ -4701,9 +4716,7 @@ class MemoryEngine(MemoryEngineInterface):
             request_context=context,
             operation_id=operation_id,
             strategy=strategy,
-            # Present when the claim folded other queued retains for this
-            # document into this task; drives one post-retain hook per member.
-            fold_members=FoldMemberRef.list_from_payload(task_dict.get("_fold_members")),
+            fold_members=fold_members,
             outbox_callback_factory=self._build_retain_outbox_callback_factory(
                 bank_id=bank_id,
                 operation_id=operation_id,
@@ -7864,6 +7877,24 @@ class MemoryEngine(MemoryEngineInterface):
             max_attachments_per_chunk=config.retain_max_attachments_per_chunk,
         )
 
+    async def _is_applied_append(self, contents: list[RetainContentDict]) -> bool:
+        """Whether this is one queued append that an earlier run of its operation already stored.
+
+        One item only: an oversized item is always queued as an operation of its own, and the
+        worker folds queued appends only up to ``retain_batch_tokens`` (``worker/poller.py``), so a
+        fold never reaches the split below. Loosen that cap and a folded retry needs this check too.
+        """
+        from .retain import orchestrator
+
+        if len(contents) != 1:
+            return False
+        append_operation_id, document_id = contents[0].get("append_operation_id"), contents[0].get("document_id")
+        if not append_operation_id or not document_id:
+            return False
+        return bool(
+            await orchestrator.applied_append_operations(await self._get_backend(), [append_operation_id], document_id)
+        )
+
     async def _run_retain_execution(
         self,
         *,
@@ -7962,7 +7993,9 @@ class MemoryEngine(MemoryEngineInterface):
         # silently skipped for every other document in the retain.
         #
         # Postgres keeps splitting. Its writes really are per sub-batch, so the bound is real there.
-        if retain_session is None and total_tokens > tokens_per_batch:
+        # Except for an append whose text is stored already: what is left to do is read from the
+        # stored body, and slicing the item would put its text on that body again (#7444).
+        if retain_session is None and total_tokens > tokens_per_batch and not await self._is_applied_append(contents):
             # Split into smaller batches based on token count
             logger.info(
                 f"Large batch detected ({total_tokens:,} tokens from {len(contents)} items). Splitting into sub-batches of ~{tokens_per_batch:,} tokens each..."
@@ -10165,7 +10198,9 @@ class MemoryEngine(MemoryEngineInterface):
         # Log recall start with tags if present (skip if quiet mode for internal operations)
         if not _quiet:
             tags_info = f", tags={tags} ({tags_match})" if tags else ""
-            logger.info(f"[RECALL {recall_id}] Starting recall for query: {query[:50]}...{tags_info}")
+            # The query is the user's words: INFO carries only its length, DEBUG the preview (#7428).
+            logger.info(f"[RECALL {recall_id}] Starting recall, query_length={len(query)}{tags_info}")
+            logger.debug(f"[RECALL {recall_id}] query preview: {query[:50]!r}")
 
         # Create parent span for recall operation
         from ..tracing import get_tracer
@@ -10485,7 +10520,8 @@ class MemoryEngine(MemoryEngineInterface):
         log_buffer = []
         tags_info = f", tags={request.tags}, tags_match={request.tags_match}" if request.tags else ""
         log_buffer.append(
-            f"[RECALL {request.recall_id}] Query: '{request.query[:50]}...' (budget={request.thinking_budget}, max_tokens={request.max_tokens}{tags_info})"
+            f"[RECALL {request.recall_id}] query_length={len(request.query)} "
+            f"(budget={request.thinking_budget}, max_tokens={request.max_tokens}{tags_info})"
         )
 
         # Import tracing utilities
@@ -16543,17 +16579,17 @@ class MemoryEngine(MemoryEngineInterface):
         verdict. Its questions are sized to the configured window, counted in the setup's
         tokenizer (#6659); with no window (Hindsight Inference) at the Jev-sized default.
 
-        Reflect runs on the System One providers (typesafe, hindsight) only, as measured; another
+        Reflect runs on the providers it was measured on (REFLECT_DECISION_MODEL_PROVIDERS); another
         provider (cloudflare, openai) leaves reflect on agent turns.
         """
         model = self._decision_engine_for("reflect")
         if model is None:
             return None
-        if model.provider not in SYSTEM_ONE_DECISION_MODEL_PROVIDERS:
+        if model.provider not in REFLECT_DECISION_MODEL_PROVIDERS:
             if not self._reflect_decision_model_unsupported_logged:
                 self._reflect_decision_model_unsupported_logged = True
                 logger.warning(
-                    "Reflect's decision model supports only the typesafe and hindsight providers, not %r: "
+                    "Reflect's decision model supports only the hindsight, typesafe and gemini providers, not %r: "
                     "reflect keeps agent turns.",
                     model.provider,
                 )
@@ -16723,7 +16759,9 @@ class MemoryEngine(MemoryEngineInterface):
         # one bank started in the same millisecond the same id.
         reflect_id = f"{bank_id[:8]}-{int(time.time() * 1000) % 100000}-{uuid.uuid4().hex[:6]}"  # noqa: TID251
         tags_info = f", tags={tags} ({tags_match})" if tags else ""
-        logger.info(f"[REFLECT {reflect_id}] Starting agentic reflect for query: {query[:50]}...{tags_info}")
+        # The query is the user's words: INFO carries only its length, DEBUG the preview (#7428).
+        logger.info(f"[REFLECT {reflect_id}] Starting agentic reflect, query_length={len(query)}{tags_info}")
+        logger.debug(f"[REFLECT {reflect_id}] query preview: {query[:50]!r}")
 
         # Get bank profile for agent identity
         _mark("validate")
@@ -17063,7 +17101,7 @@ class MemoryEngine(MemoryEngineInterface):
                 total_time = time.perf_counter() - reflect_start
                 _mark("agent")
                 logger.error(
-                    "[REFLECT %s] Wall-clock timeout after %.1fs (limit: %ss) | %s | for query: %.50s...",
+                    "[REFLECT %s] Wall-clock timeout after %.1fs (limit: %ss) | %s | query_length=%d",
                     reflect_id,
                     total_time,
                     wall_timeout,
@@ -17071,7 +17109,7 @@ class MemoryEngine(MemoryEngineInterface):
                         f"{step}={int((at - before) * 1000)}ms"
                         for (_, before), (step, at) in zip(_timeline, _timeline[1:])
                     ),
-                    query,
+                    len(query),
                 )
                 raise TimeoutError(
                     f"Reflect operation timed out after {wall_timeout} seconds. "

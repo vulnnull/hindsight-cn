@@ -13,7 +13,7 @@ Hindsight stores memory in **banks**. This plugin uses three kinds:
 
 ## Steps
 
-1. Call `list_banks`. A successful call proves the connection is real. If it fails, tell the user to reconnect Hindsight in the Apps / Connect panel and stop. Do not guess endpoints or hostnames.
+1. Call `list_banks`. A successful call proves the connection is real. If it fails, tell the user to reconnect Hindsight under Settings → MCP and stop. Do not guess endpoints or hostnames.
 2. If this Bot still has the default name "OpenMausBot", ask the user what to call it before going further. The name becomes the bank id, so a default name would give every unnamed Bot the same bank, and renaming later strands its memory under the old id.
 3. If this Bot's bank does not exist, call `create_bank` with its `bank_id` and a `name` of "OpenMausBot: <Bot name>".
 4. If `openmausbot::shared` does not exist, call `create_bank` with `name` "OpenMausBot: shared".

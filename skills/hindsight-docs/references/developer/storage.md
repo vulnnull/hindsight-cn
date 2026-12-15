@@ -74,7 +74,7 @@ When no `HINDSIGHT_API_DATABASE_URL` is configured, Hindsight:
 - PostgreSQL 15 or later
 - pgvector 0.5.0 or later
 
-Any PostgreSQL instance that satisfies these requirements should work. If you encounter issues with a specific setup, [open a GitHub issue](https://github.com/hindsight-ai/hindsight/issues).
+Any PostgreSQL instance that satisfies these requirements should work. If you encounter issues with a specific setup, [open a GitHub issue](https://github.com/hindsightai/hindsight/issues).
 
 ### Tested Managed Services
 

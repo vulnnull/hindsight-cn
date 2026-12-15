@@ -218,7 +218,7 @@ def replace_file(src: Path, dst: Path) -> None:
             delay = min(delay * 2, _LOCK_RETRY_MAX)
 
 
-from ._http_probe import probe_get
+from ._http_probe import is_hindsight_api_version, probe_get
 
 # Configuration paths
 CONFIG_DIR = Path.home() / ".hindsight"
@@ -728,10 +728,13 @@ class ProfileManager:
             port: Port number to check.
 
         Returns:
-            True if daemon is responding.
+            True if the Hindsight API answers on the port.
         """
         response = probe_get(f"http://127.0.0.1:{port}/health", read_timeout=1.0)
-        return response is not None and response.status_code == 200
+        if response is None or response.status_code != 200:
+            return False
+        # A hindsight-worker answers /health too, but it is not a daemon (issue #7466).
+        return is_hindsight_api_version(probe_get(f"http://127.0.0.1:{port}/version", read_timeout=1.0))
 
     def _load_metadata(self) -> ProfileMetadata:
         """Load profile metadata from disk.

@@ -72,8 +72,9 @@ MAX_SHARED_CONTEXT_TOKENS = 4_000
 # The same for each candidate's text, which a pointwise question carries alone.
 MAX_MEMORY_TOKENS = 4_000
 
-# Most questions in one request. Measured on System One, ~750 single-candidate questions
-# go through and 775 come back max_tokens_exceeded, so this is kept clear of the edge.
+# Most questions in one request, by default. Measured on System One, ~750 single-candidate
+# questions go through and 775 come back max_tokens_exceeded, so this is kept clear of the edge.
+# An endpoint that takes fewer (Clef: 64) sets HINDSIGHT_API_DECISION_MODEL_MAX_QUESTIONS (#7355).
 MAX_QUESTIONS = 700
 # The default request ceiling, in tokens of the model's own vocabulary.
 MAX_REQUEST_TOKENS = 26_000
@@ -220,12 +221,14 @@ class DecisionRerank:
     ``count(text)`` and ``truncate(text, max_tokens)`` are the tokenizer of the model the
     requests go to; ``max_request_tokens`` is the most tokens one request may hold, or None when
     the endpoint fits each request to its model's window itself (Hindsight Inference): then
-    nothing is cut and requests are split only at ``MAX_QUESTIONS``.
+    nothing is cut and requests are split only at ``max_questions``, the most questions the
+    endpoint takes in one request.
     """
 
     count: Callable[[str], int]
     truncate: Callable[[str, int], str]
     max_request_tokens: int | None = MAX_REQUEST_TOKENS
+    max_questions: int = MAX_QUESTIONS
 
     def _over(self, tokens: int) -> bool:
         return self.max_request_tokens is not None and tokens > self.max_request_tokens
@@ -276,7 +279,7 @@ class DecisionRerank:
 
         Each candidate's text is capped like the query, so no single one can outgrow the window.
         ``extra_tokens(text)`` is what a candidate costs beyond its own text, given its JSON (a picture,
-        which the tokenizer does not count). At most ``MAX_QUESTIONS`` candidates a request.
+        which the tokenizer does not count). At most ``max_questions`` candidates a request.
 
         ``query_picture`` is the System One asset that holds a picture the question is asked with: the
         question is then ``{"text": query, "picture": query_picture}`` (``text`` left out when ``query`` is
@@ -305,7 +308,7 @@ class DecisionRerank:
                 doc = {**doc, "text": self.capped(doc.get("text", ""), MAX_MEMORY_TOKENS)}
             text = json.dumps({key: doc}, ensure_ascii=False)
             tokens = self.count(text + json.dumps(compare_question(key))) + (extra_tokens(text) if extra_tokens else 0)
-            if current and (len(current) >= MAX_QUESTIONS or self._over(used + tokens)):
+            if current and (len(current) >= self.max_questions or self._over(used + tokens)):
                 runs.append(current)
                 current, used = [], envelope
             current.append((slot, key, doc))
@@ -329,7 +332,7 @@ class DecisionRerank:
         ``questions`` maps each key to the question's System One JSON, so any question can
         be split, not only a :class:`RerankQuestion`. Counted on the System One body
         (``{"model", "state", "questions"}``), since that is what the endpoint counts against
-        its window. At most ``MAX_QUESTIONS`` per group. A single question over the ceiling
+        its window. At most ``max_questions`` per group. A single question over the ceiling
         still goes out alone, and fails there.
         """
         envelope = self.count(json.dumps({"model": model, "state": state, "questions": {}}))
@@ -338,7 +341,7 @@ class DecisionRerank:
         used = envelope
         for key, question in questions.items():
             tokens = self.count(json.dumps({key: question}))
-            if current and (len(current) >= MAX_QUESTIONS or self._over(used + tokens)):
+            if current and (len(current) >= self.max_questions or self._over(used + tokens)):
                 groups.append(current)
                 current, used = [], envelope
             current.append(key)

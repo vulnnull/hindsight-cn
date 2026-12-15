@@ -218,6 +218,18 @@ async def test_structured_output_recovers_json_wrapped_in_prose():
 
 
 @pytest.mark.asyncio
+async def test_a_trailing_comma_is_repaired_without_a_retry():
+    """#7231: a small slip is repaired and validated, not paid for with another CLI run."""
+    with _provider(_result_line('{"answer": "42",}')) as s:
+        result = await s.llm.call(
+            messages=[{"role": "user", "content": "q"}], response_format=_Answer, max_retries=2, initial_backoff=0
+        )
+
+    assert result.content == _Answer(answer="42")
+    assert len(s.procs) == 1
+
+
+@pytest.mark.asyncio
 async def test_unparseable_structured_output_retries_then_raises():
     with _provider(_result_line("I cannot help with that.")) as s:
         with pytest.raises(json.JSONDecodeError):

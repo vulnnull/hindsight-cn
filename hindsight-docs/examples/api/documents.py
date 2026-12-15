@@ -96,7 +96,7 @@ from hindsight_client_api import ApiClient, Configuration
 from hindsight_client_api.api import DocumentsApi
 
 async def get_document_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api_client = ApiClient(config)
     api = DocumentsApi(api_client)
 
@@ -116,7 +116,7 @@ asyncio.run(get_document_example())
 
 # [docs:document-history]
 async def document_history_example():
-    api = DocumentsApi(ApiClient(Configuration(host="http://localhost:8888")))
+    api = DocumentsApi(ApiClient(Configuration(host=HINDSIGHT_URL)))
 
     # What each retain, fact edit and consolidation did to this document, newest first
     history = await api.get_document_history(bank_id="my-bank", document_id="meeting-2024-03-15", limit=50)
@@ -136,7 +136,7 @@ from hindsight_client_api.api import DocumentsApi
 from hindsight_client_api.models import UpdateDocumentRequest
 
 async def update_document_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api_client = ApiClient(config)
     api = DocumentsApi(api_client)
 
@@ -160,14 +160,14 @@ asyncio.run(update_document_example())
 
 
 async def _set_tags(tags: list[str]) -> None:
-    api = DocumentsApi(ApiClient(Configuration(host="http://localhost:8888")))
+    api = DocumentsApi(ApiClient(Configuration(host=HINDSIGHT_URL)))
     await api.update_document(
         bank_id="my-bank", document_id="meeting-2024-03-15", update_document_request=UpdateDocumentRequest(tags=tags)
     )
 
 
 async def _current_tags() -> list[str] | None:
-    api = DocumentsApi(ApiClient(Configuration(host="http://localhost:8888")))
+    api = DocumentsApi(ApiClient(Configuration(host=HINDSIGHT_URL)))
     doc = await api.get_document(bank_id="my-bank", document_id="meeting-2024-03-15")
     return doc.tags
 
@@ -182,7 +182,7 @@ from hindsight_client_api.models import UpdateDocumentRequest
 
 
 async def update_some_tags_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api = DocumentsApi(ApiClient(config))
 
     # Add one tag and remove another; every other tag stays
@@ -205,7 +205,7 @@ from hindsight_client_api import ApiClient, Configuration
 from hindsight_client_api.api import DocumentsApi
 
 async def delete_document_example():
-    config = Configuration(host="http://localhost:8888")
+    config = Configuration(host=HINDSIGHT_URL)
     api_client = ApiClient(config)
     api = DocumentsApi(api_client)
 

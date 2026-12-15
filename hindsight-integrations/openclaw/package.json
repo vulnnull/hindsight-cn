@@ -58,6 +58,14 @@
     "@vectorize-io/hindsight-all": "^0.6.2",
     "@vectorize-io/hindsight-client": "^1.1.0"
   },
+  "peerDependencies": {
+    "openclaw": ">=2026.7.0"
+  },
+  "peerDependenciesMeta": {
+    "openclaw": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@vitest/ui": "^4.1.12",

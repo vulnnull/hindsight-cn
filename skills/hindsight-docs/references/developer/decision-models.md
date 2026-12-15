@@ -15,7 +15,7 @@ hindsight-admin cloud login     # signs in to Hindsight Cloud and saves a key
 export HINDSIGHT_API_DECISION_MODEL_PROVIDER=hindsight
 ```
 
-Instead of signing in, you can set `HINDSIGHT_API_DECISION_MODEL_API_KEY=hsk_...` with a key from Hindsight Cloud. Recall keeps its reranker; to rank recall with the decision model too, set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=hindsight`.
+Instead of signing in, you can set `HINDSIGHT_API_DECISION_MODEL_API_KEY=hsk_...` with a key from Hindsight Cloud. Recall uses it too; to keep recall on its reranker, set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=none`.
 
 The weights are open, so you can also [run it yourself](#run-it-yourself).
 ---
@@ -117,7 +117,7 @@ A decision model only ever saves LLM calls; it never becomes the only way an ope
 - **Pages** run reflect for the refresh, as before.
 - **Recall** is the exception: the decision model *is* its ranker, so a recall fails if it cannot be reached after retries — the same as with any remote reranker.
 
-Reflect and page refresh currently need the `hindsight` or `typesafe` provider; with another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it.
+Reflect and page refresh currently need the `hindsight`, `typesafe` or `gemini` provider; with another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it.
 
 Every decision-model call is recorded in the bank's model call log next to the LLM, embedding and reranker calls, so you can see what it was asked and what it answered: open a bank in the control plane and go to **LLM Requests**.
 
@@ -127,29 +127,46 @@ All three Hindsight models are open weights on [Hugging Face](https://huggingfac
 
 | Model | What it does | Size | License | Runs on |
 |---|---|---|---|---|
-| [`hindsight-ai/hs-decide-1-flash`](https://huggingface.co/hindsight-ai/hs-decide-1-flash) | Decision model | 0.8B | Apache 2.0 | vLLM, one GPU |
+| [`hindsight-ai/hs-decide-1-flash`](https://huggingface.co/hindsight-ai/hs-decide-1-flash) | Decision model | 0.8B | Apache 2.0 | vLLM (Docker image), one GPU |
 | [`hindsight-ai/hs-rerank-1`](https://huggingface.co/hindsight-ai/hs-rerank-1) | Reranker | 114M | MIT | In the API process, or Text Embeddings Inference |
 | [`hindsight-ai/hs-embed-1`](https://huggingface.co/hindsight-ai/hs-embed-1) | Embeddings | 112M | MIT | In the API process, or Text Embeddings Inference |
 
-**Decision model.** Serve it on [vLLM](https://docs.vllm.ai) with the plugin in the model's `serving/` folder, which adds the `/v1/systemone` endpoint Hindsight calls:
+**Decision model.** Run the `hs-decide-1-flash` image: vLLM with the model's serving plugin, which adds the `/v1/systemone` endpoint Hindsight calls. It needs an NVIDIA GPU and the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html):
 
 ```bash
-hf download hindsight-ai/hs-decide-1-flash --local-dir hs-decide-1-flash
-pip install vllm==0.32.0 ./hs-decide-1-flash/serving
+docker run --gpus all --ipc=host -p 8000:8000 images.hindsight.ai/hs-decide-1-flash:1127 --api-key <your key>
 ```
 
-Then start it with the launch script from the [model card](https://huggingface.co/hindsight-ai/hs-decide-1-flash#vllm), adding `--api-key`, and point the `hindsight` provider at your server:
+The tag is the model release (`1127`); flags after the image go to `vllm serve`. On an Ada or Hopper GPU (L4, L40S, H100), add `--quantization fp8_per_tensor` for about 22% more requests a second at the same quality. Without a GPU, use [Hindsight Inference](https://inference.hindsight.ai): on CPU a request takes minutes. Then point the `hindsight` provider at your server:
 
 ```bash
 export HINDSIGHT_API_DECISION_MODEL_PROVIDER=hindsight
 export HINDSIGHT_API_DECISION_MODEL_BASE_URL=http://localhost:8000
 export HINDSIGHT_API_DECISION_MODEL_MODEL=hs-decide-1-flash
-export HINDSIGHT_API_DECISION_MODEL_API_KEY=<the server's --api-key>
+export HINDSIGHT_API_DECISION_MODEL_API_KEY=<your key>
 ```
 
-As with the hosted model, recall keeps its reranker unless you also set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=hindsight`.
+As with the hosted model, recall uses it too unless you set `HINDSIGHT_API_RECALL_DECISION_MODEL_PROVIDER=none`.
 
-Your server has no gateway to fit each request to the model's window, so Hindsight splits large asks into requests of up to 54,000 tokens, sized for `hs-decide-1-flash`'s 64k window. Set `HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS` if you serve it with a smaller `--max-model-len`.
+To run Hindsight and the model together, use the [`hs-decide` Docker Compose example](https://github.com/vectorize-io/hindsight/tree/main/docker/docker-compose/hs-decide), which also uses `hs-embed-1` and `hs-rerank-1`.
+
+<details>
+<summary>Without Docker</summary>
+
+Install vLLM and the plugin from the model's `serving/` folder, and start it with the plugin's `hindsight-decision serve`:
+
+```bash
+hf download hindsight-ai/hs-decide-1-flash --revision 1127 --local-dir hs-decide-1-flash
+pip install vllm==0.34.0 ./hs-decide-1-flash/serving
+hindsight-decision serve hs-decide-1-flash --served-model-name hs-decide-1-flash --port 8000 --api-key <your key>
+```
+
+</details>
+
+> **⚠️ Don't start it with plain `vllm serve`**
+>
+vLLM loads the plugin only when `VLLM_PLUGINS` names it, which `hindsight-decision serve` and the image do for you. With plain `vllm serve`, vLLM's own `/v1/systemone` answers instead: it refuses most of Hindsight's requests ("at most 64 for this model", "at most 26 options for this model") and asks the model in a format it was not trained on. Hindsight checks every answer for the plugin's `x-hindsight-decision-*` headers and refuses one without them, with an error that names the fix, rather than use answers the model did not give. A proxy between Hindsight and the server must pass those headers through.
+Your server has no gateway to fit each request to the model's window, so Hindsight splits large asks into requests of up to 54,000 tokens. Set `HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS` if you serve it with a smaller `--max-model-len`.
 
 **Reranker and embeddings.** These are small enough to run inside the Hindsight API process, on CPU, with no extra server. They download from Hugging Face on first start:
 

@@ -23,6 +23,8 @@ import aiohttp
 # google-genai); our own calls go through aiohttp.
 import httpx  # noqa: TID251
 
+from .llm_trace import record_retried_model_attempt
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
@@ -245,6 +247,7 @@ def call_with_retry(
             )
             if delay is None:
                 raise
+            record_retried_model_attempt(exc, started)
             time.sleep(delay)
     raise RuntimeError("unreachable: retry loop exited without returning or raising")
 
@@ -269,5 +272,6 @@ async def acall_with_retry(
             )
             if delay is None:
                 raise
+            record_retried_model_attempt(exc, started)
             await asyncio.sleep(delay)
     raise RuntimeError("unreachable: retry loop exited without returning or raising")
