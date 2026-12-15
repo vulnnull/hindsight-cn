@@ -15,12 +15,14 @@ from datetime import UTC, datetime, timedelta
 import aiohttp
 import pytest
 
+from hindsight_api.config import get_config
 from hindsight_api.engine.llm_interface import ProviderContentPolicyError, ProviderRateLimitResetError
 from hindsight_api.engine.maintenance import MaintenanceLoop
 from hindsight_api.engine.memories import get_memories
 from hindsight_api.engine.memory_engine import MemoryEngine, MentalModelRefreshError
 from hindsight_api.engine.reflect import ReflectToolExecutionError
 from hindsight_api.engine.response_models import MentalModelTrigger
+from hindsight_api.worker.exceptions import DeferOperation, RetryTaskAt
 from tests.store_seed import store_write_facts
 
 # The scheduled-refresh pass scans every bank in the shared test database, and
@@ -386,9 +388,7 @@ async def test_failed_model_is_not_requeued_until_a_refresh_succeeds(
     # Fail it before it goes stale. The pass scans every bank in the shared database, so
     # one run by another test process between "stale" and "failed" would queue this
     # model for real and the zero below would read one (#6390).
-    await memory._record_mental_model_refresh_failure(
-        bank, mm_id, outcome="refresh_failed_error", failure_reason="unexpected_error", error_message="boom"
-    )
+    await memory._pause_automatic_refresh(bank, mm_id)
     await _new_fact(memory, bank)
 
     loop = MaintenanceLoop(memory)
@@ -410,6 +410,19 @@ class _ProviderStatusError(Exception):
     def __init__(self, status_code: int) -> None:
         super().__init__(f"provider answered {status_code}")
         self.status_code = status_code
+
+
+async def _run_last_attempt(memory: MemoryEngine, bank_id: str, mm_id: str) -> None:
+    """Run the refresh as the worker does on its last attempt: whatever fails now fails
+    the operation for good, so this is where a refresh that should pause does (#7456)."""
+    await memory.execute_task(
+        {
+            "type": "refresh_mental_model",
+            "bank_id": bank_id,
+            "mental_model_id": mm_id,
+            "_retry_count": get_config().worker_max_retries,
+        }
+    )
 
 
 def _reflect_tool_failure(cause: BaseException) -> ReflectToolExecutionError:
@@ -449,8 +462,9 @@ async def test_a_temporary_provider_failure_does_not_pause_automatic_refresh(
         raise error
 
     monkeypatch.setattr(memory, "refresh_mental_model", _fail)
-    with pytest.raises(type(error)):
-        await memory._handle_refresh_mental_model({"bank_id": bank, "mental_model_id": mm_id})
+    # A quota reset comes back as a deferral, the others as the error itself.
+    with pytest.raises((type(error), DeferOperation)):
+        await _run_last_attempt(memory, bank, mm_id)
     assert await memory._automatic_refresh_paused(bank, mm_id) is False
 
     _stall_worker(memory, monkeypatch)
@@ -483,8 +497,50 @@ async def test_a_failed_search_inside_the_real_refresh_pauses_only_when_permanen
 
     monkeypatch.setattr(memory, "_execute_mental_model_refresh", _fail)
     with pytest.raises(MentalModelRefreshError):
-        await memory._handle_refresh_mental_model({"bank_id": bank, "mental_model_id": mm_id})
+        await _run_last_attempt(memory, bank, mm_id)
     assert await memory._automatic_refresh_paused(bank, mm_id) is paused
+
+
+@pytest.mark.asyncio
+async def test_a_failed_attempt_with_a_retry_left_does_not_pause(memory: MemoryEngine, request_context, monkeypatch):
+    """#7456: a failed attempt paused the page before the worker had decided to retry it.
+    During the backoff an automatic submit answered "paused" although the retry was still
+    queued. The attempt is recorded, the page stays unpaused, and an automatic submit
+    joins the queued operation instead."""
+    bank = await _make_bank(memory, request_context)
+    async with memory._pool.acquire() as conn:
+        mm_id = await _insert_mm(conn, bank, refresh_cron="*/5 * * * *", last_refreshed_offset="1 day")
+    _stall_worker(memory, monkeypatch)
+    queued = await memory.submit_async_refresh_mental_model(
+        bank_id=bank, mental_model_id=mm_id, request_context=request_context
+    )
+
+    async def _fail(*args, **kwargs):
+        raise _reflect_tool_failure(_ProviderStatusError(400))
+
+    monkeypatch.setattr(memory, "_execute_mental_model_refresh", _fail)
+    task = {
+        "type": "refresh_mental_model",
+        "bank_id": bank,
+        "mental_model_id": mm_id,
+        "operation_id": queued["operation_id"],
+        "_retry_count": 0,
+    }
+    with pytest.raises(RetryTaskAt):
+        await memory.execute_task(dict(task))
+
+    assert await memory._automatic_refresh_paused(bank, mm_id) is False
+    history = await memory.get_mental_model_history(bank, mm_id, request_context=request_context)
+    assert [h["kind"] for h in history] == ["refresh_failed"]
+    during_backoff = await memory.submit_async_refresh_mental_model(
+        bank_id=bank, mental_model_id=mm_id, request_context=request_context, automatic=True, skip_if_in_flight=True
+    )
+    assert during_backoff == {"operation_id": queued["operation_id"], "deduplicated": True}
+
+    # The same failure on the last attempt fails the operation, and that pauses the page.
+    with pytest.raises(MentalModelRefreshError):
+        await memory.execute_task({**task, "_retry_count": get_config().worker_max_retries})
+    assert await memory._automatic_refresh_paused(bank, mm_id) is True
 
 
 @pytest.mark.asyncio
@@ -498,8 +554,8 @@ async def test_a_deterministic_refresh_failure_still_pauses(memory: MemoryEngine
         raise ProviderContentPolicyError("declined")
 
     monkeypatch.setattr(memory, "refresh_mental_model", _fail)
-    with pytest.raises(ProviderContentPolicyError):
-        await memory._handle_refresh_mental_model({"bank_id": bank, "mental_model_id": mm_id})
+    # Never retried, so the first attempt is the last: the worker fails it and pauses.
+    await memory.execute_task({"type": "refresh_mental_model", "bank_id": bank, "mental_model_id": mm_id})
     assert await memory._automatic_refresh_paused(bank, mm_id) is True
 
 
@@ -573,9 +629,7 @@ async def test_the_failure_is_visible_on_the_model_and_cleared_by_a_success(memo
     async with memory._pool.acquire() as conn:
         mm_id = await _insert_mm(conn, bank, refresh_cron=None, last_refreshed_offset="1 day")
 
-    await memory._record_mental_model_refresh_failure(
-        bank, mm_id, outcome="refresh_failed_error", failure_reason="unexpected_error", error_message="boom"
-    )
+    await memory._pause_automatic_refresh(bank, mm_id)
     failed = await memory.get_mental_model(bank, mm_id, request_context=request_context)
     assert failed["last_refresh_failed_at"] is not None
     listed = await memory.list_mental_models(bank, request_context=request_context)
@@ -601,9 +655,7 @@ async def test_bank_stats_count_paused_models_until_a_success(memory: MemoryEngi
         return stats["paused_mental_models"]
 
     assert await paused() == 0
-    await memory._record_mental_model_refresh_failure(
-        bank, mm_id, outcome="refresh_failed_error", failure_reason="unexpected_error", error_message="boom"
-    )
+    await memory._pause_automatic_refresh(bank, mm_id)
     assert await paused() == 1
     assert await memory._automatic_refresh_paused(bank, mm_id) is True
 

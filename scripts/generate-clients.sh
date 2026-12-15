@@ -341,6 +341,71 @@ else:
 PATCH_SCRIPT
 fi
 
+# Patch ApiClient to accept a caller-supplied rest_client (#6498).
+# The generated ApiClient always builds its own aiohttp RESTClientObject. Callers that run on
+# event loops they don't own (asyncio.run per call, short-lived worker threads) can't always
+# close it, and aiohttp logs "Unclosed client session" at ERROR when the session is dropped.
+# Letting them pass their own transport (e.g. httpx-backed) fixes that without moving the
+# generator off aiohttp, which we chose for speed (#4318). The library closes only the
+# rest client it created; a caller's client stays the caller's to close.
+echo "Patching api_client.py to accept a caller-supplied rest_client..."
+python3 << PATCH_API_CLIENT_SCRIPT
+api_client_file = "$PYTHON_CLIENT_DIR/hindsight_client_api/api_client.py"
+
+with open(api_client_file, 'r') as f:
+    content = f.read()
+
+replacements = [
+    (
+        '''    :param cookie: a cookie to include in the header when making calls
+        to the API
+    """''',
+        '''    :param cookie: a cookie to include in the header when making calls
+        to the API
+    :param rest_client: optional transport to send requests with, instead of
+        the built-in aiohttp \`\`rest.RESTClientObject\`\`. It must provide
+        \`\`async request(method, url, headers=None, body=None, post_params=None,
+        _request_timeout=None)\`\` returning an object shaped like
+        \`\`rest.RESTResponse\`\` (\`\`status\`\`, \`\`reason\`\`, \`\`data\`\`, \`\`async read()\`\`,
+        \`\`getheader(name, default=None)\`\`, \`\`getheaders()\`\`), and
+        \`\`async close()\`\`. A client passed here belongs to the caller:
+        \`\`close()\`\` and \`\`async with\`\` do not close it. The built-in client,
+        created when this is omitted, is closed as before.
+    """''',
+    ),
+    (
+        '''        header_value=None,
+        cookie=None
+    ) -> None:''',
+        '''        header_value=None,
+        cookie=None,
+        rest_client=None,
+    ) -> None:''',
+    ),
+    (
+        '''        self.rest_client = rest.RESTClientObject(configuration)''',
+        '''        # Close only what we created: a caller's rest_client is theirs to close (#6498).
+        self._owns_rest_client = rest_client is None
+        self.rest_client = rest_client if rest_client is not None else rest.RESTClientObject(configuration)''',
+    ),
+    (
+        '''    async def close(self):
+        await self.rest_client.close()''',
+        '''    async def close(self):
+        if self._owns_rest_client:
+            await self.rest_client.close()''',
+    ),
+]
+for old, new in replacements:
+    if content.count(old) != 1:
+        raise SystemExit(f"Could not find expected pattern in api_client.py: {old[:60]!r}")
+    content = content.replace(old, new)
+
+with open(api_client_file, 'w') as f:
+    f.write(content)
+print("  ✓ api_client.py patched successfully")
+PATCH_API_CLIENT_SCRIPT
+
 # Patch content models in Python SDK to support deserializing and serializing block dicts
 echo "Patching content models in Python client..."
 python3 << PATCH_CONTENT_SCRIPT
@@ -632,7 +697,8 @@ else
         --package-name hindsight \
         --git-user-id vectorize-io \
         --git-repo-id hindsight/hindsight-clients/go \
-        --global-property apiDocs=false,apiTests=false,modelDocs=false,modelTests=false
+        --global-property apiDocs=false,apiTests=false,modelDocs=false,modelTests=false \
+        --additional-properties useOneOfDiscriminatorLookup=true
 
     # Remove OpenAPI Generator boilerplate files
     echo "Removing boilerplate files..."
@@ -709,6 +775,14 @@ else
                 s/^\treturn nil, nil \/\/ no data in ((?:any|one)Of) schemas/\tif src.Raw != nil {\n\t\treturn *src.Raw, nil\n\t}\n\n\treturn nil, nil \/\/ no data in $1 schemas/m;
                 s/\t"fmt"\n// unless /fmt\./;
             }' "$f"
+    done
+    # A union read by its discriminator (useOneOfDiscriminatorLookup, e.g. a session turn by role)
+    # never calls the validator its template still imports, and Go refuses an unused import.
+    for f in model_*.go; do
+        [ -e "$f" ] || continue
+        if grep -q '"gopkg.in/validator.v2"' "$f" && ! grep -q 'validator\.[A-Z]' "$f"; then
+            perl -0pi -e 's/\t"gopkg\.in\/validator\.v2"\n//' "$f"
+        fi
     done
     # Fail loudly if a generator upgrade changed the code these patterns expect.
     if grep -lE 'is not a valid \w+", value\)|data failed to match schemas' model_*.go; then

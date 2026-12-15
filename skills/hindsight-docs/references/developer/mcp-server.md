@@ -130,9 +130,9 @@ A bank can carry its own MCP server instructions in its `mcp_server_instructions
 MCP clients that read tool annotations also receive safety hints from the built-in tools:
 
 - Read-only operations such as `recall`, `reflect`, `list_*`, and `get_*` are marked with `readOnlyHint: true`.
-- Delete, clear, and invalidate operations are marked with `destructiveHint: true`.
+- Delete, clear, and invalidate operations are marked with `destructiveHint: true`, and so is `update_document`: `tags: []` clears every tag, and a tag or scope change deletes the observations it moves.
 - `openWorldHint` is `false` for the built-in tools because Hindsight operates on its configured memory store rather than the open internet.
-- Write operations such as `retain`, `create_*`, `update_*`, `refresh_mental_model`, and `cancel_operation` are not marked destructive.
+- Other write operations such as `retain`, `create_*`, `update_*`, `refresh_mental_model`, and `cancel_operation` are not marked destructive.
 
 ---
 
@@ -150,6 +150,7 @@ Store information to long-term memory.
 | `tags` | list[string] | No | Tags for organizing and filtering this memory |
 | `metadata` | object | No | Key-value metadata to attach (e.g., `{"source": "slack"}`) |
 | `document_id` | string | No | Associate this memory with an existing document |
+| `observation_scopes` | string or list[list[string]] | No | How this memory's observations are grouped during consolidation: `per_tag`, `combined`, `all_combinations`, `shared`, or a list of tag lists (e.g. `[["project:alpha"]]` to consolidate by project while keeping per-session tags on the facts). Default: the bank's `default_observation_scopes` |
 
 **Example:**
 ```json
@@ -183,6 +184,7 @@ Store information to long-term memory and wait for completion. Unlike [`retain`]
 | `tags` | list[string] | No | Tags for organizing and filtering this memory |
 | `metadata` | object | No | Key-value metadata to attach (e.g., `{"source": "slack"}`) |
 | `document_id` | string | No | Associate this memory with an existing document |
+| `observation_scopes` | string or list[list[string]] | No | How this memory's observations are grouped during consolidation: `per_tag`, `combined`, `all_combinations`, `shared`, or a list of tag lists (e.g. `[["project:alpha"]]` to consolidate by project while keeping per-session tags on the facts). Default: the bank's `default_observation_scopes` |
 
 **Example:**
 ```json
@@ -251,6 +253,8 @@ Facts from the same document usually share one `context`. To keep the response s
 ```
 
 The text is never changed, only identical strings are merged, and a result without a `context` has no `context_ref`. The HTTP recall API still returns `context` on each result.
+
+`occurred_start`, `occurred_end` and `mentioned_at` are shown in the bank's `default_timezone`, with the offset kept explicit (e.g. `2026-07-31T00:00:00+09:00`), so the agent reads local days directly. The HTTP recall API still returns them in UTC.
 
 **When to use:**
 - Start of conversation to recall relevant context
@@ -595,6 +599,20 @@ Retrieve a specific document by ID, including its metadata.
 
 ---
 
+### update_document
+
+Change a document's tags or observation scopes without re-processing its content. Give at least one field; any field left out stays as it is. The new tags reach every memory of the document, and memories whose observation scopes change are re-consolidated.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `document_id` | string | Yes | The ID of the document to update |
+| `tags` | list[string] | No | The complete new tag set. It replaces the document's tags; `[]` clears them all. Cannot be combined with `add_tags`/`remove_tags` |
+| `add_tags` | list[string] | No | Tags to add, keeping the ones the document has |
+| `remove_tags` | list[string] | No | Tags to remove, keeping the rest (applied before `add_tags`) |
+| `observation_scopes` | string or list[list[string]] | No | New observation scoping, with the values `retain` accepts |
+
+---
+
 ### delete_document
 
 Delete a document and all memories linked to it.
@@ -800,6 +818,47 @@ Exporting pages is deliberately not an MCP tool — it returns the whole
 bank as a single markdown bundle. Use the HTTP endpoint
 `GET /v1/default/banks/{bank_id}/pages/export` instead.
 :::
+
+---
+
+### list_sessions
+
+List the bank's [sessions](./api/sessions.md) (conversations an agent streamed in), most recently active first.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `start_date` | string | No | Only sessions active from this time on (ISO 8601) |
+| `end_date` | string | No | Only sessions active before this time (ISO 8601) |
+| `cursor` | string | No | The `next_cursor` of the previous page |
+| `limit` | integer | No | Maximum sessions, at most 50 (default: 50) |
+
+---
+
+### search_sessions
+
+Search what was said in the bank's sessions: the turns whose words match, best first (BM25), each with the words around the match.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | Yes | The words to find |
+| `session_ids` | array | No | Only these sessions |
+| `start_date` | string | No | Only turns from this time on (ISO 8601) |
+| `end_date` | string | No | Only turns before this time (ISO 8601) |
+| `role` | string | No | `user` or `assistant`: only what that side said |
+| `limit` | integer | No | Maximum hits, at most 25 (default: 25) |
+
+---
+
+### get_session
+
+Read a session's turns in order, with each tool's output. One call carries at most 32768 characters of text: a long turn is cut and marked `truncated` (each turn keeps at least 256 characters). Read on from the last `seq` + 1 while `more` is true.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `session_id` | string | Yes | The session |
+| `from_seq` | integer | No | The first turn (default: 1) |
+| `to_seq` | integer | No | The last turn |
+| `limit` | integer | No | Maximum turns, at most 60 (default: 60) |
 
 ---
 

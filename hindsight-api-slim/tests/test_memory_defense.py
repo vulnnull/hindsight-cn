@@ -1072,6 +1072,56 @@ async def test_scrubs_secrets_from_oversized_chunked_input(api_client) -> None:
     assert ssn not in original_text, "oversized document.original_text leaked SSN"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", ["text", "json"])
+@pytest.mark.parametrize("batch_tokens", [None, "300"], ids=["unsplit", "split"])
+async def test_append_under_redaction_keeps_the_stored_body(api_client, monkeypatch, shape, batch_tokens) -> None:
+    """An append redacts only what it adds, whether or not it has to be split (#7269).
+
+    The stored document was written before the policy, so it holds a token-shaped value. The split
+    path used to redact the whole predicted body — stored part included — so the body no longer
+    extended the stored one, the append guard refused it, and the new content was lost.
+    """
+    # The autouse config-cache reset makes this env var reach the retain.
+    if batch_tokens is not None:
+        monkeypatch.setenv("HINDSIGHT_API_RETAIN_BATCH_TOKENS", batch_tokens)
+
+    # Unique per run: a rerun on the same database must start without the policy.
+    bank = f"md-append-{uuid.uuid4().hex[:8]}"
+    doc_id = "append-under-redaction"
+    old_secret = "ghp_" + "O" * 36
+    new_secret = "xoxb-" + "N" * 20
+    padding = "The quick brown fox jumps over the lazy dog. " * 100
+
+    def _part(texts: list[str]) -> str:
+        if shape == "json":
+            return json.dumps([{"role": "user", "content": t} for t in texts])
+        return "\n".join(texts)
+
+    await api_client.put(f"/v1/default/banks/{bank}", json={})
+    r = await api_client.post(
+        f"/v1/default/banks/{bank}/memories",
+        json={"items": [{"content": _part([f"old token {old_secret}"]), "document_id": doc_id}]},
+    )
+    assert r.status_code == 200, r.text
+
+    await _set_policy(api_client, bank, _REDACT_POLICY)
+    tail = _part([f"new token {new_secret}", padding, padding])
+    r = await api_client.post(
+        f"/v1/default/banks/{bank}/memories",
+        json={"items": [{"content": tail, "document_id": doc_id, "update_mode": "append"}]},
+    )
+    assert r.status_code == 200, r.text
+
+    r = await api_client.get(f"/v1/default/banks/{bank}/documents/{doc_id}")
+    assert r.status_code == 200, r.text
+    original_text = r.json()["original_text"]
+    assert old_secret in original_text, "the stored part of the document was rewritten"
+    assert new_secret not in original_text, "the appended part leaked the new token"
+    assert "[REDACTED:slack_token]" in original_text
+    assert original_text.count("The quick brown fox") == 200, "the appended content was lost"
+
+
 # ---------------------------------------------------------------------------
 # redact_document_body: the oversized-item scrubber, in isolation
 # ---------------------------------------------------------------------------
@@ -1211,3 +1261,26 @@ def test_redact_document_body_honours_exclude() -> None:
 
     policy = {"enabled": True, "rules": [{"on": "sensitive_data", "action": "redact", "exclude": ["credit_card"]}]}
     assert redact_document_body(_LUHN_ID, _defense_config(policy)) == _LUHN_ID
+
+
+@pytest.mark.parametrize(
+    "stored,tail",
+    [
+        ("old token ghp_" + "O" * 36, "new token xoxb-" + "N" * 20),
+        (
+            json.dumps([{"content": "old token ghp_" + "O" * 36}]),
+            json.dumps([{"content": "new token xoxb-" + "N" * 20}]),
+        ),
+    ],
+    ids=["text", "json"],
+)
+def test_screening_an_append_redacts_only_the_tail(stored: str, tail: str) -> None:
+    """The split path's body for an append must still extend the stored one (#7269)."""
+    from hindsight_api.engine.memory_engine import _screen_document_body
+    from hindsight_api.engine.retain.orchestrator import assert_append_extends_stored_body
+
+    screened = _screen_document_body(tail, _defense_config(_REDACT_POLICY["memory_defense"]), append_base=stored)
+    assert "ghp_" + "O" * 36 in screened.text
+    assert "xoxb-" not in screened.text
+    assert "[REDACTED:slack_token]" in screened.text
+    assert_append_extends_stored_body(stored, screened.text, document_id="d")

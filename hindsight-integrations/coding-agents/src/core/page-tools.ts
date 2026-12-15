@@ -112,6 +112,63 @@ function guarded(fn: (args: any) => Promise<unknown>): (args: any) => Promise<To
   };
 }
 
+/** How a live session's agent credits what it asked memory for. */
+const LIVE_CREDIT =
+  'When the answer changes what you do, say so in your reply: "> 🧠 **From Hindsight memory** — <what it told you>".';
+
+/**
+ * A live session's tools: two reads, so the agent can ask when it knows what it is missing. Live
+ * mode had none (2026-10-21): memory reached the agent only as the watcher's thoughts, which guess
+ * what the agent needs. On 2026-12-09 a user told an agent "why don't you ask hindsight": it found no
+ * tool and spent about 20 calls trying to reach the API by hand, then gave up. Observations only, as
+ * the watcher's checks read: no pages, no writes.
+ */
+export function buildLiveTools(
+  client: HindsightClient,
+  opts: {
+    reflectTimeoutMs?: number;
+    recallTimeoutMs?: number;
+    reflectBudget?: "low" | "mid" | "high";
+  } = {}
+): ToolSpec[] {
+  return [
+    {
+      name: "hindsight_recall",
+      description:
+        "Search this project's memory (what past sessions and commits established) and get back the " +
+        "matching memories as short separate facts, in about a second. Sparse: each fact stands " +
+        "alone, nothing is put together or explained. Use it for a quick lookup: a name, a value, " +
+        "where something lives, whether something was tried. " +
+        LIVE_CREDIT,
+      inputSchema: { query: z.string().describe("what to look for, in a few words or a question") },
+      annotations: READ_ONLY_ANNOTATIONS,
+      handler: guarded(async ({ query }: { query: string }) => ({
+        memories: await client.recallObservations(query, {
+          timeoutMs: opts.recallTimeoutMs ?? 15000,
+        }),
+      })),
+    },
+    {
+      name: "hindsight_reflect",
+      description:
+        "Ask this project's memory a question and get one complete answer, reasoned over everything " +
+        "memory holds on it (what was decided and why, how it was done before, what was tried and how " +
+        "it went). Slower than hindsight_recall (several seconds to a minute) but it puts the pieces " +
+        "together. Use it when you are stuck, unsure, or need the why. " +
+        LIVE_CREDIT,
+      inputSchema: { query: z.string().describe("the question to answer from memory") },
+      annotations: READ_ONLY_ANNOTATIONS,
+      handler: guarded(async ({ query }: { query: string }) => ({
+        answer: await client.reflect(query, {
+          budget: opts.reflectBudget ?? "high",
+          timeoutMs: opts.reflectTimeoutMs ?? DEFAULT_REFLECT_TOOL_TIMEOUT_MS,
+          observationsOnly: true,
+        }),
+      })),
+    },
+  ];
+}
+
 /** Build the page + recall MCP tool specs, bound to one client/bank. */
 export function buildPageTools(
   client: HindsightClient,

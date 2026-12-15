@@ -30,7 +30,8 @@ class CollectedSplit:
 
     ``sub_batches[i]`` is the content items of sub-batch ``i``; ``origin_indices[i]`` the
     indices into the submitted contents that fed it; ``full_document_bodies[i]`` the full
-    original body when ``i`` is a slice of an oversized item, else ``None``; and
+    original body when ``i`` is a slice of an oversized item, else ``None`` (no append base is
+    passed here, so the item's body is the whole document); and
     ``chunk_counts[i]`` how many native chunks it holds.
     """
 
@@ -64,7 +65,7 @@ def collect_sub_batches(
     ):
         collected.sub_batches.append(raw.contents)
         collected.origin_indices.append(raw.origins)
-        collected.full_document_bodies.append(raw.full_document_body)
+        collected.full_document_bodies.append(raw.item_body)
         collected.chunk_counts.append(raw.chunk_count)
     return collected
 

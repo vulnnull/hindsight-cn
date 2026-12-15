@@ -130,6 +130,39 @@ async def test_oversized_json_conversation_append_preserves_old_and_new_turns(cl
         assert berlin_ids <= await _fact_ids(client, bank_id)
 
 
+async def test_oversized_append_under_redaction_keeps_the_stored_text(client, llm, bank_id, settled):
+    """Memory Defense redacts what an append adds, never what was already stored (#7269).
+
+    The stored turn holds a token-shaped value from before the policy was on. An append big enough
+    to be split used to redact the whole predicted body, stored part included, so it no longer
+    extended the stored document: the append guard refused it and the new content was lost.
+    """
+    old_token = "ghp_" + "O" * 36
+    new_token = "xoxb-" + "N" * 20
+    llm.on_step("extract_facts", contains="Berlin").returns(
+        extracted(fact("Alice moved to Berlin", who="Alice", entities=["Alice", "Berlin"]))
+    )
+    llm.on_step("extract_facts", contains="Nothing to remember").returns(extracted())
+    llm.on_step("consolidate").returns(consolidation())
+
+    stored = f"{FIRST} Her old token was {old_token}."
+    await client.aretain(bank_id=bank_id, content=stored, document_id=DOCUMENT_ID)
+    await settled(bank_id)
+    await client.banks.update_bank_config(
+        bank_id,
+        {"updates": {"memory_defense": {"enabled": True, "rules": [{"on": "sensitive_data", "action": "redact"}]}}},
+    )
+
+    # Larger than the default batch budget, so the append is split.
+    tail = f"Her new token is {new_token}. " + "Nothing to remember here. " * 4000
+    await client.aretain(bank_id=bank_id, content=tail, document_id=DOCUMENT_ID, update_mode="append")
+    await settled(bank_id)
+
+    document = await client.documents.get_document(bank_id, DOCUMENT_ID)
+    assert document.original_text == f"{stored}\n{tail.replace(new_token, '[REDACTED:slack_token]')}"
+    assert await _fact_texts(client, bank_id) == [BERLIN]
+
+
 # ---------------------------------------------------------------------------
 # An append must also carry the *settings* the turn was retained under, not just
 # its text. The document records them as `retain_params`, and a later reprocess

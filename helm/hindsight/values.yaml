@@ -7,7 +7,8 @@
 # Use an existing secret instead of creating one from values
 # When set, all keys from this secret are injected as environment variables via envFrom
 # Required keys:
-#   - postgres-password: PostgreSQL password (when postgresql.enabled=false)
+#   - postgres-password: PostgreSQL password (when postgresql.enabled=false,
+#     unless postgresql.external.existingSecret points it at another Secret)
 # Optional keys (any key becomes an env var):
 #   - HINDSIGHT_API_LLM_API_KEY: API key for LLM provider
 #   - Any other env vars you want to inject
@@ -106,6 +107,19 @@ api:
   # Pod affinity/anti-affinity (overrides global affinity for this component)
   # affinity: {}
 
+  # Spread api replicas across nodes (overrides global topologySpreadConstraints).
+  # labelSelector may be left out: the chart fills in the api's selector labels
+  # (the "hindsight.api.selectorLabels" helper), shown here written out.
+  # topologySpreadConstraints:
+  #   - maxSkew: 1
+  #     topologyKey: kubernetes.io/hostname
+  #     whenUnsatisfiable: DoNotSchedule
+  #     labelSelector:
+  #       matchLabels:
+  #         app.kubernetes.io/name: hindsight
+  #         app.kubernetes.io/instance: <release name>
+  #         app.kubernetes.io/component: api
+
   # Persistent volume for local model cache (reranker, embeddings)
   # Models are downloaded to /home/hindsight/.cache on first use.
   # Without persistence, models are re-downloaded on every pod restart.
@@ -166,6 +180,17 @@ api:
   secrets:
     # HINDSIGHT_API_LLM_API_KEY: "your-api-key"
     # HINDSIGHT_API_LLM_BASE_URL: "https://api.groq.com/openai/v1"
+
+  # Extra env entries added as-is to the api container (Kubernetes EnvVar list),
+  # after everything else. Use it to read a value from any Secret, e.g. the
+  # tenant API key from a Secret other than existingSecret:
+  # extraEnv:
+  #   - name: HINDSIGHT_API_TENANT_API_KEY
+  #     valueFrom:
+  #       secretKeyRef:
+  #         name: hindsight-tenant-api-key
+  #         key: api-key
+  extraEnv: []
 
 # Worker settings (distributed task processing)
 # When enabled, dedicated worker pods process tasks and the API's internal worker is disabled
@@ -242,6 +267,13 @@ worker:
   # Pod affinity/anti-affinity (overrides global affinity for this component)
   # affinity: {}
 
+  # Spread worker replicas (overrides global topologySpreadConstraints;
+  # labelSelector defaults to the worker's selector labels)
+  # topologySpreadConstraints:
+  #   - maxSkew: 1
+  #     topologyKey: kubernetes.io/hostname
+  #     whenUnsatisfiable: DoNotSchedule
+
   # Persistent volume for local model cache (reranker, embeddings)
   # Uses volumeClaimTemplates since worker is a StatefulSet — one PVC per
   # replica. For production, prefer baking models into a custom image; see
@@ -292,6 +324,11 @@ worker:
   # Secret environment variables (inherited from api.secrets if not specified)
   secrets: {}
 
+  # Extra env entries added as-is to the worker container (same format as
+  # api.extraEnv). Not inherited from api.extraEnv: list them here too if the
+  # worker needs them.
+  extraEnv: []
+
 # Image settings for control plane
 controlPlane:
   enabled: true
@@ -341,6 +378,9 @@ controlPlane:
 
   # Pod affinity/anti-affinity (overrides global affinity for this component)
   # affinity: {}
+
+  # Spread control plane replicas (overrides global topologySpreadConstraints)
+  # topologySpreadConstraints: []
 
   # Extra sidecar containers for the control plane pod
   # e.g.
@@ -404,6 +444,12 @@ postgresql:
     database: "hindsight"
     username: "hindsight"
     # password: ""
+    # Read the password from this Secret instead of the chart's Secret (or
+    # existingSecret). Used by api and worker. Lets the DB password live in its
+    # own Secret, apart from the other credentials.
+    existingSecret: ""
+    # Key holding the password in that Secret (default "postgres-password")
+    existingSecretPasswordKey: ""
 
 # Ingress configuration
 ingress:
@@ -485,6 +531,19 @@ tolerations: []
 # Affinity (applied to all components unless overridden per-component)
 affinity: {}
 
+# Pod topology spread constraints (applied to api, worker, controlPlane,
+# tei.reranker and tei.embedding unless overridden per-component with their own
+# topologySpreadConstraints; not the bundled PostgreSQL, which runs one pod).
+# A constraint without a labelSelector gets the component's selector labels, so
+# this one list spreads each component's own replicas. Unset by default.
+# topologySpreadConstraints:
+#   - maxSkew: 1
+#     topologyKey: kubernetes.io/hostname
+#     whenUnsatisfiable: ScheduleAnyway
+#   - maxSkew: 1
+#     topologyKey: topology.kubernetes.io/zone
+#     whenUnsatisfiable: ScheduleAnyway
+
 # TEI (Text Embeddings Inference) - optional standalone deployments
 # for reranking and/or embedding models
 tei:
@@ -497,6 +556,8 @@ tei:
       pullPolicy: IfNotPresent
     model: "hindsight-ai/hs-rerank-1"
     port: 8090
+    # Overrides global topologySpreadConstraints for the reranker
+    # topologySpreadConstraints: []
     args:
       - "--auto-truncate"
     env:
@@ -535,6 +596,8 @@ tei:
       pullPolicy: IfNotPresent
     model: "sentence-transformers/all-MiniLM-L6-v2"
     port: 8091
+    # Overrides global topologySpreadConstraints for the embedding server
+    # topologySpreadConstraints: []
     args: []
     env:
       PAYLOAD_LIMIT: "10000000"

@@ -9,3 +9,7 @@ globalProperties:
   modelTests: false
   apiDocs: false
   modelDocs: false
+additionalProperties:
+  # A discriminated union (a session turn, by role) is read by its discriminator. Without it the
+  # client tries every type, and as enums are left open (generate-clients.sh) every one matched.
+  useOneOfDiscriminatorLookup: true

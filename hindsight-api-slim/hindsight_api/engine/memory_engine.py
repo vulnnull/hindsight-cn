@@ -1394,17 +1394,28 @@ class ScreenedDocumentBody:
     content_hash: str
 
 
-def _screen_document_body(body: str, config: HindsightConfig) -> ScreenedDocumentBody:
+def _screen_document_body(
+    body: str, config: HindsightConfig, *, append_base: str | None = None
+) -> ScreenedDocumentBody:
     """Memory Defense screen one document body and hash what screening produced.
 
     The hash is of the REDACTED text, because that is what gets written — a hash taken
     before redaction would describe a document that was never stored, and every ownership
-    check against it would miss. Callers cache by body; this does no caching of its own.
+    check against it would miss. Callers cache by (base, body); this does no caching of its own.
+
+    For an append, ``body`` is only the new tail and ``append_base`` the stored document it
+    extends. Only the tail is redacted, then joined onto the base. Redacting the joined body
+    also rewrote the stored part whenever it held something the policy matches (stored before
+    the policy was on, say), so the result no longer extended the stored document, the append
+    guard refused it, and the new content was lost (#7269). The stored part is left alone, as
+    an unsplit append leaves it.
     """
     from .retain.fact_extraction import _sanitize_text
-    from .retain.orchestrator import redact_document_body
+    from .retain.orchestrator import append_document_body, redact_document_body
 
     redacted = redact_document_body(body, config)
+    if append_base:
+        redacted = append_document_body(append_base, redacted)
     sanitized = _sanitize_text(redacted) or ""
     return ScreenedDocumentBody(text=redacted, content_hash=_sha256_windowed(sanitized))
 
@@ -1440,11 +1451,14 @@ class _RawSubBatch:
 
     contents: list[RetainContentDict]
     origins: list[int]
-    # The COMPLETE document this slice belongs to — not the slice, and for an append not the
-    # incoming tail either, but the body the retain will produce (stored base + tail). It is
-    # what lands in `documents.original_text`; anything smaller truncates it (#3989).
-    full_document_body: str | None
+    # The whole item this slice was cut from — not the slice. For an append it is only the
+    # incoming tail; the body that lands in `documents.original_text` is `append_base` with
+    # that tail on it, joined after screening (see `_screen_document_body`). Reporting the
+    # tail alone as the document truncated it (#3989).
+    item_body: str | None
     chunk_count: int
+    # The stored document an append extends, or None when the item is the whole document.
+    append_base: str | None = None
 
 
 def _iter_raw_sub_batches(
@@ -1471,7 +1485,6 @@ def _iter_raw_sub_batches(
     already passed.
     """
     from .retain import fact_extraction
-    from .retain.orchestrator import append_document_body
 
     def _chunks_of(text: str) -> Iterator[str]:
         return fact_extraction.iter_chunks(
@@ -1493,7 +1506,7 @@ def _iter_raw_sub_batches(
         flushed = _RawSubBatch(
             contents=current_batch,
             origins=current_batch_origins,
-            full_document_body=None,
+            item_body=None,
             chunk_count=current_batch_chunks,
         )
         current_batch = []
@@ -1530,19 +1543,17 @@ def _iter_raw_sub_batches(
             # cannot advance), so retrying costs a full scan per run. One miss settles it; the
             # rejoin is what handles those shapes anyway.
             span_locatable = True
-            # What every slice of this item reports as the document's body — it is what lands in
+            # Every slice of this item reports the document's body, and that body lands in
             # `documents.original_text`. For a replace the item IS the document. For an APPEND it
             # is only the new tail, and the body the retain actually produces is the stored
             # document with that tail on it (orchestrator.retain_batch prepends it). Reporting the
             # tail alone truncated the document to it: every earlier turn vanished from
             # `original_text`, and the NEXT append then diffed against the truncated body and
-            # tombstoned the facts of the content it no longer contained (#3989).
+            # tombstoned the facts of the content it no longer contained (#3989). The base rides
+            # along separately so screening can redact the tail alone before joining (#7269).
             _append_base = (append_base_text or {}).get(str(item.get("document_id") or ""))
-            full_document_body = (
-                append_document_body(_append_base, content_str)
-                if _append_base and item.get("update_mode") == "append"
-                else content_str
-            )
+            if item.get("update_mode") != "append":
+                _append_base = None
             for run in _pack_native_chunks(_chunks_of(content_str), tokens_per_batch):
                 # Prefer the ORIGINAL span over a guessed rejoin: it carries whatever separators
                 # the document actually used, so it reconstructs runs the guessing cannot. Verified
@@ -1571,8 +1582,9 @@ def _iter_raw_sub_batches(
                     yield _RawSubBatch(
                         contents=[chunk_item],
                         origins=[original_idx],
-                        full_document_body=full_document_body,
+                        item_body=content_str,
                         chunk_count=slice_chunk_count,
+                        append_base=_append_base,
                     )
             continue
 
@@ -1606,14 +1618,15 @@ def iter_sub_batches(
     document body (cached, so an oversized item's identical body is screened once however
     many slices it produced — issue #3282), and ``is_last``, from a one-item lookahead.
     """
-    screened: dict[str, ScreenedDocumentBody] = {}
+    screened: dict[tuple[str | None, str], ScreenedDocumentBody] = {}
 
-    def _screen(body: str | None) -> ScreenedDocumentBody | None:
-        if body is None:
+    def _screen(raw: _RawSubBatch) -> ScreenedDocumentBody | None:
+        if raw.item_body is None:
             return None
-        if body not in screened:
-            screened[body] = _screen_document_body(body, config)
-        return screened[body]
+        key = (raw.append_base, raw.item_body)
+        if key not in screened:
+            screened[key] = _screen_document_body(raw.item_body, config, append_base=raw.append_base)
+        return screened[key]
 
     index = 0
     held: _RawSubBatch | None = None
@@ -1630,7 +1643,7 @@ def iter_sub_batches(
             yield _SubBatch(
                 contents=held.contents,
                 origins=held.origins,
-                document_body=_screen(held.full_document_body),
+                document_body=_screen(held),
                 chunk_count=held.chunk_count,
                 index=index,
                 is_last=False,
@@ -1641,7 +1654,7 @@ def iter_sub_batches(
         yield _SubBatch(
             contents=held.contents,
             origins=held.origins,
-            document_body=_screen(held.full_document_body),
+            document_body=_screen(held),
             chunk_count=held.chunk_count,
             index=index,
             is_last=True,
@@ -2173,6 +2186,23 @@ class _DeltaGate:
     @property
     def memories_kept(self) -> int:
         return sum(len(v) for k, v in self.kept.items() if k != "directives")
+
+
+def _cap_below_open_writes(newest_seen: datetime, open_writes_floor: datetime | None) -> datetime:
+    """The watermark to save: the newest memory seen, kept strictly below ``open_writes_floor``.
+
+    Saving the newest row seen (#2878) still drops a write that started before it but
+    committed after the refresh read: its ``updated_at`` is older than the saved
+    watermark, and the next delta only reads rows newer than that (#7477). Keeping the
+    watermark below the start of the oldest still-open write means it is always read
+    next time. A fixed margin off the clock was rejected in #2878 because it keeps
+    re-reading the newest facts on every tick; this one only holds back while a write
+    is actually open. One microsecond is Postgres' timestamp resolution, so the write
+    stamped at the floor stays strictly newer than the watermark.
+    """
+    if open_writes_floor is None or open_writes_floor > newest_seen:
+        return newest_seen
+    return open_writes_floor - timedelta(microseconds=1)
 
 
 @dataclass(frozen=True)
@@ -2869,20 +2899,13 @@ def _assemble_graph_data(
         for source_id in unit["source_memory_ids"] or ():
             source_to_observations.setdefault(source_id, []).append(unit["id"])
 
-    # Build entity mapping
+    # Build entity mapping. An observation's rows are already its inherited ones: the store
+    # resolves them (`graph_entity_rows`), keeping only sources inside the observation's scope.
+    # This used to copy every source's entities here, which named a private source's entities
+    # on a company observation (#7380); the source rows alone can't tell which are in scope.
     entity_map: dict[Any, list[str]] = {}
     for row in unit_entities:
         entity_map.setdefault(row["unit_id"], []).append(row["canonical_name"])
-
-    # For observations, inherit entities from source memories
-    for unit in units:
-        if unit["source_memory_ids"] and unit["id"] not in entity_map:
-            source_entities = [
-                name for source_id in unit["source_memory_ids"] for name in entity_map.get(source_id, ())
-            ]
-            if source_entities:
-                # Deduplicate while preserving order
-                entity_map[unit["id"]] = list(dict.fromkeys(source_entities))
 
     def direct_links() -> Iterator[dict[str, Any]]:
         for link in links:
@@ -3453,30 +3476,33 @@ class MemoryEngine(MemoryEngineInterface):
             else:
                 reflect_base_url = ""
 
-        _reflect_base_llm = LLMConfig(
-            provider=reflect_provider,
-            api_key=reflect_api_key,
-            base_url=reflect_base_url,
-            model=reflect_model,
-            reasoning_effort=config.reflect_llm_reasoning_effort or config.llm_reasoning_effort,
-            extra_body=config.reflect_llm_extra_body or config.llm_extra_body,
-            default_headers=config.llm_default_headers,
-            cache_affinity=config.reflect_llm_cache_affinity or config.llm_cache_affinity,
-            ollama_num_ctx=config.llm_ollama_num_ctx,
-            litellmrouter_config=config.reflect_llm_litellmrouter_config or config.llm_litellmrouter_config,
-            bedrock_service_tier=config.llm_bedrock_service_tier,
-            structured_output_in_prompt=config.llm_structured_output_in_prompt,
-            gemini_service_tier=config.llm_gemini_service_tier,
-            groq_service_tier=config.llm_groq_service_tier,
-            openai_service_tier=config.llm_openai_service_tier,
-            gemini_safety_settings=_llm_gemini_safety_settings,
-            prompt_cache_enabled=config.llm_prompt_cache_enabled,
-            codex_home=config.llm_codex_home,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
-            **reflect_call_defaults.as_kwargs(),
-        )
+        def _reflect_llm(model: str, extra_body: dict[str, Any] | None) -> LLMConfig:
+            return LLMConfig(
+                provider=reflect_provider,
+                api_key=reflect_api_key,
+                base_url=reflect_base_url,
+                model=model,
+                reasoning_effort=config.reflect_llm_reasoning_effort or config.llm_reasoning_effort,
+                extra_body=extra_body,
+                default_headers=config.llm_default_headers,
+                cache_affinity=config.reflect_llm_cache_affinity or config.llm_cache_affinity,
+                ollama_num_ctx=config.llm_ollama_num_ctx,
+                litellmrouter_config=config.reflect_llm_litellmrouter_config or config.llm_litellmrouter_config,
+                bedrock_service_tier=config.llm_bedrock_service_tier,
+                structured_output_in_prompt=config.llm_structured_output_in_prompt,
+                gemini_service_tier=config.llm_gemini_service_tier,
+                groq_service_tier=config.llm_groq_service_tier,
+                openai_service_tier=config.llm_openai_service_tier,
+                gemini_safety_settings=_llm_gemini_safety_settings,
+                prompt_cache_enabled=config.llm_prompt_cache_enabled,
+                codex_home=config.llm_codex_home,
+                vertexai_project_id=config.llm_vertexai_project_id,
+                vertexai_region=config.llm_vertexai_region,
+                vertexai_service_account_key=config.llm_vertexai_service_account_key,
+                **reflect_call_defaults.as_kwargs(),
+            )
+
+        _reflect_base_llm = _reflect_llm(reflect_model, config.reflect_llm_extra_body or config.llm_extra_body)
         self._reflect_llm_config = _build_llm(_reflect_base_llm, config, "reflect_", reflect_call_defaults)
         self._reflect_llm_config_at_init = self._reflect_llm_config
 
@@ -3628,6 +3654,12 @@ class MemoryEngine(MemoryEngineInterface):
                 schema_getter=get_current_schema,
             )
 
+        # Live conversations a client streams in, and the memory watcher that follows them. Imported
+        # here: at module level it closes an import cycle through hindsight_api.extensions.
+        from .sessions import SessionService
+
+        self.sessions = SessionService(self)
+
         # Audit logger for feature usage tracking
         config = get_config()
         from ..config import _get_raw_config
@@ -3643,7 +3675,7 @@ class MemoryEngine(MemoryEngineInterface):
             bank_enabled_resolver=self._resolve_bank_audit_enabled,
         )
 
-        # Per-bank LLM request tracer (disabled by default). Registered as a
+        # Per-bank LLM request tracer (on by default). Registered as a
         # GenAI span recorder so it captures the same record_llm_call(...) events
         # providers already emit, alongside the OpenTelemetry exporter.
         self._llm_recorder = LLMTraceRecorder(
@@ -3653,6 +3685,7 @@ class MemoryEngine(MemoryEngineInterface):
             allowed_scopes=config.llm_trace_scopes,
             excluded_scopes=config.llm_trace_exclude_scopes,
             max_chars=config.llm_trace_max_chars,
+            metadata_only=config.llm_trace_detail == "metadata",
         )
         from ..tracing import register_span_recorder
 
@@ -4640,6 +4673,32 @@ class MemoryEngine(MemoryEngineInterface):
                 purged += 1
         return purged
 
+    async def _submitted_operation_ids(self, operation_ids: list[str]) -> list[str]:
+        """The ids the callers of these queued retains were given, in the same order.
+
+        An async retain answers with its parent operation while its children do the work, so a
+        child is known to the caller by its parent's id. A retain without a parent (a converted
+        file) keeps its own. The parent is read from the child's ``result_metadata``, so retains
+        queued before this fix resolve too.
+        """
+        if not operation_ids:
+            return []
+        backend = await self._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            # `= ANY($1)` is portable: the Oracle connection rewrites it into an IN list of RAW binds.
+            rows = await conn.fetch(
+                f"SELECT operation_id, result_metadata FROM {fq_table('async_operations')} WHERE operation_id = ANY($1)",
+                list({uuid.UUID(operation_id) for operation_id in operation_ids}),
+            )
+            # Keyed by UUID, not string: Postgres and Oracle hand the column back in different shapes.
+            parents = {
+                uuid.UUID(str(row["operation_id"])): (conn.parse_json(row["result_metadata"]) or {}).get(
+                    "parent_operation_id"
+                )
+                for row in rows
+            }
+        return [parents.get(uuid.UUID(operation_id)) or operation_id for operation_id in operation_ids]
+
     async def _handle_batch_retain(self, task_dict: dict[str, Any]):
         """
         Handler for batch retain tasks.
@@ -4695,20 +4754,26 @@ class MemoryEngine(MemoryEngineInterface):
                 )
                 return
         # Present when the claim folded other queued retains for this document into this task;
-        # drives one post-retain hook per member.
+        # drives one post-retain hook and one retain.completed event per member.
         fold_members = FoldMemberRef.list_from_payload(task_dict.get("_fold_members"))
-        if operation_id:
+        # The queued operation behind each item: a fold's items come from several, in member order.
+        item_operation_ids = (
+            [member.operation_id for member in fold_members for _ in range(member.items_count)]
+            if fold_members
+            else [operation_id] * len(contents)
+            if operation_id
+            else []
+        )
+        if item_operation_ids:
             # An append knows which operation queued it, so that running the operation again does
             # not append the same text twice (#7444).
-            item_operation_ids = (
-                [member.operation_id for member in fold_members for _ in range(member.items_count)]
-                if fold_members
-                else [operation_id] * len(contents)
-            )
             contents = [
                 {**item, "append_operation_id": item_operation_id} if item.get("update_mode") == "append" else item
                 for item, item_operation_id in zip(contents, item_operation_ids, strict=True)
             ]
+        # The caller of an async retain was given its parent operation's id, not the id of the child
+        # that runs here, so retain.completed must carry the parent's (#7447).
+        submitted_ids = await self._submitted_operation_ids(item_operation_ids)
         await self.retain_batch_async(
             bank_id=bank_id,
             contents=contents,
@@ -4719,8 +4784,10 @@ class MemoryEngine(MemoryEngineInterface):
             fold_members=fold_members,
             outbox_callback_factory=self._build_retain_outbox_callback_factory(
                 bank_id=bank_id,
-                operation_id=operation_id,
+                operation_id=submitted_ids[0] if submitted_ids else operation_id,
                 schema=_current_schema.get(),
+                # A fold holds a single document, so its factory call gets every item, in this order.
+                item_operation_ids=submitted_ids if fold_members else None,
             ),
         )
 
@@ -5218,9 +5285,10 @@ class MemoryEngine(MemoryEngineInterface):
             # row except the prose error_message (#3274).
             await self._write_refresh_failure_metadata(task_dict.get("operation_id"), e)
             raise
-        except (OperationCancelledError, ProviderRateLimitResetError):
-            # Not a failed refresh: the caller went away, or the provider said when its
-            # quota reopens and the worker parks the operation until then. Neither
+        except (OperationCancelledError, ProviderRateLimitResetError, DeferOperation):
+            # Not a failed refresh: the caller went away, the provider said when its
+            # quota reopens and the worker parks the operation until then, or the page
+            # changed under the refresh and it reruns on the new content (#7454). Neither
             # records an outcome or history, exactly like the deferral above — and
             # neither may pause automatic refresh (#5394).
             raise
@@ -5247,9 +5315,6 @@ class MemoryEngine(MemoryEngineInterface):
                 outcome="refresh_failed_error",
                 failure_reason="unexpected_error",
                 error_message=f"{type(e).__name__}: {e}",
-                # A provider that is down or rate-limited will answer later; only a
-                # failure that would repeat on the same prompt pauses (#5394).
-                pause_automatic=not is_transient_remote_error(e),
             )
             raise
         if refreshed is None:
@@ -5428,6 +5493,8 @@ class MemoryEngine(MemoryEngineInterface):
                     await run_ingest_task(self, task_dict)
                 elif task_type == "webhook_delivery":
                     await self._handle_webhook_delivery(task_dict)
+                elif task_type == "session_sync":
+                    await self.sessions.run_sync(task_dict)
                 else:
                     logger.error(f"Unknown task type: {task_type}")
                     # Don't retry unknown task types
@@ -5524,8 +5591,10 @@ class MemoryEngine(MemoryEngineInterface):
                     # invalid embedding dimensions, etc.) will not succeed by rerunning
                     # the same payload. Retrying just burns worker capacity.
                     logger.error(f"Not retrying task {task_type} (deterministic failure): {type(e).__name__}")
-                    if task_type == "refresh_mental_model" and operation_id:
-                        await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
+                    if task_type == "refresh_mental_model":
+                        await self._pause_automatic_refresh_after_final_failure(task_dict, e)
+                        if operation_id:
+                            await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
                     if task_type == "consolidation" and operation_id:
                         await self._fire_consolidation_webhook(
                             bank_id=task_dict.get("bank_id", ""),
@@ -5601,10 +5670,12 @@ class MemoryEngine(MemoryEngineInterface):
                             message=error_message,
                         )
                     # The last attempt: the poller fails the operation on this raise, so
-                    # a refresh reports its failure now. Earlier attempts report nothing,
-                    # since the refresh may still succeed.
-                    if task_type == "refresh_mental_model" and operation_id:
-                        await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
+                    # a refresh reports its failure, and pauses, now. Earlier attempts do
+                    # neither, since the refresh may still succeed (#7456).
+                    if task_type == "refresh_mental_model":
+                        await self._pause_automatic_refresh_after_final_failure(task_dict, e)
+                        if operation_id:
+                            await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
                     raise
 
     async def on_task_wall_timeout(
@@ -5633,13 +5704,16 @@ class MemoryEngine(MemoryEngineInterface):
         if task_dict.get("type") == "refresh_mental_model":
             token = _current_schema.set(schema)
             try:
+                if not stage.endswith((".backoff", ".queued")):
+                    await self._pause_automatic_refresh(
+                        task_dict.get("bank_id", ""), task_dict.get("mental_model_id", "")
+                    )
                 await self._record_mental_model_refresh_failure(
                     task_dict.get("bank_id", ""),
                     task_dict.get("mental_model_id", ""),
                     outcome="refresh_failed_error",
                     failure_reason="unexpected_error",
                     error_message=error_message,
-                    pause_automatic=not stage.endswith((".backoff", ".queued")),
                 )
             finally:
                 _current_schema.reset(token)
@@ -5745,12 +5819,17 @@ class MemoryEngine(MemoryEngineInterface):
         contents: list[RetainContentDict],
         operation_id: str | None,
         schema: str | None = None,
+        item_operation_ids: list[str] | None = None,
     ) -> RetainOutboxCallback | None:
         """Build a transactional outbox callback for retain.completed webhook events.
 
         Returns a coroutine function that queues one webhook delivery row per content
         item using the provided connection (inside the retain transaction). Returns None
         if no webhook manager is configured.
+
+        ``item_operation_ids`` names the operation of each content item when they were
+        submitted separately (a folded execution); otherwise every event carries
+        ``operation_id``.
         """
         webhook_manager = getattr(self, "_webhook_manager", None)
         if not webhook_manager:
@@ -5761,7 +5840,11 @@ class MemoryEngine(MemoryEngineInterface):
         from .retain import fact_storage
 
         now = datetime.now(UTC)
-        op_id = operation_id or uuid.uuid4().hex
+        if item_operation_ids and len(item_operation_ids) == len(contents):
+            event_operation_ids = item_operation_ids
+        else:
+            # An operation validator may have added or dropped items since the claim.
+            event_operation_ids = [operation_id or uuid.uuid4().hex] * len(contents)
         # memory_unit_count is left unset here and filled in at fire time: it is
         # only knowable once the retain has written its units — see _callback.
         event_data = []
@@ -5780,7 +5863,7 @@ class MemoryEngine(MemoryEngineInterface):
             # from the HTTP path (http.py calls _build_retain_outbox_callback before
             # retain_batch_async which is where _authenticate_tenant sets the schema).
             resolved_schema = schema or _current_schema.get()
-            for data in event_data:
+            for data, event_operation_id in zip(event_data, event_operation_ids, strict=True):
                 if data.document_id:
                     # Counted on the retain's own connection, so the units written
                     # by the transaction this callback is queued in are already
@@ -5792,7 +5875,7 @@ class MemoryEngine(MemoryEngineInterface):
                 event = WebhookEvent(
                     event=WebhookEventType.RETAIN_COMPLETED,
                     bank_id=bank_id,
-                    operation_id=op_id,
+                    operation_id=event_operation_id,
                     status="completed",
                     timestamp=now,
                     data=data,
@@ -5806,11 +5889,13 @@ class MemoryEngine(MemoryEngineInterface):
         bank_id: str,
         operation_id: str | None,
         schema: str | None = None,
+        item_operation_ids: list[str] | None = None,
     ) -> RetainOutboxCallbackFactory:
         """Build retain outbox callbacks for grouped retain batches.
 
         The factory captures one operation_id so per-document webhook events from
-        the same logical retain operation keep a shared event operation_id.
+        the same logical retain operation keep a shared event operation_id. A folded
+        execution passes ``item_operation_ids`` instead: its items came from several.
         """
         op_id = operation_id or uuid.uuid4().hex
 
@@ -5822,6 +5907,7 @@ class MemoryEngine(MemoryEngineInterface):
                 contents=callback_contents,
                 operation_id=op_id,
                 schema=schema,
+                item_operation_ids=item_operation_ids,
             )
 
         return _factory
@@ -13011,6 +13097,10 @@ class MemoryEngine(MemoryEngineInterface):
                 else [f"{prefix}documents/", f"{prefix}attachments/", f"{prefix}files/"],
             )
 
+        # The sessions' turns, in a store of their own (the Postgres one's rows went with the bank row).
+        if delete_bank_profile and not fact_type:
+            await self.sessions.turns.bank_deleted(bank_id)
+
         # A store that keeps memories outside SQL was not touched by the deletes above (its
         # purge_bank_rows / delete_bank_memories_of_type leave its memories alone), so it must be
         # told to drop the bank's memories here, or they are orphaned. Runs after the
@@ -16579,8 +16669,8 @@ class MemoryEngine(MemoryEngineInterface):
         verdict. Its questions are sized to the configured window, counted in the setup's
         tokenizer (#6659); with no window (Hindsight Inference) at the Jev-sized default.
 
-        Reflect runs on the providers it was measured on (REFLECT_DECISION_MODEL_PROVIDERS); another
-        provider (cloudflare, openai) leaves reflect on agent turns.
+        Reflect runs on the providers it was measured on (REFLECT_DECISION_MODEL_PROVIDERS); a
+        provider added later leaves reflect on agent turns until it is checked there too.
         """
         model = self._decision_engine_for("reflect")
         if model is None:
@@ -16589,22 +16679,22 @@ class MemoryEngine(MemoryEngineInterface):
             if not self._reflect_decision_model_unsupported_logged:
                 self._reflect_decision_model_unsupported_logged = True
                 logger.warning(
-                    "Reflect's decision model supports only the hindsight, typesafe and gemini providers, not %r: "
-                    "reflect keeps agent turns.",
+                    "Reflect's decision model supports only the %s providers, not %r: reflect keeps agent turns.",
+                    ", ".join(sorted(REFLECT_DECISION_MODEL_PROVIDERS)),
                     model.provider,
                 )
             return None
         return model
 
-    async def _prune_reflect_evidence(self, query: str, texts: list[str]) -> list[bool]:
-        """Keep flags for the first retrieval of a decision-orchestrated reflect."""
+    async def _prune_reflect_evidence(self, query: str, texts: list[str]) -> list[float]:
+        """Rank scores for the first retrieval of a decision-orchestrated reflect: higher ranks
+        first, and 0.0 for a candidate the decision model cut."""
         model = self._reflect_decision_model()
         assert model is not None  # only wired when a decision model is configured
         # The recall cut keeps at most 12; a reflect answer can need more (a count over seven
         # customers is seven facts plus the observations about them). The floor guards the
         # cut's coarse levels: on that count it kept five.
-        scores = await model.rank(query, texts, prune=True, shortlist=25, min_keep=15)
-        return [score > 0.0 for score in scores]
+        return await model.rank(query, texts, prune=True, shortlist=25, min_keep=15)
 
     def _llm_for_reflect_operation(self, operation_label: str) -> "LLMConfig | MultiLLMProvider":
         """Pick the LLM for a reflect-pipeline run: interactive, or background refresh.
@@ -16645,6 +16735,7 @@ class MemoryEngine(MemoryEngineInterface):
         created_after: datetime | None = None,
         created_before: datetime | None = None,
         answer_as_document: bool = False,
+        abstain: bool = False,
         _skip_span: bool = False,
         _operation_label: str = "reflect",
     ) -> ReflectResult:
@@ -16857,6 +16948,11 @@ class MemoryEngine(MemoryEngineInterface):
         reflect_source_facts_max_tokens = config_dict.get(
             "reflect_source_facts_max_tokens", DEFAULT_REFLECT_SOURCE_FACTS_MAX_TOKENS
         )
+        if abstain and reflect_source_facts_max_tokens == -1:
+            # An abstain answer reads the source text under the memory it picked (see the agent's
+            # _answer_picked), reached through the observation's source fact ids — which recall
+            # attaches only when source facts are on. A small budget: the ids are what is needed.
+            reflect_source_facts_max_tokens = 1000
 
         # Reflect options an operator can default per bank: caller arg (the reflect
         # request) → bank reflect_default_options →
@@ -17084,6 +17180,8 @@ class MemoryEngine(MemoryEngineInterface):
                             tool_token_limits=tool_token_limits,
                             evidence_is_sufficient_fn=decision_model.evidence_is_sufficient if decision_model else None,
                             prune_evidence_fn=self._prune_reflect_evidence if decision_model else None,
+                            abstain=abstain,
+                            pick_evidence_fn=decision_model.pick_answering if decision_model and abstain else None,
                             reflect_id=reflect_id,
                             tz=bank_timezone(resolved_reflect_config),
                         )
@@ -17134,7 +17232,9 @@ class MemoryEngine(MemoryEngineInterface):
 
             # Convert agent LLM trace to LLMCallTrace objects
             llm_trace_result = [
-                LLMCallTrace(scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms)
+                LLMCallTrace(
+                    scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms, detail=lc.detail
+                )
                 for lc in agent_result.llm_trace
             ]
 
@@ -17157,7 +17257,9 @@ class MemoryEngine(MemoryEngineInterface):
                 "directives": [],
             }
             seen_memory_ids: set[str] = set()
-            for tc in agent_result.tool_trace:
+            # An abstained answer used nothing: what was retrieved did not answer the request.
+            answered_from = [] if agent_result.abstained else agent_result.tool_trace
+            for tc in answered_from:
                 if tc.tool in ("recall", "expand"):
                     for memory in returned_memories(tc.tool, tc.output):
                         # Only include memories that the agent declared as used (or all if none specified)
@@ -17209,7 +17311,7 @@ class MemoryEngine(MemoryEngineInterface):
                 for read_model in trace_call.output.get("mental_models", [])
                 if read_model.get("id")
             }
-            for tc in agent_result.tool_trace:
+            for tc in answered_from:
                 if tc.tool == "get_mental_model":
                     # Single model lookup (with full details)
                     if tc.output.get("found") and "model" in tc.output:
@@ -17290,6 +17392,7 @@ class MemoryEngine(MemoryEngineInterface):
             # Return response (compatible with existing API)
             result = ReflectResult(
                 text=agent_result.text,
+                abstained=agent_result.abstained,
                 document=agent_result.document,
                 based_on=based_on,
                 structured_output=agent_result.structured_output,
@@ -18925,7 +19028,9 @@ class MemoryEngine(MemoryEngineInterface):
         refresh has stamped since the migration backfill). A still-uncommitted straddling
         row is excluded from the max, so when it commits it stays newer than the watermark
         and is caught next time; ``None`` leaves the column untouched, so an in-flight
-        first row is not skipped.
+        first row is not skipped. On Postgres the watermark is also kept below the start
+        of the oldest still-open write (``_cap_below_open_writes``), so a write that
+        started before the newest row seen but commits after it is not skipped (#7477).
 
         ``newest_in_scope`` is the same reading *unclamped*, bounded below by the delta
         window's ``created_after``, and is what the refresh's emptiness check (#3875)
@@ -18951,6 +19056,9 @@ class MemoryEngine(MemoryEngineInterface):
                 bank_id,
                 mental_model_id,
             )
+            # Taken before the max, not after: see open_writes_floor for why that order
+            # covers every write the max cannot see.
+            open_writes_floor = await get_memories().open_writes_floor(conn=conn)
             newest_in_scope = await get_memories().newest_memory_updated_at(
                 conn=conn,
                 fq_table=fq_table,
@@ -18964,11 +19072,10 @@ class MemoryEngine(MemoryEngineInterface):
             )
         if newest_in_scope is None:
             return _MentalModelScopeWatermark(newest_in_scope=None, watermark=None)
+        watermark = _cap_below_open_writes(newest_in_scope, open_writes_floor)
         if current_memory_seen_at is not None:
-            return _MentalModelScopeWatermark(
-                newest_in_scope=newest_in_scope, watermark=max(newest_in_scope, current_memory_seen_at)
-            )
-        return _MentalModelScopeWatermark(newest_in_scope=newest_in_scope, watermark=newest_in_scope)
+            watermark = max(watermark, current_memory_seen_at)
+        return _MentalModelScopeWatermark(newest_in_scope=newest_in_scope, watermark=watermark)
 
     async def _gate_delta_refresh(
         self,
@@ -20139,6 +20246,9 @@ class MemoryEngine(MemoryEngineInterface):
                 the watermark are left untouched, so a retry reads the same window
                 again, and the reason is recorded on the operation and in the model's
                 history.
+            DeferOperation: The page was cleared or edited while the refresh ran
+                (#7454). Nothing was written; the worker reruns the refresh on the
+                page as it is now. Not a failure, so nothing records one.
         """
         await self._authenticate_tenant(request_context)
 
@@ -20194,9 +20304,6 @@ class MemoryEngine(MemoryEngineInterface):
                         outcome="refresh_failed_error",
                         failure_reason=failure_reason,
                         error_message=detail,
-                        # A reranker or embedder that timed out inside a search answers
-                        # on the next trigger; only a failure that would repeat pauses (#6582).
-                        pause_automatic=not is_transient_remote_error(exc),
                     )
                     raise MentalModelRefreshError(
                         f"Refresh failed for mental_model_id={mental_model_id}: {detail} "
@@ -20274,6 +20381,7 @@ class MemoryEngine(MemoryEngineInterface):
                     # there is, so it counts. Left unstamped, a full_refresh_cron on a
                     # quiet scope would come due again on every scheduler tick.
                     full_refresh_completed=run.effective_mode == "full",
+                    refresh_baseline=run.current_content,
                     request_context=request_context,
                 )
 
@@ -20311,6 +20419,7 @@ class MemoryEngine(MemoryEngineInterface):
                     # and stamping the query of a run that wrote nothing makes the
                     # retry after a failed full refresh (source_query changed) run as
                     # a delta against the old query's document (#4579).
+                    refresh_baseline=run.current_content,
                     request_context=request_context,
                 )
                 # ``refresh_skipped`` above is only readable until the next refresh
@@ -20409,6 +20518,7 @@ class MemoryEngine(MemoryEngineInterface):
                 refresh_completed=True,
                 full_refresh_completed=run.effective_mode == "full",
                 structured_content=(run.final_structured.model_dump() if run.final_structured is not None else None),
+                refresh_baseline=run.current_content,
                 request_context=request_context,
             )
 
@@ -20525,6 +20635,7 @@ class MemoryEngine(MemoryEngineInterface):
         refresh_completed: bool = False,
         full_refresh_completed: bool = False,
         structured_content: dict[str, Any] | None = None,
+        refresh_baseline: str | None = None,
         conn: Any | None = None,
         request_context: "RequestContext",
     ) -> dict[str, Any] | None:
@@ -20554,6 +20665,12 @@ class MemoryEngine(MemoryEngineInterface):
             full_refresh_completed: True when that completed refresh ran in full mode;
                 also stamps ``last_full_refreshed_at``, the clock ``full_refresh_cron``
                 comes due against.
+            refresh_baseline: Set by a refresh only: the stripped content it read when
+                it started. The write goes through only if the stored content is still
+                that text. Otherwise the page was cleared or edited while the refresh
+                ran, nothing is written, and ``DeferOperation`` makes the worker rerun
+                the refresh on the new content (#7454). Manual edits leave it None and
+                always write.
             conn: Run on this connection instead of acquiring one, so the write joins
                 the caller's open transaction and rolls back with it. Used by the
                 pages patch, where the backing model and its node row have to
@@ -20631,7 +20748,21 @@ class MemoryEngine(MemoryEngineInterface):
         new_embedding_vec: list[float] | None = None
         current_row: Any = None
         document_changed = name is not None or content is not None
-        if document_changed:
+
+        # A refresh spends its LLM call on the content it read at the start. If the page
+        # was cleared or edited meanwhile, writing now would bring the old text back, or
+        # stamp its watermark or failure on the newer version (#7454). So a refresh's
+        # write is a compare-and-set on that content: on a mismatch it writes nothing and
+        # the worker reruns it from the page as it is now. Compared in Python, not in the
+        # UPDATE's WHERE, because Oracle cannot compare a CLOB there.
+        def _refuse_if_moved(row: Any) -> None:
+            if refresh_baseline is not None and (row["content"] or "").strip() != refresh_baseline:
+                raise DeferOperation(
+                    exec_date=datetime.now(UTC),
+                    reason=f"mental model {mental_model_id} changed while its refresh ran; rerunning on the new content",
+                )
+
+        if document_changed or refresh_baseline is not None:
             async with use_or_acquire(backend, conn) as read_conn:
                 current_row = await read_conn.fetchrow(
                     f"SELECT name, content FROM {fq_table('mental_models')} WHERE bank_id = $1 AND id = $2",
@@ -20640,7 +20771,13 @@ class MemoryEngine(MemoryEngineInterface):
                 )
             if current_row is None:
                 return None
+            # Refresh writes that carry no content (preserve, failure) rely on this unlocked
+            # read, which leaves a millisecond window before their UPDATE; taking the row lock
+            # for them too would close it. The content write re-checks under the row lock it
+            # already takes below.
+            _refuse_if_moved(current_row)
 
+        if document_changed:
             new_embedding_vec = await self._mental_model_embedding_vector(
                 bank_id,
                 name if name is not None else (current_row["name"] or ""),
@@ -20674,6 +20811,7 @@ class MemoryEngine(MemoryEngineInterface):
                 )
                 if locked_row is None:
                     return None
+                _refuse_if_moved(locked_row)
                 if trigger is not None:
                     trigger = self._merge_trigger(trigger, base=self._stored_trigger(locked_row["trigger"]))
                     trigger = _scope_mental_model_trigger(trigger, tag_scope)
@@ -20960,6 +21098,42 @@ class MemoryEngine(MemoryEngineInterface):
                 """
             await conn.execute(trim_sql, mental_model_id, bank_id, max_entries)
 
+    async def _pause_automatic_refresh_after_final_failure(self, task_dict: dict[str, Any], e: Exception) -> None:
+        """Pause a model's automatic refresh once its operation has failed for good.
+
+        Called from the worker only when no retry is left: on the last attempt, or on
+        a failure it never retries. Pausing on the attempt itself, as the refresh used
+        to, paused the page while the worker still had a retry queued — automatic
+        submits answered "paused" during the backoff, and a retry that then succeeded
+        cleared it again (#7456). A provider that is down or rate-limited will answer
+        later, so a temporary failure never pauses, even the last one (#5394, #6582).
+        """
+        if is_transient_remote_error(e):
+            return
+        await self._pause_automatic_refresh(task_dict.get("bank_id", ""), task_dict.get("mental_model_id", ""))
+
+    async def _pause_automatic_refresh(self, bank_id: str, mental_model_id: str) -> None:
+        """Stamp ``last_refresh_failed_at``, which stops the automatic triggers.
+
+        A failed refresh leaves ``last_refreshed_at`` behind, so the model still looks
+        stale and the scheduler used to queue the same doomed refresh every tick,
+        paying the LLM each time (#4532). See ``_automatic_refresh_paused``.
+
+        Best-effort, like the history row: the refresh has already failed and is about
+        to raise; losing this write must not also swallow that exception.
+        """
+        try:
+            backend = await self._get_backend()
+            async with acquire_with_retry(backend) as conn:
+                await conn.execute(
+                    f"UPDATE {fq_table('mental_models')} SET last_refresh_failed_at = now() "
+                    "WHERE bank_id = $1 AND id = $2",
+                    bank_id,
+                    mental_model_id,
+                )
+        except Exception as e:
+            logger.warning(f"Failed to pause automatic refresh for mental model {mental_model_id}: {e}")
+
     async def _record_mental_model_refresh_failure(
         self,
         bank_id: str,
@@ -20968,29 +21142,25 @@ class MemoryEngine(MemoryEngineInterface):
         outcome: "RefreshOperationOutcome",
         failure_reason: "RefreshFailureReason",
         error_message: str,
-        pause_automatic: bool = True,
     ) -> None:
-        """Record a refusal to write: stamp the model, and add a row to its history.
+        """Record a refusal to write as a row in the model's history.
 
         A failed refresh writes no content, so before this it left no trace on the
         model at all: the History tab kept rendering the last SUCCESSFUL trace as
         though it were current, and the only record of the failure was prose on an
         async-operation row that a mental-model view never reads (#2894).
 
-        ``last_refresh_failed_at`` is what stops the automatic triggers: the failure
-        leaves ``last_refreshed_at`` behind, so the model still looks stale and the
-        scheduler used to queue the same doomed refresh every tick, paying the LLM
-        each time (#4532). See ``_automatic_refresh_paused``.
-
-        ``pause_automatic=False`` writes the history row but not the stamp: a
-        transient provider failure (429, 5xx, timeout) is not the same doomed prompt,
-        and pausing on it froze pages for days after a rate limit had lifted (#5394).
+        Written for every failed attempt. Pausing the automatic triggers is decided
+        apart from this, by the worker, once no retry is left (#7456): this used to
+        stamp the pause on every attempt, including ones the worker was about to retry.
 
         Best-effort by design — the refresh has already failed and is about to
-        raise; losing either write must not also swallow that exception, and the
+        raise; losing the write must not also swallow that exception, and the
         operation still carries the same reason in its typed ``details``.
         """
         config = get_config()
+        if not config.enable_mental_model_history:
+            return
         content = json.dumps(
             {
                 "kind": _MM_HISTORY_KIND_FAILURE,
@@ -21002,25 +21172,14 @@ class MemoryEngine(MemoryEngineInterface):
         try:
             backend = await self._get_backend()
             async with acquire_with_retry(backend) as conn:
-                # Stamp first, on its own statement: it is the one that stops the
-                # automatic triggers, so it must land even if the audit row below
-                # (optional, and capped) cannot be written.
-                if pause_automatic:
-                    await conn.execute(
-                        f"UPDATE {fq_table('mental_models')} SET last_refresh_failed_at = now() "
-                        "WHERE bank_id = $1 AND id = $2",
-                        bank_id,
-                        mental_model_id,
-                    )
-                if config.enable_mental_model_history:
-                    await self._insert_mental_model_history_row(
-                        conn,
-                        bank_id,
-                        mental_model_id,
-                        content,
-                        config.mental_model_history_max_entries,
-                        is_failure=True,
-                    )
+                await self._insert_mental_model_history_row(
+                    conn,
+                    bank_id,
+                    mental_model_id,
+                    content,
+                    config.mental_model_history_max_entries,
+                    is_failure=True,
+                )
         except Exception as e:
             logger.warning(f"Failed to record refresh failure for mental model {mental_model_id}: {e}")
 
@@ -25638,7 +25797,8 @@ class MemoryEngine(MemoryEngineInterface):
         moves ``last_refreshed_at`` past ``last_refresh_failed_at``.
 
         A temporary provider failure (rate limit, 5xx, quota reset) never sets
-        ``last_refresh_failed_at``, so it does not pause anything (#5394).
+        ``last_refresh_failed_at``, so it does not pause anything (#5394). Nor does an
+        attempt the worker will retry: only the operation's final failure pauses (#7456).
         """
         backend = await self._get_backend()
         async with acquire_with_retry(backend) as conn:

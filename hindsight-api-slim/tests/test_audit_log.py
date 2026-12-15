@@ -546,3 +546,54 @@ async def test_destructive_ops_are_logged_with_audit_disabled(memory, caplog):
             f"action={action} bank={bid} transport=http" in line and f"status={status}" in line for line in lines
         ), (action, lines)
     assert all("schema=" in line and "tenant=" in line for line in lines)
+
+
+async def _drive_page_routes(client: httpx.AsyncClient, bid: str) -> None:
+    """Create a folder and a page, rename the page, delete the folder — once on each path."""
+    await client.put(f"/v1/default/banks/{bid}", json={"name": "Pages"})
+    # (current path, deprecated alias): the page itself is created at the bare prefix on the new path.
+    for prefix, pages_path in (("pages", "pages"), ("knowledge-base", "knowledge-base/pages")):
+        folder = await client.post(f"/v1/default/banks/{bid}/{prefix}/folders", json={"name": f"F {prefix}"})
+        assert folder.status_code == 201, folder.text
+        folder_id = folder.json()["id"]
+        page = await client.post(
+            f"/v1/default/banks/{bid}/{pages_path}",
+            json={"name": f"P {prefix}", "source_query": "What is known?", "parent_id": folder_id},
+        )
+        assert page.status_code == 201, page.text
+        page_id = page.json()["page_id"]
+        renamed = await client.patch(f"/v1/default/banks/{bid}/{prefix}/nodes/{page_id}", json={"name": "Renamed"})
+        assert renamed.status_code == 200, renamed.text
+        # Deleting the folder takes its page (and the page's mental model) with it.
+        deleted = await client.delete(f"/v1/default/banks/{bid}/{prefix}/nodes/{folder_id}")
+        assert deleted.status_code == 200, deleted.text
+
+
+@pytest.mark.asyncio
+async def test_page_write_routes_are_audited(audit_api_client, bank_id):
+    """#7455: every page write leaves one audit entry, on the current path and the deprecated one."""
+    await _drive_page_routes(audit_api_client, bank_id)
+    await asyncio.sleep(1.0)
+
+    response = await audit_api_client.get(f"/v1/default/banks/{bank_id}/audit-logs", params={"limit": 100})
+    assert response.status_code == 200
+    actions = [item["action"] for item in response.json()["items"]]
+    for action in ("create_page_folder", "create_page", "update_page_node", "delete_page_node"):
+        assert actions.count(action) == 2, (action, actions)
+
+
+@pytest.mark.asyncio
+async def test_page_write_routes_not_audited_when_disabled(memory):
+    """#7455: with audit off, the page routes write no audit entry."""
+    memory._audit_logger._enabled = False
+    enable_audit_default(memory, False)
+
+    app = create_app(memory, initialize_memory=False)
+    transport = httpx.ASGITransport(app=app)
+    bid = f"audit_pages_off_{uuid.uuid4().hex[:8]}"
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        await _drive_page_routes(client, bid)
+        await asyncio.sleep(0.5)
+        response = await client.get(f"/v1/default/banks/{bid}/audit-logs")
+    assert response.status_code == 200
+    assert response.json()["total"] == 0

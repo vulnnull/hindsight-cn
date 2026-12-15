@@ -1272,6 +1272,14 @@ class MemoriesExtension(Extension, ABC):
     #: Bank-scoped via :meth:`store_owned_for`, for a router whose banks live in different backends.
     store_owned: bool = False
 
+    def session_turn_store(self, bank_id: str) -> "TurnStore | None":
+        """The store that keeps this bank's session turns, when this store keeps them itself.
+
+        ``None`` (the default) keeps them in Postgres (``PostgresTurnStore``). A store that owns its
+        banks can keep a bank's turns beside its memories by returning its own ``TurnStore``; the
+        sessions service asks per call, so a router answers per bank."""
+        return None
+
     def store_owned_for(self, bank_id: str) -> bool:
         """Per-bank form of :attr:`store_owned`. Defaults to the class attribute, so a
         single-backend extension needs no override. A router whose banks live in different backends
@@ -2308,7 +2316,13 @@ class MemoriesExtension(Extension, ABC):
 
         Like :meth:`entities_for_units` but carrying each entity's label, because
         recall shows the name on the fact. An observation with no direct postings
-        inherits its source memories' entities, so a hit reads the same either way.
+        inherits its source memories' entities, so a hit reads the same either way —
+        but only from sources whose tag set contains the observation's or is contained
+        by it. A source sent by an explicit scope to an audience it has no tag of
+        (private facts consolidated into ``audience:company``) lends the observation
+        its text, not its labels, or the private name surfaces in that scope's tree and
+        recall (#7380). A store that unions the entities when the observation is
+        written applies the same rule there.
         """
 
     @abstractmethod
@@ -2426,6 +2440,16 @@ class MemoriesExtension(Extension, ABC):
         A delta page refresh reads them to ask a decision model which could
         change the page, instead of searching for them. None means this store cannot
         list them, and the refresh searches as it always has.
+        """
+        return None
+
+    async def open_writes_floor(self, *, conn) -> datetime | None:
+        """A time every not-yet-visible memory write is stamped at or after, or None.
+
+        Read before :meth:`newest_memory_updated_at`, it lets a refresh keep its
+        watermark below a write that started earlier but commits later than the
+        newest row it saw (#7477). None — the default, for a store that cannot tell —
+        keeps the watermark at the newest row seen.
         """
         return None
 
@@ -2892,7 +2916,10 @@ class MemoriesExtension(Extension, ABC):
 
     @abstractmethod
     async def graph_entity_rows(self, *, conn, fq_table, bank_id: str, unit_ids: list[str]) -> list[dict[str, Any]]:
-        """``(unit_id, entity_id, canonical_name)`` rows for the graph view's entity edges."""
+        """``(unit_id, entity_id, canonical_name)`` rows for the graph view's entity edges.
+
+        An observation's rows are the ones it inherits, under the same scope rule as
+        :meth:`entity_map_for_units`: the engine no longer copies its sources' rows onto it."""
 
     @abstractmethod
     async def graph_direct_links(self, *, conn, fq_table, bank_id: str, unit_ids: list[str]) -> list[dict[str, Any]]:
@@ -2924,8 +2951,11 @@ class MemoriesExtension(Extension, ABC):
         This default composes the parts, which is right where they really are different queries
         (SQL joins different tables per question). A store that would re-read overrides it.
 
-        ``entity_rows`` covers the units AND their source memories, because an observation borrows
-        its sources' entities for the render.
+        The ids asked about are the units AND their source memories: an observation borrows its
+        sources' links for the render. ``entity_rows`` comes back for the same ids, so it holds the
+        sources' rows too, unused: an observation's own rows already carry what it inherits
+        (:meth:`graph_entity_rows`, #7380), and splitting the ids would change the one-pass
+        :meth:`graph_links_and_entities` every store overrides.
         """
         page = await self.graph_units(
             conn=conn,

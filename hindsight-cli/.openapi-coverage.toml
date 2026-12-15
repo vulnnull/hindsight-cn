@@ -224,3 +224,14 @@ primary = "Creating an alias never changes which id the bank is displayed under;
 
 [fields.set_bank_alias_primary]
 primary = "Exposed inverted as `--clear` on `bank alias primary`: the command's whole purpose is to promote, so the flag only has to express the opposite."
+
+[fields.append_session]
+messages = "Read from a JSON file (`session append --messages-file`) or built from --role / --text."
+session = "Flattened into --document / --thoughts / --drop-saved-turns / --index-tool-output on `session append`; tags, context, strategy, observation_scopes, metadata and document_id are what a client sets up, not something a person types."
+state = "The working-tree state a coding-agent plugin sends with each edit; not something a person types."
+
+[fields.update_session]
+document = "--document on `session update` (SessionFlags in commands/session.rs, flattened into main.rs)."
+thoughts = "--thoughts on `session update` (SessionFlags)."
+drop_saved_turns = "--drop-saved-turns on `session update` (SessionFlags)."
+index_tool_output = "--index-tool-output on `session update` (SessionFlags)."

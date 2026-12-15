@@ -1078,6 +1078,7 @@ ENV_DEFAULT_TIMEZONE = "HINDSIGHT_API_DEFAULT_TIMEZONE"
 ENV_ENABLE_DOCUMENT_EXPORT_API = "HINDSIGHT_API_ENABLE_DOCUMENT_EXPORT_API"
 ENV_ENABLE_DOCUMENT_IMPORT_API = "HINDSIGHT_API_ENABLE_DOCUMENT_IMPORT_API"
 ENV_ENABLE_KB = "HINDSIGHT_API_ENABLE_KB"
+ENV_ENABLE_SESSIONS = "HINDSIGHT_API_ENABLE_SESSIONS"
 
 # Observations settings (consolidated knowledge from facts)
 ENV_ENABLE_OBSERVATIONS = "HINDSIGHT_API_ENABLE_OBSERVATIONS"
@@ -1171,6 +1172,18 @@ ENV_WORKER_TASK_RETRY_BACKOFF_SECONDS = "HINDSIGHT_API_WORKER_TASK_RETRY_BACKOFF
 ENV_WORKER_HTTP_PORT = "HINDSIGHT_API_WORKER_HTTP_PORT"
 ENV_WORKER_MAX_SLOTS = "HINDSIGHT_API_WORKER_MAX_SLOTS"
 ENV_WORKER_SHUTDOWN_DRAIN_SECONDS = "HINDSIGHT_API_WORKER_SHUTDOWN_DRAIN_SECONDS"
+
+# Live sessions: how long Hindsight lets a session settle before it checks a moment
+ENV_SESSION_CHECK_QUIET_MS = "HINDSIGHT_API_SESSION_CHECK_QUIET_MS"
+ENV_SESSION_CHECK_MAX_WAIT_MS = "HINDSIGHT_API_SESSION_CHECK_MAX_WAIT_MS"
+ENV_SESSION_IDLE_MS = "HINDSIGHT_API_SESSION_IDLE_MS"
+ENV_SESSION_SAVE_EVERY_TURNS = "HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS"
+# A session's flags when it is created without them (per bank)
+ENV_SESSION_DOCUMENT = "HINDSIGHT_API_SESSION_DOCUMENT"
+ENV_SESSION_THOUGHTS = "HINDSIGHT_API_SESSION_THOUGHTS"
+ENV_SESSION_DROP_SAVED_TURNS = "HINDSIGHT_API_SESSION_DROP_SAVED_TURNS"
+ENV_SESSION_INDEX_TOOL_OUTPUT = "HINDSIGHT_API_SESSION_INDEX_TOOL_OUTPUT"
+ENV_SESSION_RETENTION_DAYS = "HINDSIGHT_API_SESSION_RETENTION_DAYS"
 # How long a task shed for store backpressure is held before it is retried.
 ENV_BACKPRESSURE_DEFER_SECONDS = "HINDSIGHT_API_BACKPRESSURE_DEFER_SECONDS"
 ENV_OPERATION_RETENTION_DAYS = "HINDSIGHT_API_OPERATION_RETENTION_DAYS"
@@ -1323,6 +1336,7 @@ ENV_FAIL_ON_EXTRACTION_ERRORS = "HINDSIGHT_API_FAIL_ON_EXTRACTION_ERRORS"
 
 # LLM request tracing settings
 ENV_LLM_TRACE_ENABLED = "HINDSIGHT_API_LLM_TRACE_ENABLED"
+ENV_LLM_TRACE_DETAIL = "HINDSIGHT_API_LLM_TRACE_DETAIL"
 ENV_LLM_TRACE_SCOPES = "HINDSIGHT_API_LLM_TRACE_SCOPES"
 ENV_LLM_TRACE_EXCLUDE_SCOPES = "HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES"
 ENV_LLM_TRACE_RETENTION_DAYS = "HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS"
@@ -1848,7 +1862,7 @@ DECISION_MODEL_PROVIDERS = ("none", *DECISION_MODEL_PROVIDER_DEFAULTS)
 # The providers reflect's decision-orchestrated mode and the delta page gate run on
 # (MemoryEngine._reflect_decision_model): the ones measured there. Every provider speaks the same
 # questions through DecisionModel, so this is a list of what was checked, not of what can work.
-REFLECT_DECISION_MODEL_PROVIDERS = frozenset({"hindsight", "typesafe", "gemini"})
+REFLECT_DECISION_MODEL_PROVIDERS = frozenset({"hindsight", "typesafe", "cloudflare", "gemini", "openai"})
 DEFAULT_DECISION_MODEL_PROVIDER = "none"
 DEFAULT_DECISION_MODEL_TIMEOUT = 60.0
 DEFAULT_DECISION_MODEL_MAX_CONCURRENT = 24
@@ -2238,6 +2252,9 @@ DEFAULT_ENABLE_DOCUMENT_IMPORT_API = True
 # Off, the knowledge bank HTTP routes answer 404, reflect ignores linked knowledge banks and the UI
 # hides them.
 DEFAULT_ENABLE_KB = True
+# Live sessions (append, notes, thoughts) are not launched yet: off, their HTTP routes answer 404, their
+# MCP tools are hidden and the UI hides the Sessions tab.
+DEFAULT_ENABLE_SESSIONS = False
 
 # Observations defaults (consolidated knowledge from facts)
 DEFAULT_ENABLE_OBSERVATIONS = True  # Observations enabled by default
@@ -2402,6 +2419,29 @@ DEFAULT_WORKER_POLL_INTERVAL_MS = 500  # Poll database every 500ms
 DEFAULT_WORKER_MAX_RETRIES = 3  # Max retries before marking task failed
 DEFAULT_WORKER_TASK_RETRY_BACKOFF_SECONDS = 60  # Seconds between retries on transient task failure
 DEFAULT_WORKER_HTTP_PORT = 8889  # HTTP port for worker metrics/health
+
+# A moment is checked once its session has been quiet this long, or at the latest this long after
+# it appeared: an agent's plan and the command right after it are one check, not two. The values
+# the sde-bench client watcher used (1s quiet, 3s at most).
+DEFAULT_SESSION_CHECK_QUIET_MS = 1000
+DEFAULT_SESSION_CHECK_MAX_WAIT_MS = 3000
+# A session quiet this long is idle: its unsaved turns are saved (a client that stopped mid-turn).
+DEFAULT_SESSION_IDLE_MS = 600_000
+# A session with `document` on is saved into its document once this many turns have ended since the
+# last save (and when it goes idle). Each save appends to the document and re-chunks it, so saving
+# every turn paid that for every reply.
+DEFAULT_SESSION_SAVE_EVERY_TURNS = 10
+# A new session's flags, unless its first append sets them: saved into its document, no thoughts,
+# its turns kept after the save, tool outputs searchable.
+DEFAULT_SESSION_DOCUMENT = True
+DEFAULT_SESSION_THOUGHTS = False
+DEFAULT_SESSION_DROP_SAVED_TURNS = False
+DEFAULT_SESSION_INDEX_TOOL_OUTPUT = True
+# Sessions' turns and moments are kept this many days, like the LLM request log: the conversation is
+# memory once saved into its document, and the turn table is the one that grows with every message
+# (562 MB for 3.5k sessions on a live bank, 2026-12-09). A turn not saved yet is never removed. 0 keeps
+# them forever.
+DEFAULT_SESSION_RETENTION_DAYS = 7
 DEFAULT_WORKER_MAX_SLOTS = 10  # Total concurrent tasks per worker
 # How long shutdown waits for in-flight tasks before cancelling them and handing their
 # rows back to 'pending'. Counted from SIGTERM. Drain + ~5s cancel + ~2s release must fit
@@ -2544,6 +2584,8 @@ DEFAULT_FAIL_ON_EXTRACTION_ERRORS = (
 
 # LLM request tracing defaults
 DEFAULT_LLM_TRACE_ENABLED = True  # Enabled by default
+LLM_TRACE_DETAILS = frozenset({"full", "metadata"})
+DEFAULT_LLM_TRACE_DETAIL = "full"  # "metadata" stores no prompts, replies, request details or error text
 DEFAULT_LLM_TRACE_SCOPES = ""  # Empty = trace all call scopes
 DEFAULT_LLM_TRACE_EXCLUDE_SCOPES = ""  # Empty = exclude nothing
 DEFAULT_LLM_TRACE_RETENTION_DAYS = 1  # Retain trace rows for 1 day by default
@@ -4224,6 +4266,7 @@ class HindsightConfig:
     enable_document_export_api: bool
     enable_document_import_api: bool
     enable_kb: bool
+    enable_sessions: bool
 
     # Observations settings (consolidated knowledge from facts)
     enable_observations: bool
@@ -4338,6 +4381,15 @@ class HindsightConfig:
     worker_enabled: bool
     worker_id: str | None
     worker_poll_interval_ms: int
+    session_check_quiet_ms: int
+    session_check_max_wait_ms: int
+    session_idle_ms: int
+    session_save_every_turns: int
+    session_document: bool
+    session_thoughts: bool
+    session_drop_saved_turns: bool
+    session_retention_days: int  # 0 = keep forever
+    session_index_tool_output: bool
     worker_max_retries: int
     worker_task_retry_backoff_seconds: int
     worker_http_port: int
@@ -4397,6 +4449,7 @@ class HindsightConfig:
 
     # LLM request tracing configuration (static - server-level only)
     llm_trace_enabled: bool  # Master switch for per-bank LLM request tracing
+    llm_trace_detail: str  # "full" stores prompts and replies; "metadata" only usage, timing and status
     llm_trace_scopes: list[str]  # Allowlist of call scopes to trace (empty = all)
     llm_trace_exclude_scopes: list[str]  # Call scopes never traced; wins over the allowlist
     llm_trace_retention_days: int  # -1 = keep forever, >0 = delete after N days
@@ -4716,6 +4769,11 @@ class HindsightConfig:
         "mcp_enabled_tools",
         # Instructions sent to MCP clients when they connect to the bank
         "mcp_server_instructions",
+        # A new session's flags (sessions/service.py), per bank
+        "session_document",
+        "session_thoughts",
+        "session_drop_saved_turns",
+        "session_index_tool_output",
         # Audit logging on/off, per bank. The actions allowlist and retention
         # window remain server-level and are deliberately not configurable.
         "audit_log_enabled",
@@ -6245,6 +6303,7 @@ class HindsightConfig:
             ).lower()
             == "true",
             enable_kb=os.getenv(ENV_ENABLE_KB, str(DEFAULT_ENABLE_KB)).lower() == "true",
+            enable_sessions=_parse_boolean_env(ENV_ENABLE_SESSIONS, DEFAULT_ENABLE_SESSIONS),
             # Observations settings (consolidated knowledge from facts)
             enable_observations=os.getenv(ENV_ENABLE_OBSERVATIONS, str(DEFAULT_ENABLE_OBSERVATIONS)).lower() == "true",
             enable_auto_consolidation=os.getenv(
@@ -6386,6 +6445,23 @@ class HindsightConfig:
             worker_enabled=os.getenv(ENV_WORKER_ENABLED, str(DEFAULT_WORKER_ENABLED)).lower() == "true",
             worker_id=os.getenv(ENV_WORKER_ID) or DEFAULT_WORKER_ID,
             worker_poll_interval_ms=int(os.getenv(ENV_WORKER_POLL_INTERVAL_MS, str(DEFAULT_WORKER_POLL_INTERVAL_MS))),
+            session_check_quiet_ms=int(os.getenv(ENV_SESSION_CHECK_QUIET_MS, str(DEFAULT_SESSION_CHECK_QUIET_MS))),
+            session_check_max_wait_ms=int(
+                os.getenv(ENV_SESSION_CHECK_MAX_WAIT_MS, str(DEFAULT_SESSION_CHECK_MAX_WAIT_MS))
+            ),
+            session_idle_ms=int(os.getenv(ENV_SESSION_IDLE_MS, str(DEFAULT_SESSION_IDLE_MS))),
+            session_save_every_turns=max(
+                1, int(os.getenv(ENV_SESSION_SAVE_EVERY_TURNS, str(DEFAULT_SESSION_SAVE_EVERY_TURNS)))
+            ),
+            session_document=_parse_boolean_env(ENV_SESSION_DOCUMENT, DEFAULT_SESSION_DOCUMENT),
+            session_thoughts=_parse_boolean_env(ENV_SESSION_THOUGHTS, DEFAULT_SESSION_THOUGHTS),
+            session_drop_saved_turns=_parse_boolean_env(ENV_SESSION_DROP_SAVED_TURNS, DEFAULT_SESSION_DROP_SAVED_TURNS),
+            session_retention_days=_parse_non_negative_int(
+                ENV_SESSION_RETENTION_DAYS, os.getenv(ENV_SESSION_RETENTION_DAYS), DEFAULT_SESSION_RETENTION_DAYS
+            ),
+            session_index_tool_output=_parse_boolean_env(
+                ENV_SESSION_INDEX_TOOL_OUTPUT, DEFAULT_SESSION_INDEX_TOOL_OUTPUT
+            ),
             worker_max_retries=int(os.getenv(ENV_WORKER_MAX_RETRIES, str(DEFAULT_WORKER_MAX_RETRIES))),
             worker_task_retry_backoff_seconds=int(
                 os.getenv(
@@ -6538,6 +6614,10 @@ class HindsightConfig:
             == "true",
             # LLM request tracing configuration (static, server-level only)
             llm_trace_enabled=os.getenv(ENV_LLM_TRACE_ENABLED, str(DEFAULT_LLM_TRACE_ENABLED)).lower() == "true",
+            llm_trace_detail=_parse_optional_choice(
+                ENV_LLM_TRACE_DETAIL, os.getenv(ENV_LLM_TRACE_DETAIL, "").strip(), LLM_TRACE_DETAILS
+            )
+            or DEFAULT_LLM_TRACE_DETAIL,
             llm_trace_scopes=[
                 s.strip() for s in os.getenv(ENV_LLM_TRACE_SCOPES, DEFAULT_LLM_TRACE_SCOPES).split(",") if s.strip()
             ],

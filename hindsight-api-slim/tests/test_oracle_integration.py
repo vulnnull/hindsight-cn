@@ -1382,6 +1382,84 @@ class TestAdvancedFeatures:
             await _safe_cleanup(oracle_memory, bank_id, request_context)
 
     @pytest.mark.asyncio
+    async def test_observation_inherits_entities_only_from_sources_in_its_scope(
+        self, oracle_memory: MemoryEngine, request_context: RequestContext
+    ):
+        """#7380 on the observation_sources junction: a company observation built on a company
+        fact (Marta) and a private one (Dr. Bianchi) is labelled Marta only, in the memory view
+        and in the scope's entity list."""
+        # Seeds store tables directly, as the store would; fq_table refuses them (#4969).
+        from hindsight_api.engine.schema import fq_store_table as fq_table
+
+        bank_id = _bank_id("obsscope")
+        dim = oracle_memory.embeddings.dimension
+        company = json.dumps(["audience:company"])
+        try:
+            await oracle_memory.ensure_bank_profile(bank_id=bank_id, request_context=request_context)
+            backend = await oracle_memory._get_backend()
+            async with backend.transaction() as conn:
+                ids = await backend.ops.insert_facts_batch(
+                    conn,
+                    bank_id,
+                    fact_texts=["Marta's leave is covered", "Marta sees Dr. Bianchi", "Marta is away on Monday"],
+                    embeddings=[embedding_to_pgvector([1.0] + [0.0] * (dim - 1))] * 3,
+                    event_dates=[datetime(2024, 1, 1, tzinfo=timezone.utc)] * 3,
+                    occurred_starts=[None] * 3,
+                    occurred_ends=[None] * 3,
+                    mentioned_ats=[None] * 3,
+                    contexts=[""] * 3,
+                    fact_types=["world", "world", "observation"],
+                    metadata_jsons=["{}"] * 3,
+                    chunk_ids=[None] * 3,
+                    document_ids=[None] * 3,
+                    tags_list=[
+                        json.dumps(["audience:company", "user:marta"]),
+                        json.dumps(["audience:private"]),
+                        company,
+                    ],
+                    observation_scopes_list=[None] * 3,
+                    text_signals_list=[None] * 3,
+                    attachment_ids_list=[None] * 3,
+                )
+                company_fact, private_fact, obs = ids
+                names = {}
+                for name in ("Marta", "Dr. Bianchi"):
+                    names[name] = str(uuid.uuid4())
+                    await conn.execute(
+                        f"INSERT INTO {fq_table('entities')} (id, bank_id, canonical_name) VALUES ($1, $2, $3)",
+                        names[name],
+                        bank_id,
+                        name,
+                    )
+                for unit_id, name in ((company_fact, "Marta"), (private_fact, "Marta"), (private_fact, "Dr. Bianchi")):
+                    await conn.execute(
+                        f"INSERT INTO {fq_table('unit_entities')} (unit_id, entity_id) VALUES ($1, $2)",
+                        unit_id,
+                        names[name],
+                    )
+                for src in (company_fact, private_fact):
+                    await conn.execute(
+                        f"INSERT INTO {fq_table('observation_sources')} (observation_id, source_id) VALUES ($1, $2)",
+                        obs,
+                        src,
+                    )
+
+            unit = await oracle_memory.get_memory_unit(
+                bank_id=bank_id, memory_id=str(obs), request_context=request_context
+            )
+            assert unit is not None and unit["entities"] == ["Marta"]
+            listing = await oracle_memory.list_entities(
+                bank_id, tags=["audience:company"], tags_match="all_strict", request_context=request_context
+            )
+            assert {e["canonical_name"]: e["mention_count"] for e in listing["items"]} == {"Marta": 2}
+            graph = await oracle_memory.get_graph_data(
+                bank_id, "observation", tags=["audience:company"], request_context=request_context
+            )
+            assert [(r["id"], r["entities"]) for r in graph["table_rows"]] == [(str(obs), "Marta")]
+        finally:
+            await _safe_cleanup(oracle_memory, bank_id, request_context)
+
+    @pytest.mark.asyncio
     async def test_task_queue(self, oracle_memory: MemoryEngine, request_context: RequestContext):
         bank_id = _bank_id("taskq")
         try:

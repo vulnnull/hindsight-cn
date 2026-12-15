@@ -52,7 +52,9 @@ def test_derived_edges_stop_at_the_cap_and_stored_links_come_first() -> None:
 def test_small_graph_keeps_every_edge() -> None:
     source = uuid.uuid4()
     obs_a, obs_b = _unit("observation", [source]), _unit("observation", [source])
-    entity_rows = [{"unit_id": source, "entity_id": uuid.uuid4(), "canonical_name": "Alice"}]
+    # The store hands each observation its inherited rows (#7380); the assembly copies none.
+    alice = uuid.uuid4()
+    entity_rows = [{"unit_id": unit["id"], "entity_id": alice, "canonical_name": "Alice"} for unit in (obs_a, obs_b)]
 
     data = _assemble_graph_data([obs_a, obs_b], [], entity_rows, total_count=2, limit=10)
 

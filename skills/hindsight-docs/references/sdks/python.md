@@ -232,3 +232,39 @@ with Hindsight(base_url="http://localhost:8888") as client:
     results = client.recall(bank_id="python-sdk-bank", query="Hello")
 # Client automatically closed
 ```
+
+## Bring Your Own HTTP Client
+
+By default the client sends requests with its own aiohttp session. If your code runs on event loops it does not own (`asyncio.run` per call, short-lived worker threads), you may want it on the same HTTP stack as the rest of your app instead. Pass `rest_client=` to `ApiClient` (or to `Hindsight`):
+
+```python
+import asyncio
+
+from hindsight_client_api import ApiClient, Configuration
+from hindsight_client_api.api.banks_api import BanksApi
+from hindsight_client_api.rest import RESTClientObject
+
+async def main():
+    configuration = Configuration(host="http://localhost:8888")
+    # Any object with async request(...) and async close() works here,
+    # e.g. an adapter over your own httpx client.
+    transport = RESTClientObject(configuration)
+
+    async with ApiClient(configuration, rest_client=transport) as api_client:
+        banks = await BanksApi(api_client).list_banks(
+            _headers={"Authorization": "Bearer per-call-token"},
+        )
+        print(banks.total)
+
+    # The ApiClient left your transport open; closing it is up to you.
+    await transport.close()
+
+asyncio.run(main())
+```
+
+The object you pass must provide:
+
+- `async request(method, url, headers=None, body=None, post_params=None, _request_timeout=None)`, returning a response with `status`, `reason`, `data`, `async read()`, `getheader(name, default=None)` and `getheaders()` (the same shape as `hindsight_client_api.rest.RESTResponse`).
+- `async close()`.
+
+A client you pass in is yours: `close()`, `aclose()` and `async with` leave it open. When you don't pass one, the library creates its own and closes it as before.

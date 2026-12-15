@@ -733,6 +733,58 @@
           "description": "Enable audit logging for this bank (overrides the server default)",
           "title": "Audit Log Enabled"
         },
+        "session_document": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New sessions are saved into their document (unless their append says)",
+          "title": "Session Document"
+        },
+        "session_thoughts": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New sessions get thoughts back",
+          "title": "Session Thoughts"
+        },
+        "session_drop_saved_turns": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New sessions delete their turns once saved into the document",
+          "title": "Session Drop Saved Turns"
+        },
+        "session_index_tool_output": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "New sessions make tool outputs searchable",
+          "title": "Session Index Tool Output"
+        },
         "store_document_text": {
           "anyOf": [
             {

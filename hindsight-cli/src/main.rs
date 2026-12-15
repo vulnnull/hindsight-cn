@@ -100,6 +100,10 @@ enum Commands {
     #[command(subcommand)]
     Operation(OperationCommands),
 
+    /// Sessions: list, show, read turns, search, append, update, delete
+    #[command(subcommand)]
+    Session(SessionCommands),
+
     /// Manage mental models (user-curated summaries)
     #[command(subcommand)]
     MentalModel(MentalModelCommands),
@@ -674,6 +678,10 @@ enum MemoryCommands {
         /// Exclude specific mental models by ID (comma-separated)
         #[arg(long, value_delimiter = ',')]
         exclude_mental_model_ids: Option<Vec<String>>,
+
+        /// Allow an empty answer when memory holds nothing that answers the query
+        #[arg(long)]
+        abstain: bool,
     },
 
     /// Store (retain) a single memory
@@ -1119,6 +1127,150 @@ enum TagCommands {
         /// Offset for pagination
         #[arg(short = 's', long, default_value = "0")]
         offset: i64,
+    },
+}
+
+#[derive(Subcommand)]
+enum SessionCommands {
+    /// List a bank's sessions, most recently active first
+    List {
+        /// Bank ID
+        bank_id: String,
+
+        /// Match on the session id
+        #[arg(short = 'q', long)]
+        query: Option<String>,
+
+        /// Maximum number of results
+        #[arg(short = 'l', long, default_value = "50")]
+        limit: u64,
+
+        /// Offset for pagination
+        #[arg(short = 's', long, default_value = "0")]
+        offset: u64,
+    },
+
+    /// Show one session: counts, recent checks, notes
+    Get {
+        /// Bank ID
+        bank_id: String,
+        /// Session ID
+        session_id: String,
+
+        /// Also print, for each note, the steps that made it
+        #[arg(long)]
+        trace: bool,
+    },
+
+    /// Read a session's turns in order: what was said, the tools called and their output
+    Turns {
+        /// Bank ID
+        bank_id: String,
+        /// Session ID
+        session_id: String,
+
+        /// The first turn to show
+        #[arg(long, default_value = "1")]
+        from_seq: u64,
+
+        /// The last turn to show
+        #[arg(long)]
+        to_seq: Option<u64>,
+
+        /// Maximum number of turns
+        #[arg(short = 'l', long, default_value = "100")]
+        limit: u64,
+    },
+
+    /// Search what was said in a bank's sessions, best match first
+    Search {
+        /// Bank ID
+        bank_id: String,
+        /// The words to find
+        query: String,
+
+        /// Only this session (repeat for more)
+        #[arg(long = "session")]
+        sessions: Vec<String>,
+
+        /// Only turns from this time on (ISO 8601)
+        #[arg(long)]
+        start_date: Option<String>,
+
+        /// Only turns before this time (ISO 8601)
+        #[arg(long)]
+        end_date: Option<String>,
+
+        /// Only what this side said: user or assistant
+        #[arg(long)]
+        role: Option<String>,
+
+        /// Maximum number of hits
+        #[arg(short = 'l', long, default_value = "25")]
+        limit: u64,
+    },
+
+    /// Change a session's flags
+    Update {
+        /// Bank ID
+        bank_id: String,
+        /// Session ID
+        session_id: String,
+
+        #[command(flatten)]
+        flags: commands::session::SessionFlags,
+    },
+
+    /// Send events to a session (creating it), and print the notes it has for you
+    Append {
+        /// Bank ID
+        bank_id: String,
+        /// Session ID
+        session_id: String,
+
+        /// A JSON file holding an array of OpenAI-style messages, each with an `id`
+        /// (instead of one message from the flags)
+        #[arg(long)]
+        messages_file: Option<String>,
+
+        /// The message's own id: sending it again stores nothing twice (default: a fresh one)
+        #[arg(long)]
+        id: Option<String>,
+
+        /// Who said it: user, assistant, tool, system
+        #[arg(long, default_value = "user")]
+        role: String,
+
+        /// What was said (or, with --role tool, what the tool returned)
+        #[arg(long)]
+        text: Option<String>,
+
+        /// With --role tool: the tool call this answers
+        #[arg(long)]
+        tool_call_id: Option<String>,
+
+        /// The assistant finished its turn: the turn is saved into memory
+        #[arg(long)]
+        turn_end: bool,
+
+        #[command(flatten)]
+        flags: commands::session::SessionFlags,
+
+        /// The seq of the last note you delivered: only notes after it come back
+        #[arg(long)]
+        acked_thought: Option<u64>,
+    },
+
+    /// Delete a session (the document it saved stays)
+    Delete {
+        /// Bank ID
+        bank_id: String,
+        /// Session ID
+        session_id: String,
+
+        /// Skip confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
     },
 }
 
@@ -1891,9 +2043,10 @@ fn run() -> Result<()> {
     let api_key = config.api_key.clone();
 
     // Create API client
-    let client = ApiClient::new(api_url.clone(), api_key.clone()).unwrap_or_else(|e| {
-        errors::handle_api_error(e, &api_url);
-    });
+    let client = ApiClient::new(api_url.clone(), api_key.clone(), config.timeout_secs)
+        .unwrap_or_else(|e| {
+            errors::handle_api_error(e, &api_url);
+        });
 
     // Execute command and handle errors
     let result: Result<()> = match cli.command {
@@ -2183,6 +2336,7 @@ fn run() -> Result<()> {
                 fact_types,
                 exclude_mental_models,
                 exclude_mental_model_ids,
+                abstain,
             } => commands::memory::reflect(
                 &client,
                 &bank_id,
@@ -2197,6 +2351,7 @@ fn run() -> Result<()> {
                 fact_types,
                 exclude_mental_models,
                 exclude_mental_model_ids,
+                abstain,
                 verbose,
                 output_format,
             ),
@@ -2366,6 +2521,94 @@ fn run() -> Result<()> {
                 verbose,
                 output_format,
             ),
+        },
+
+        // Session commands
+        Commands::Session(session_cmd) => match session_cmd {
+            SessionCommands::List {
+                bank_id,
+                query,
+                limit,
+                offset,
+            } => commands::session::list(&client, &bank_id, query, limit, offset, output_format),
+            SessionCommands::Get {
+                bank_id,
+                session_id,
+                trace,
+            } => commands::session::get(&client, &bank_id, &session_id, trace, output_format),
+            SessionCommands::Turns {
+                bank_id,
+                session_id,
+                from_seq,
+                to_seq,
+                limit,
+            } => commands::session::turns(
+                &client,
+                &bank_id,
+                &session_id,
+                from_seq,
+                to_seq,
+                limit,
+                output_format,
+            ),
+            SessionCommands::Search {
+                bank_id,
+                query,
+                sessions,
+                start_date,
+                end_date,
+                role,
+                limit,
+            } => commands::session::search(
+                &client,
+                &bank_id,
+                commands::session::SearchArgs {
+                    query,
+                    sessions,
+                    start_date,
+                    end_date,
+                    role,
+                    limit,
+                },
+                output_format,
+            ),
+            SessionCommands::Update {
+                bank_id,
+                session_id,
+                flags,
+            } => commands::session::update(&client, &bank_id, &session_id, flags, output_format),
+            SessionCommands::Append {
+                bank_id,
+                session_id,
+                messages_file,
+                id,
+                role,
+                text,
+                tool_call_id,
+                turn_end,
+                flags,
+                acked_thought,
+            } => commands::session::append(
+                &client,
+                &bank_id,
+                &session_id,
+                commands::session::MessageArgs {
+                    messages_file,
+                    id,
+                    role,
+                    text,
+                    tool_call_id,
+                    turn_end,
+                },
+                flags,
+                acked_thought,
+                output_format,
+            ),
+            SessionCommands::Delete {
+                bank_id,
+                session_id,
+                yes,
+            } => commands::session::delete(&client, &bank_id, &session_id, yes, output_format),
         },
 
         // Chunk commands

@@ -505,6 +505,7 @@ class BankReadOperation(StrEnum):
     GET_MENTAL_MODEL_HISTORY = "get_mental_model_history"
     GET_OBSERVATION_HISTORY = "get_observation_history"
     GET_OPERATION_STATUS = "get_operation_status"
+    GET_SESSION = "get_session"
     LIST_BANK_ALIASES = "list_bank_aliases"
     LIST_DIRECTIVES = "list_directives"
     LIST_DOCUMENT_CHUNKS = "list_document_chunks"
@@ -515,16 +516,19 @@ class BankReadOperation(StrEnum):
     LIST_MENTAL_MODELS = "list_mental_models"
     LIST_OBSERVATION_SCOPES = "list_observation_scopes"
     LIST_OPERATIONS = "list_operations"
+    LIST_SESSIONS = "list_sessions"
     LIST_TAGS = "list_tags"
     LIST_WEBHOOK_DELIVERIES = "list_webhook_deliveries"
     LIST_WEBHOOKS = "list_webhooks"
     SEARCH_KNOWLEDGE_BASE = "search_knowledge_base"
     SEARCH_MENTAL_MODELS = "search_mental_models"
+    SEARCH_SESSIONS = "search_sessions"
 
 
 class BankWriteOperation(StrEnum):
     """Bank-scoped write operation names passed to validate_bank_write."""
 
+    APPEND_SESSION = "append_session"
     CANCEL_OPERATION = "cancel_operation"
     CLEAR_MENTAL_MODEL = "clear_mental_model"
     CLEAR_OBSERVATIONS = "clear_observations"
@@ -542,6 +546,7 @@ class BankWriteOperation(StrEnum):
     DELETE_KNOWLEDGE_NODE = "delete_knowledge_node"
     DELETE_MENTAL_MODEL = "delete_mental_model"
     DELETE_OPERATION = "delete_operation"
+    DELETE_SESSION = "delete_session"
     DELETE_WEBHOOK = "delete_webhook"
     IMPORT_DOCUMENTS = "import_documents"
     MOVE_KNOWLEDGE_NODE = "move_knowledge_node"
@@ -555,6 +560,7 @@ class BankWriteOperation(StrEnum):
     SUBMIT_ASYNC_CONSOLIDATION = "submit_async_consolidation"
     SUBMIT_ASYNC_GRAPH_MAINTENANCE = "submit_async_graph_maintenance"
     SUBMIT_ASYNC_VECTOR_INDEX_MAINTENANCE = "submit_async_vector_index_maintenance"
+    UPDATE_SESSION = "update_session"
     UPDATE_BANK = "update_bank"
     UPDATE_BANK_CONFIG = "update_bank_config"
     UPDATE_BANK_DISPOSITION = "update_bank_disposition"

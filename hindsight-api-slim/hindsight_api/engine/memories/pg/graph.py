@@ -7,8 +7,9 @@ and `memory_links` (memory-to-memory temporal/semantic/causal edges).
 Two groups of callers:
 
 * **The graph view.** :func:`graph_units`, :func:`graph_entity_rows` and
-  :func:`graph_direct_links` return raw rows; the engine still owns the
-  filtering, the observation inheritance, the derived entity edges, the
+  :func:`graph_direct_links` return raw rows (an observation's entity rows
+  already inherited); the engine still owns the
+  filtering, the observation link inheritance, the derived entity edges, the
   colouring and the response assembly. These functions answer only "which
   memories", "which entity postings" and "which stored edges".
 * **The graph-maintenance job.** :func:`enqueue_relink_victims` and
@@ -269,9 +270,10 @@ async def graph_entity_rows(
 ) -> list[dict[str, Any]]:
     """``(unit_id, entity_id, canonical_name)`` rows for the graph view's entity edges.
 
-    Direct `unit_entities` postings only. An observation's entities are inherited
-    from its source memories by the caller, which is why the ids it passes here
-    are the visible units *plus* their source memories.
+    Direct `unit_entities` postings, and for an observation without any, the ones it
+    inherits from its sources in scope (:func:`_entity_rows_for_units_sql`, #7380). The
+    engine used to do that inheritance itself from the sources' direct rows, which can't
+    tell an in-scope source from a private one.
 
     Scoped by unit id rather than by bank: the ids already came from a
     bank-scoped :func:`graph_units`, and `unit_entities` carries no bank column.
@@ -280,13 +282,7 @@ async def graph_entity_rows(
         return []
 
     rows = await conn.fetch(
-        f"""
-        SELECT ue.unit_id, e.id AS entity_id, e.canonical_name
-        FROM {fq_table("unit_entities")} ue
-        JOIN {fq_table("entities")} e ON ue.entity_id = e.id
-        WHERE ue.unit_id = ANY($1::uuid[])
-        ORDER BY ue.unit_id
-        """,
+        _entity_rows_for_units_sql(fq_table, _ops_for(conn), unit_ids_placeholder=1) + " ORDER BY unit_id",
         _as_uuids(unit_ids),
     )
     return [dict(row) for row in rows]
@@ -385,6 +381,43 @@ async def entity_memory_counts(
     return {str(row["entity_id"]): int(row["n"]) for row in rows}
 
 
+def source_in_observation_scope_sql(ops: Any, obs: str, src: str) -> str:
+    """A predicate: source memory ``src`` lies inside observation ``obs``'s scope (#7380).
+
+    An observation is labelled with the entities of its sources (it has none of its own),
+    but only of the sources inside its scope: those whose tag set contains the
+    observation's or is contained by it. Those are the two ways consolidation routes a
+    fact into an observation on its own:
+
+    * the default pass updates observations carrying every tag of the fact
+      (``all_strict``; an untagged fact matches any), so the source's tags are a subset;
+    * ``per_tag``, ``all_combinations``, ``shared`` and glob scopes build the scope from
+      the fact's own tags, so the source's tags are a superset.
+
+    Neither loses an entity. What fails both is a fact sent by an explicit scope list to
+    an audience it carries no tag of — ``audience:private`` facts consolidated into
+    ``audience:company``. The observation text is written for that audience, and its
+    labels must not name what only the private fact said, or the name shows up in the
+    company scope's tree, recall entities, memory view and entity list.
+
+    Not a text match on the observation (#7380's first proposal): that dropped real
+    entities the text names by a nickname or a pronoun.
+
+    ``obs`` and ``src`` are ``memory_units`` aliases. Oracle stores tags as a JSON array.
+    """
+    if ops.uses_observation_sources_table:
+
+        def every_tag_of(a: str, b: str) -> str:
+            """No tag of ``a`` missing from ``b``."""
+            return (
+                f"NOT EXISTS (SELECT 1 FROM JSON_TABLE({a}.tags, '$[*]' COLUMNS (tag VARCHAR2(256) PATH '$')) tag_rows "
+                f"WHERE NOT JSON_EXISTS({b}.tags, '$[*]?(@ == $t)' PASSING tag_rows.tag AS \"t\"))"
+            )
+
+        return f"({every_tag_of(obs, src)} OR {every_tag_of(src, obs)})"
+    return f"({src}.tags @> {obs}.tags OR {src}.tags <@ {obs}.tags)"
+
+
 def _entity_rows_for_units_sql(
     fq_table: Callable[[str], str],
     ops: Any,
@@ -399,7 +432,8 @@ def _entity_rows_for_units_sql(
     ``observation_sources`` junction on Oracle). When an observation has
     no direct entity rows the SELECT inherits its source memories'
     entities, so the result is the same set callers would get from
-    ``get_memory_unit``.
+    ``get_memory_unit``. It inherits only from sources inside the
+    observation's scope — see :func:`source_in_observation_scope_sql`.
 
     ``unit_ids_placeholder`` is the 1-based parameter index that holds the
     ``uuid[]`` of unit IDs. The placeholder is referenced twice — both
@@ -422,9 +456,12 @@ def _entity_rows_for_units_sql(
         inherited = (
             f"SELECT os.observation_id AS unit_id, e.id AS entity_id, e.canonical_name "
             f"FROM {os_t} os "
+            f"JOIN {mu} obs ON obs.id = os.observation_id "
+            f"JOIN {mu} src ON src.id = os.source_id "
             f"JOIN {ue} src_ue ON src_ue.unit_id = os.source_id "
             f"JOIN {ents} e ON e.id = src_ue.entity_id "
             f"WHERE os.observation_id = ANY(${p}::uuid[]) "
+            f"AND {source_in_observation_scope_sql(ops, 'obs', 'src')} "
             f"AND NOT EXISTS (SELECT 1 FROM {ue} d WHERE d.unit_id = os.observation_id)"
         )
     else:
@@ -432,11 +469,13 @@ def _entity_rows_for_units_sql(
             f"SELECT obs.id AS unit_id, e.id AS entity_id, e.canonical_name "
             f"FROM {mu} obs "
             f"CROSS JOIN LATERAL unnest(obs.source_memory_ids) AS src_id "
+            f"JOIN {mu} src ON src.id = src_id "
             f"JOIN {ue} src_ue ON src_ue.unit_id = src_id "
             f"JOIN {ents} e ON e.id = src_ue.entity_id "
             f"WHERE obs.id = ANY(${p}::uuid[]) "
             f"AND obs.fact_type = 'observation' "
             f"AND obs.source_memory_ids IS NOT NULL "
+            f"AND {source_in_observation_scope_sql(ops, 'obs', 'src')} "
             f"AND NOT EXISTS (SELECT 1 FROM {ue} d WHERE d.unit_id = obs.id)"
         )
 

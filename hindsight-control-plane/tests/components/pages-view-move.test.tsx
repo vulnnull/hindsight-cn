@@ -55,9 +55,10 @@ vi.mock("@/lib/api", () => ({
     searchPages: vi.fn(),
   },
 }));
-vi.mock("@/components/compact-markdown", () => ({
-  CompactMarkdown: ({ children }: { children?: string }) => <div>{children}</div>,
+vi.mock("@/components/page-markdown", () => ({
+  PageMarkdown: ({ children }: { children?: string }) => <div>{children}</div>,
 }));
+vi.mock("@/lib/theme-context", () => ({ useTheme: () => ({ theme: "light" }) }));
 vi.mock("@/components/mental-model-detail-modal", () => ({ MentalModelDetailModal: () => null }));
 
 const { PagesView } = await import("@/components/pages-view");

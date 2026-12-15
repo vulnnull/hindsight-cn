@@ -503,6 +503,9 @@ class PostgresMemories(MemoriesExtension):
             conn=conn, fq_table=fq_store_table, bank_id=bank_id, scopes=scopes
         )
 
+    async def open_writes_floor(self, *, conn) -> datetime | None:
+        return await reads.open_writes_floor(conn=conn)
+
     async def newest_memory_updated_at(
         self,
         *,

@@ -428,6 +428,7 @@ pub fn reflect(
     fact_types: Option<Vec<String>>,
     exclude_mental_models: bool,
     exclude_mental_model_ids: Option<Vec<String>>,
+    abstain: bool,
     verbose: bool,
     output_format: OutputFormat,
 ) -> Result<()> {
@@ -491,6 +492,7 @@ pub fn reflect(
         // expose them (operators set them once per bank), so the bank default applies.
         reflect_search_observations_max_tokens: None,
         reflect_search_observations_include_entities: None,
+        abstain,
         reflect_search_mental_models_max_tokens: None,
     };
 

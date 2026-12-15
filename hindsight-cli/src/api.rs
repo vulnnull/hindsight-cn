@@ -63,6 +63,13 @@ where
                 body
             )
         }
+        // reqwest words a timeout as "error sending request for url ...", which reads as
+        // a connection failure. Name it, so the guidance points at the timeout setting.
+        ClientError::CommunicationError(e) if e.is_timeout() => {
+            anyhow::anyhow!(
+                "Request timeout: no answer from the API within the CLI's request timeout"
+            )
+        }
         other => anyhow::anyhow!("{}", other),
     }
 }
@@ -191,12 +198,13 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
-    pub fn new(base_url: String, api_key: Option<String>) -> Result<Self> {
+    pub fn new(base_url: String, api_key: Option<String>, timeout_secs: u64) -> Result<Self> {
         let runtime = std::sync::Arc::new(tokio::runtime::Runtime::new()?);
 
-        // Create HTTP client with 2-minute timeout and optional auth header
+        // Per-request timeout from the CLI config (HINDSIGHT_TIMEOUT / `timeout`, default
+        // 120s). It was a fixed 120s, which a retain against a busy LLM outlasts (#7333).
         let mut client_builder =
-            reqwest::Client::builder().timeout(std::time::Duration::from_secs(120));
+            reqwest::Client::builder().timeout(std::time::Duration::from_secs(timeout_secs));
 
         client_builder = client_builder.default_headers(default_headers(api_key.as_deref())?);
 
@@ -980,6 +988,144 @@ impl ApiClient {
                     None,
                     None,
                 )
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
+    // --- Session Methods ---
+
+    pub fn list_sessions(
+        &self,
+        bank_id: &str,
+        q: Option<&str>,
+        limit: u64,
+        offset: u64,
+    ) -> Result<types::SessionListResponse> {
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                // No date window from the CLI: the endpoint takes start/end dates too.
+                .list_sessions(bank_id, None, Some(limit), Some(offset), q, None, None)
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
+    pub fn get_session(&self, bank_id: &str, session_id: &str) -> Result<types::SessionDetail> {
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .get_session(bank_id, session_id, None)
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
+    pub fn list_session_turns(
+        &self,
+        bank_id: &str,
+        session_id: &str,
+        from_seq: u64,
+        to_seq: Option<u64>,
+        limit: u64,
+    ) -> Result<types::SessionTurnsResponse> {
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .list_session_turns(
+                    bank_id,
+                    session_id,
+                    std::num::NonZeroU64::new(from_seq),
+                    std::num::NonZeroU64::new(limit),
+                    to_seq.and_then(std::num::NonZeroU64::new),
+                    None,
+                )
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn search_sessions(
+        &self,
+        bank_id: &str,
+        q: &str,
+        session_ids: Option<&Vec<String>>,
+        start_date: Option<&chrono::DateTime<chrono::Utc>>,
+        end_date: Option<&chrono::DateTime<chrono::Utc>>,
+        role: Option<types::SearchSessionsRole>,
+        limit: u64,
+    ) -> Result<types::SessionSearchResponse> {
+        let q: types::Q = q
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid query '{}': {}", q, e))?;
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .search_sessions(
+                    bank_id,
+                    end_date,
+                    std::num::NonZeroU64::new(limit),
+                    &q,
+                    role,
+                    session_ids,
+                    start_date,
+                    None,
+                )
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
+    pub fn update_session(
+        &self,
+        bank_id: &str,
+        session_id: &str,
+        body: serde_json::Value,
+    ) -> Result<types::SessionSummary> {
+        let request: types::SessionUpdateRequest = serde_json::from_value(body)?;
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .update_session(bank_id, session_id, None, &request)
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
+    /// `body` is the request as JSON (events and options): the events come from the command line or a file.
+    pub fn append_session(
+        &self,
+        bank_id: &str,
+        session_id: &str,
+        body: serde_json::Value,
+    ) -> Result<types::SessionAppendResponse> {
+        let request: types::SessionAppendRequest = serde_json::from_value(body)?;
+        let session: types::SessionId = session_id
+            .parse()
+            .map_err(|e| anyhow::anyhow!("invalid session id '{}': {}", session_id, e))?;
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .append_session(bank_id, &session, None, &request)
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
+    pub fn delete_session(&self, bank_id: &str, session_id: &str) -> Result<types::DeleteResponse> {
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .delete_session(bank_id, session_id, None)
                 .humanized()
                 .await?;
             Ok(response.into_inner())

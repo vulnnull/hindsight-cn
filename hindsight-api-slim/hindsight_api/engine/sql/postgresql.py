@@ -7,7 +7,7 @@ and other non-portable patterns.
 
 from dataclasses import dataclass
 
-from ..._text_search import mental_models_text_document, text_search_index_name
+from ..._text_search import SINGLE_TEXT_TABLES, mental_models_text_document, text_search_index_name
 from .base import SQLDialect, bm25_score_gate
 
 
@@ -102,15 +102,19 @@ def page_bm25_arm(
     generated ``search_vector`` (``kb_passages_search_key``). Their native search is the store's own
     (IDF-weighted ``simple`` words) and never comes here.
 
+    ``table="session_turns"`` targets a session's turns (engine/sessions/turns.py), laid out like the
+    passages (``SINGLE_TEXT_TABLES``). Unlike the passages, their native search comes here too:
+    ``simple`` words, ranked by ``ts_rank_cd``; on Oracle, ``CONTAINS`` over ``text``.
+
     ``index_name`` overrides the index vchord and pg_textsearch name in ``to_bm25query``: the store
     passes it schema-qualified, as an unqualified name resolves only through ``search_path``, which
     does not hold a tenant's schema.
     """
     a = table_alias
     p = text_param
-    kb = table == "kb_passages"
+    single = table in SINGLE_TEXT_TABLES
     index = index_name or text_search_index_name(table)
-    if kb and (backend_type == "oracle" or text_search_extension == "native"):
+    if table == "kb_passages" and (backend_type == "oracle" or text_search_extension == "native"):
         raise ValueError("kb_passages has no Oracle or native BM25 arm here: the store searches native itself")
 
     if backend_type == "oracle":
@@ -123,7 +127,7 @@ def page_bm25_arm(
             order_by="SCORE(1) DESC",
             # ACCUM instead of the OR the dialect joins terms with: pages matching more
             # query terms rank higher, which OR (max of term scores) does not do.
-            match_filter=f"AND CONTAINS({a}.content, REPLACE({p}, ' OR ', ' ACCUM '), 1) > 0",
+            match_filter=f"AND CONTAINS({a}.{'text' if single else 'content'}, REPLACE({p}, ' OR ', ' ACCUM '), 1) > 0",
         )
 
     if text_search_extension == "vchord":
@@ -146,10 +150,14 @@ def page_bm25_arm(
     if text_search_extension == "pg_search":
         # ParadeDB pg_search: BM25 index over (id, name, content), key_field='id'.
         # Fan the query across both indexed text fields with paradedb.boolean.
-        key = f"{a}.search_vector" if kb else f"{a}.id"
+        key = f"{a}.search_vector" if single else f"{a}.id"
         score = f"{pg_search_function_schema}.score({key})"
         should = pg_search_should(
-            pg_search_function_schema, ("text",) if kb else ("name", "content"), p, pg_search_tokenizer, max_query_terms
+            pg_search_function_schema,
+            ("text",) if single else ("name", "content"),
+            p,
+            pg_search_tokenizer,
+            max_query_terms,
         )
         return PageBm25Arm(
             order_by=f"{score} DESC",
@@ -160,13 +168,13 @@ def page_bm25_arm(
         # Timescale pg_textsearch: BM25 index over the `content` column. `<@>` is a
         # distance (lower = closer), so negate it for a higher-is-better score and
         # order by the raw ASC distance so the index drives the ordering.
-        distance = f"{a}.{'text' if kb else 'content'} <@> to_bm25query({p}, '{index}')"
+        distance = f"{a}.{'text' if single else 'content'} <@> to_bm25query({p}, '{index}')"
         return PageBm25Arm(
             order_by=f"{distance} ASC",
             # The passages' keyword arm keeps matches only: `<@>` ranks every row (a non-match scores 0),
             # so the arm's LIMIT filled with passages holding none of the words, and each counted as a
             # keyword hit in the fused score.
-            match_filter=f"AND {distance} < 0" if kb else "",
+            match_filter=f"AND {distance} < 0" if single else "",
         )
 
     if text_search_extension == "pgroonga":
@@ -181,13 +189,14 @@ def page_bm25_arm(
         # tsvector's '|' recall strategy; precision is restored downstream via BM25
         # ranking, RRF fusion, and Cross-Encoder reranking.
         score = f"pgroonga_score({a}.tableoid, {a}.ctid)"
-        document = f"{a}.text" if kb else mental_models_text_document(a)
+        document = f"{a}.text" if single else mental_models_text_document(a)
+        tiebreak = {"kb_passages": f"{a}.document_id, {a}.idx", "session_turns": f"{a}.session_id, {a}.seq"}
         query_expr = (
             f"(SELECT string_agg(pgroonga_query_escape(elem->>'value'), ' OR ') "
             f"FROM unnest(pgroonga_tokenize({p}, 'tokenizer', 'TokenBigram', 'normalizer', 'NormalizerNFKC150')) AS elem)"
         )
         return PageBm25Arm(
-            order_by=f"{score} DESC, " + (f"{a}.document_id, {a}.idx" if kb else f"{a}.id"),
+            order_by=f"{score} DESC, " + tiebreak.get(table, f"{a}.id"),
             match_filter=f"AND {document} &@~ {query_expr}",
         )
 
@@ -203,6 +212,9 @@ def page_bm25_arm(
     # generation with memory recall (build_bm25_arm); ranking is then ts_rank_cd,
     # fused with the vector arm when the search has an embedding to fuse with
     # (search_pages runs no reranker either way).
+    if single:  # session_turns: 'simple' words, as their search_vector is written (turns.py)
+        score = f"ts_rank_cd({a}.search_vector, to_tsquery('simple', {p}))"
+        return PageBm25Arm(order_by=f"{score} DESC", match_filter=f"AND {a}.search_vector @@ to_tsquery('simple', {p})")
     score = f"ts_rank_cd({a}.search_vector, to_tsquery('english', {p}))"
     return PageBm25Arm(
         order_by=f"{score} DESC",

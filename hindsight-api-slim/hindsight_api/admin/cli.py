@@ -20,7 +20,13 @@ from typing import IO, Any
 import asyncpg
 import typer
 
-from ..config import DEFAULT_DATABASE_SCHEMA, HindsightConfig, load_dotenv_for_entrypoint
+from .._pg_extensions import (
+    MANAGED_EXTENSIONS,
+    STRANDED_EXTENSION_SCHEMAS_SQL,
+    VCHORD_SEARCH_SCHEMAS,
+    vchord_search_path,
+)
+from ..config import DEFAULT_DATABASE_SCHEMA, HindsightConfig, get_config, load_dotenv_for_entrypoint
 from ..db_url import is_oracle_url
 from ..engine.memories import get_memories, sql_memories
 from ..engine.retain.attachment_store import ATTACHMENT_SWEEP_GRACE, reclaim_unreferenced_attachments
@@ -93,6 +99,9 @@ BACKUP_TABLES = [
     "llm_requests",
     "graph_maintenance_queue",
     "entity_maintenance_queue",
+    "sessions",
+    "session_turns",
+    "session_moments",
 ]
 
 MANIFEST_VERSION = "2"
@@ -344,7 +353,8 @@ async def _admin_connect(db_url: str) -> asyncpg.Connection:
     ``resolve_database_url`` handles both plain ``postgres://`` (passthrough) and
     ``pg0://`` (boots the embedded server and returns its real libpq URL), so this
     is the only step needed to connect. JSON codecs are registered so ``jsonb``
-    columns decode to Python objects (used by the export row dumps).
+    columns decode to Python objects (used by the export row dumps). On the vchord
+    text-search backend the session ``search_path`` is set as the server's pool sets it.
     """
     _pg0 = parse_pg0_url(db_url)
     is_pg0, instance_name = _pg0.is_pg0, _pg0.instance_name
@@ -353,6 +363,16 @@ async def _admin_connect(db_url: str) -> asyncpg.Connection:
     conn = await asyncpg.connect(await resolve_database_url(db_url))
     for type_name in ("json", "jsonb"):
         await conn.set_type_codec(type_name, encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+    if get_config().text_search_extension == "vchord":
+        # vchord's tokenize() and bm25vector live in their own schemas, off the role's default
+        # path on most installs, so repair-bank's keyword rebuild failed with "function
+        # tokenize(...) does not exist" (#7331). Same path the server's connections use.
+        rows = await conn.fetch(
+            STRANDED_EXTENSION_SCHEMAS_SQL.format(names="$1", exclude="$2"),
+            list(MANAGED_EXTENSIONS),
+            list(VCHORD_SEARCH_SCHEMAS),
+        )
+        await conn.execute(f"SET search_path TO {vchord_search_path([row[0] for row in rows])}")
     return conn
 
 

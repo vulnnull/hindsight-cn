@@ -74,3 +74,16 @@ All methods have async versions prefixed with `a`:
 ## Context Manager
 
 <CodeSnippet code={pythonSdkPy} section="context-manager" language="python" />
+
+## Bring Your Own HTTP Client
+
+By default the client sends requests with its own aiohttp session. If your code runs on event loops it does not own (`asyncio.run` per call, short-lived worker threads), you may want it on the same HTTP stack as the rest of your app instead. Pass `rest_client=` to `ApiClient` (or to `Hindsight`):
+
+<CodeSnippet code={pythonSdkPy} section="custom-http-client" language="python" />
+
+The object you pass must provide:
+
+- `async request(method, url, headers=None, body=None, post_params=None, _request_timeout=None)`, returning a response with `status`, `reason`, `data`, `async read()`, `getheader(name, default=None)` and `getheaders()` (the same shape as `hindsight_client_api.rest.RESTResponse`).
+- `async close()`.
+
+A client you pass in is yours: `close()`, `aclose()` and `async with` leave it open. When you don't pass one, the library creates its own and closes it as before.

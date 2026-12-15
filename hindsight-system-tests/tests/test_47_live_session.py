@@ -1,0 +1,231 @@
+"""A live session: a client streams a conversation in, Hindsight speaks once, and the turn becomes memory.
+
+Retain, reflect and the worker meet here for the first time as one conversation. The client only
+appends what happens; the server decides what is worth a check, runs the check in the background,
+keeps the note on the session, hands it back on a later append until the client acknowledges it,
+records what the agent said it did with it, and at the end of the turn saves the conversation into
+the session's document, where extraction finds it like any retained document. (The suite's server
+saves every turn: ``HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS=1``.) The session keeps its turns too:
+they read back by ``seq``, typed by role, and a search of the bank's sessions finds them by their words.
+Two flag stories follow: a session that drops its turns once saved, and one that has thoughts
+but no document.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+
+import pytest
+from hindsight_client_api.exceptions import NotFoundException
+from hindsight_client_api.models import (
+    FileChange,
+    SessionAppendRequest,
+    SessionDetail,
+    SessionMessage,
+    SessionOptions,
+    SessionState,
+    SessionUpdateRequest,
+)
+
+from hindsight_system_tests.payloads import extracted, fact, observes
+from hindsight_system_tests.reflect import reflect_loop
+
+pytestmark = pytest.mark.asyncio
+
+DECISION = "parse_quantity reads memory suffixes as binary: K is 1024, never 1000"
+NOTE = "Memory suffixes are binary: K is 1024, not 1000."
+REQUEST = "Fix parse_quantity so pods get the memory their config asks for."
+
+
+@pytest.fixture
+async def decided_bank(client, llm, bank_id, settled) -> str:
+    llm.on_step("extract_facts").returns(
+        extracted(fact("We decided parse_quantity memory suffixes are binary, K is 1024", entities=["parse_quantity"]))
+    )
+    llm.on_step("consolidate").answers_with(observes(DECISION))
+    await client.aretain(bank_id=bank_id, content="We decided parse_quantity memory suffixes are binary: K is 1024.")
+    await settled(bank_id)
+    return bank_id
+
+
+async def _session_once(client, bank: str, session: str, ready, what: str, timeout: float = 30.0) -> SessionDetail:
+    """The session once ``ready(session)`` holds: checks and saves run in the background."""
+    deadline = time.monotonic() + timeout
+    while True:
+        s = await client.sessions.get_session(bank, session)
+        if ready(s):
+            return s
+        assert time.monotonic() < deadline, f"no {what} on the session: {s.to_dict()}"
+        await asyncio.sleep(0.25)
+
+
+async def test_a_watched_session_hears_the_decision_once_and_its_turn_is_saved(client, llm, decided_bank, settled):
+    # This server has no decision model: the check is reflect's agent loop, which finds the decision,
+    # and no gate holds the written note back.
+    reflect_loop(llm, answer=NOTE, query="parse_quantity")
+    session = f"live-{uuid.uuid4().hex[:8]}"
+
+    r = await client.sessions.append_session(
+        decided_bank,
+        session,
+        SessionAppendRequest(
+            session=SessionOptions(thoughts=True, document=True),
+            messages=[SessionMessage.from_dict({"id": "1", "role": "user", "content": REQUEST})],
+        ),
+    )
+    assert r.thoughts == [], "the append never waits for the check"
+
+    s = await _session_once(client, decided_bank, session, lambda s: s.thoughts, "note")
+    assert [(n.seq, n.trigger, n.text, n.turn_seq) for n in s.thoughts] == [(1, "request", NOTE, 1)]
+    assert s.request == REQUEST and s.outcomes.get("thought") == 1
+    assert s.thoughts[0].delivered_at is None and s.thoughts[0].feedback is None
+
+    # Handed back on the next append, until acknowledged.
+    r = await client.sessions.append_session(decided_bank, session, SessionAppendRequest())
+    assert [n.text for n in r.thoughts] == [NOTE]
+    note = r.thoughts[0]
+    r = await client.sessions.append_session(decided_bank, session, SessionAppendRequest(acked_thought=note.seq))
+    assert r.thoughts == []
+
+    # The agent tells the user it used the note, naming it by number.
+    reply = (
+        f"> 🧠 **Thanks to Hindsight thought #{note.number}**, I read K as binary.\nReading parse_quantity as binary."
+    )
+
+    # The same request again is not judged twice; the end of the turn saves the conversation.
+    await client.sessions.append_session(
+        decided_bank,
+        session,
+        SessionAppendRequest(
+            messages=[
+                SessionMessage.from_dict({"id": "1", "role": "user", "content": REQUEST}),  # a retry: stored once
+                SessionMessage.from_dict({"id": "2", "role": "assistant", "content": reply}),
+            ],
+            state=SessionState(files=[FileChange(path="pkg/quantity.py", added=3, removed=1)]),
+            turn_end=True,
+            acked_thought=note.seq,
+        ),
+    )
+    s = await _session_once(
+        client, decided_bank, session, lambda s: s.saved_turn_count and not s.unsaved_turn_count, "save"
+    )
+    await settled(decided_bank)
+    assert s.message_count == 2, "the retried message is stored once"
+
+    doc = await client.documents.get_document(decided_bank, f"session:{session}")
+    lines = [json.loads(line) for line in doc.original_text.splitlines()]
+    assert [(t["role"], t["content"]) for t in lines] == [
+        ("system", f"REF-ID: session:{session}"),
+        ("user", REQUEST),
+        # The agent's line about the note is left out of the saved turn: saved, it came back from
+        # memory as a "past decision" of its own.
+        ("assistant", "Reading parse_quantity as binary."),
+    ]
+    s = await client.sessions.get_session(decided_bank, session)
+    assert s.thought_count == 1 and s.acked_thought == note.seq
+    # The agent told the user it used the note: counted once, though the turn was sent again, and
+    # its own words are kept as the note's verdict.
+    assert s.verdicts == {"used": 1}
+    [logged] = s.thoughts
+    assert logged.delivered_at is not None
+    assert logged.feedback.verdict == "used" and logged.feedback.reason == "I read K as binary."
+    # The files the work changed, by name and size only.
+    assert [(f.path, f.added, f.removed) for f in s.files] == [("pkg/quantity.py", 3, 1)]
+
+    # The turns read back in order, typed by who said them, the agent's reply as it was sent.
+    turns = await client.sessions.list_session_turns(decided_bank, session)
+    assert [(t.actual_instance.seq, t.actual_instance.role, t.actual_instance.content) for t in turns.items] == [
+        (1, "user", REQUEST),
+        (2, "assistant", reply),
+    ]
+    assert not turns.more
+    later = await client.sessions.list_session_turns(decided_bank, session, from_seq=2)
+    assert [t.actual_instance.seq for t in later.items] == [2]
+
+    # A search of the bank's sessions finds the turn that says it, with the words around the match.
+    found = await client.sessions.search_sessions(decided_bank, q="binary", role="assistant")
+    assert [(h.session_id, h.seq, h.role) for h in found.hits] == [(session, 2, "assistant")]
+    assert "binary" in found.hits[0].snippet and not found.more
+    assert (await client.sessions.search_sessions(decided_bank, q="binary", role="user")).hits == []
+
+    # The watcher can be turned off later; the session goes on being saved.
+    summary = await client.sessions.update_session(decided_bank, session, SessionUpdateRequest(thoughts=False))
+    assert (summary.settings.thoughts, summary.settings.document, summary.turn_count) == (False, True, 2)
+
+
+async def test_saved_turns_are_dropped_from_the_log_and_kept_in_the_document(client, decided_bank, settled):
+    """drop_saved_turns: once the turn is saved into the session's document, its turns leave the log.
+    Reading them gives nothing and search no longer finds them; the document still holds the words."""
+    session = f"drop-{uuid.uuid4().hex[:8]}"
+    await client.sessions.append_session(
+        decided_bank,
+        session,
+        SessionAppendRequest(
+            session=SessionOptions(document=True, drop_saved_turns=True),
+            messages=[
+                SessionMessage.from_dict({"id": "1", "role": "user", "content": "Rename the zanzibar flag."}),
+                SessionMessage.from_dict({"id": "2", "role": "assistant", "content": "Renamed the zanzibar flag."}),
+            ],
+            turn_end=True,
+        ),
+    )
+    s = await _session_once(client, decided_bank, session, lambda s: s.saved_turn_count == 2, "save")
+    await settled(decided_bank)
+    assert (s.turn_count, s.saved_turn_count, s.unsaved_turn_count, s.settings.drop_saved_turns) == (2, 2, 0, True)
+
+    turns = await client.sessions.list_session_turns(decided_bank, session)
+    assert turns.items == [] and not turns.more
+    assert (await client.sessions.search_sessions(decided_bank, q="zanzibar")).hits == []
+    doc = await client.documents.get_document(decided_bank, f"session:{session}")
+    assert [(t["role"], t["content"]) for t in map(json.loads, doc.original_text.splitlines())] == [
+        ("system", f"REF-ID: session:{session}"),
+        ("user", "Rename the zanzibar flag."),
+        ("assistant", "Renamed the zanzibar flag."),
+    ]
+
+    # The numbering goes on after the dropped turns.
+    await client.sessions.append_session(
+        decided_bank,
+        session,
+        SessionAppendRequest(messages=[SessionMessage.from_dict({"id": "3", "role": "user", "content": "Thanks."})]),
+    )
+    turns = await client.sessions.list_session_turns(decided_bank, session)
+    assert [(t.actual_instance.seq, t.actual_instance.content) for t in turns.items] == [(3, "Thanks.")]
+
+
+async def test_thoughts_without_a_document_check_the_bank_and_save_nothing(client, llm, decided_bank, settled):
+    """thoughts on, document off: the watcher still checks the work against the memories the bank
+    already has and sends its thought, and the conversation is never saved as a document."""
+    reflect_loop(llm, answer=NOTE, query="parse_quantity")
+    session = f"nodoc-{uuid.uuid4().hex[:8]}"
+    r = await client.sessions.append_session(
+        decided_bank,
+        session,
+        SessionAppendRequest(
+            session=SessionOptions(thoughts=True, document=False),
+            messages=[SessionMessage.from_dict({"id": "1", "role": "user", "content": REQUEST})],
+            turn_end=True,
+        ),
+    )
+    assert r.thoughts == []
+    s = await _session_once(client, decided_bank, session, lambda s: s.thoughts, "note")
+    assert [(n.trigger, n.text, n.turn_seq) for n in s.thoughts] == [("request", NOTE, 1)]
+    r = await client.sessions.append_session(decided_bank, session, SessionAppendRequest())
+    assert [n.text for n in r.thoughts] == [NOTE]
+
+    await settled(decided_bank)
+    s = await client.sessions.get_session(decided_bank, session)
+    assert (s.settings.document, s.settings.thoughts, s.turn_count, s.saved_turn_count, s.unsaved_turn_count) == (
+        False,
+        True,
+        1,
+        0,
+        1,
+    )
+    with pytest.raises(NotFoundException):
+        await client.documents.get_document(decided_bank, f"session:{session}")
+    turns = await client.sessions.list_session_turns(decided_bank, session)
+    assert [(t.actual_instance.seq, t.actual_instance.content) for t in turns.items] == [(1, REQUEST)]

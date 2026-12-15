@@ -22,6 +22,7 @@ import { ObservationTreeView } from "@/components/observation-tree-view";
 import { WebhooksView } from "@/components/webhooks-view";
 import { AuditLogsView } from "@/components/audit-logs-view";
 import { LLMRequestsView } from "@/components/llm-requests-view";
+import { SessionsView } from "@/components/sessions-view";
 import { FeatureNotEnabled } from "@/components/feature-not-enabled";
 import { useFeatures } from "@/lib/features-context";
 import { useBank } from "@/lib/bank-context";
@@ -72,6 +73,7 @@ type NavItem =
   | "pages"
   | "profile";
 type DataSubTab = "world" | "experience" | "observations";
+type DocumentsTab = "documents" | "sessions";
 type PagesTab = "pages" | "models" | "tree";
 type BankConfigTab =
   | "general"
@@ -104,7 +106,16 @@ export default function BankPage() {
 
   // "knowledge" / knowledgeTab are the tab's old names, still in bookmarked links.
   const rawView = searchParams.get("view") || "home";
-  const view = (rawView === "knowledge" ? "pages" : rawView) as NavItem;
+  // "sessions" was its own sidebar item before it became a tab of Documents.
+  const view = (
+    rawView === "knowledge" ? "pages" : rawView === "sessions" ? "documents" : rawView
+  ) as NavItem;
+  // Live sessions are not launched yet: the server reports whether they are on.
+  const sessionsEnabled = features?.sessions ?? false;
+  const documentsTab: DocumentsTab =
+    sessionsEnabled && (rawView === "sessions" || searchParams.get("documentsTab") === "sessions")
+      ? "sessions"
+      : "documents";
   // Memories reopens on the sub-tab the user last picked, not always World —
   // unless the URL names one, so a shared link still wins. `undefined` until
   // storage has been read after mount (it can't be read during server render),
@@ -118,6 +129,10 @@ export default function BankPage() {
     searchParams.get("knowledgeTab") ||
     "pages") as PagesTab;
   const bankConfigTab = (searchParams.get("bankConfigTab") || "general") as BankConfigTab;
+  // The session open in the Sessions tab, in the URL so a link to it can be shared.
+  const sessionParam = searchParams.get("session");
+  // The turn a search hit opened the session at.
+  const seqParam = Number(searchParams.get("seq")) || null;
   const bankConfigEnabled = features?.bank_config_api ?? false;
   const llmTraceEnabled = features?.llm_trace ?? false;
   const llmHealthEnabled = features?.bank_llm_health ?? false;
@@ -190,6 +205,34 @@ export default function BankPage() {
     if (!bankId) return;
     router.push(bankRoute(bankId, `?view=${tab}`));
   };
+
+  const handleOpenSession = (sessionId: string | null, seq?: number) => {
+    if (!bankId) return;
+    const at = seq ? `&seq=${seq}` : "";
+    router.push(
+      bankRoute(
+        bankId,
+        sessionId
+          ? `?view=documents&documentsTab=sessions&session=${encodeURIComponent(sessionId)}${at}`
+          : "?view=documents&documentsTab=sessions"
+      )
+    );
+  };
+
+  const handleDocumentsTabChange = (tab: DocumentsTab) => {
+    if (!bankId) return;
+    router.push(bankRoute(bankId, `?view=documents&documentsTab=${tab}`));
+  };
+  const documentsTabs = !sessionsEnabled ? undefined : (
+    <UnderlineTabs
+      value={documentsTab}
+      onChange={handleDocumentsTabChange}
+      tabs={[
+        { id: "documents", label: t("documents") },
+        { id: "sessions", label: t("sidebar.sessions") },
+      ]}
+    />
+  );
 
   const handleDataSubTabChange = (newSubTab: DataSubTab) => {
     if (!bankId) return;
@@ -690,13 +733,37 @@ export default function BankPage() {
                 </div>
               )}
 
-              {/* Documents Tab — DocumentsView renders its own title row so the
-                Export/Import Actions menu can sit beside the heading. */}
-              {view === "documents" && (
-                <div>
-                  <DocumentsView />
-                </div>
-              )}
+              {/* Documents Tab — Documents | Sessions. DocumentsView renders its own
+                title row so the Export/Import Actions menu can sit beside the heading;
+                the tabs go under it. Sessions used to be its own sidebar item. */}
+              {view === "documents" &&
+                (documentsTab === "documents" ? (
+                  <DocumentsView
+                    tabs={documentsTabs}
+                    openDocumentId={searchParams.get("document")}
+                  />
+                ) : (
+                  <div>
+                    {/* An open session is a page of its own: its back link and its own tabs,
+                        not stacked under the Documents title and a second tab row. */}
+                    {!sessionParam && (
+                      <>
+                        <h1 className="text-3xl font-bold mb-2 text-foreground">
+                          {t("documents")}
+                        </h1>
+                        <p className="text-muted-foreground mb-6">{t("documentsDescription")}</p>
+                        {documentsTabs}
+                      </>
+                    )}
+                    {/* Keyed by bank so a bank switch drops the open session's state. */}
+                    <SessionsView
+                      key={bankId ?? "no-bank"}
+                      sessionId={sessionParam}
+                      focusSeq={seqParam}
+                      onOpenSession={handleOpenSession}
+                    />
+                  </div>
+                ))}
 
               {/* Entities Tab */}
               {view === "entities" && (

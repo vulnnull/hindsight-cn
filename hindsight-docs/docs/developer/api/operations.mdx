@@ -95,6 +95,17 @@ Each run works in committed batches under a wall-clock budget. A backlog too lar
 
 **Triggers:** any delete that removes memory_units — `DELETE /documents/{id}`, `DELETE /memories/{id}`, and re-retaining an existing `document_id` (the upsert path). A full bank wipe (`delete_bank`) is a no-op: there's nothing left in the bank to maintain.
 
+### `session_sync`
+
+A [live session](./sessions) queues one: at most one waits per session, and one runs at a time. It
+first checks the session's latest moments, once the session has settled (until then it goes back in
+the queue: a deferral, not a failure): one reflect each, and what it finds goes into the session's
+thoughts. Then it appends the conversation's new turns to the session's document through retain, when
+enough turns ended since the last save (`HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS`) or the session has
+been quiet for `HINDSIGHT_API_SESSION_IDLE_MS`. What is left (a moment still settling, an idle save)
+puts it back in the queue until the earliest of them. A failed check is recorded in the session and
+the save still runs; a failed save is retried.
+
 ### `webhook_delivery`
 
 After certain operations complete (e.g., consolidation finishing on a bank with a registered webhook), Hindsight enqueues a `webhook_delivery` task. The handler POSTs the payload to the configured URL and retries on transient failures.
@@ -114,7 +125,7 @@ Query parameters:
 | Param | Description |
 |-------|-------------|
 | `status` | Filter by `pending`, `processing`, `completed`, `failed`, `cancelled`. |
-| `type` | Filter by `retain`, `file_convert_retain`, `consolidation`, `refresh_mental_model`, `graph_maintenance`, `webhook_delivery`. |
+| `type` | Filter by `retain`, `file_convert_retain`, `consolidation`, `refresh_mental_model`, `graph_maintenance`, `webhook_delivery`, `session_sync`. |
 | `limit` | 1–100, default 20. |
 | `offset` | Pagination offset. |
 | `exclude_parents` | Exclude parent batch operations from results (large `retain_batch` calls create one parent + N children). |

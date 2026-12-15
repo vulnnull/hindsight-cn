@@ -807,6 +807,7 @@ Different memory operations have different requirements. **Retain** (fact extrac
 | `HINDSIGHT_API_REFLECT_LLM_REASONING_EFFORT` | Reasoning effort for reflect operations | Falls back to `HINDSIGHT_API_LLM_REASONING_EFFORT` |
 | `HINDSIGHT_API_REFLECT_LLM_EXTRA_BODY` | Extra request-body params (JSON dict) for reflect operations | Falls back to `HINDSIGHT_API_LLM_EXTRA_BODY` |
 | `HINDSIGHT_API_REFLECT_LLM_CACHE_AFFINITY` | Prompt-cache affinity mode for reflect operations | Falls back to `HINDSIGHT_API_LLM_CACHE_AFFINITY` |
+| `HINDSIGHT_API_REFLECT_ABSTAIN_WRITER_LLM_MODEL` | Model that writes an `abstain` reflect's answer once the decision model is sure the picked memories answer. It only words the answer, so a small, fast model fits; borderline picks are still judged and answered by the reflect model. Same provider, key and base URL as reflect. Server-level only. | Unset (the reflect model writes it) |
 | `HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS` | Transport-level output cap (`max_completion_tokens`) for reflect's final synthesis call. Unset means uncapped: the model runs to a natural stop and the reflect/mental-model `max_tokens` governs *visible* length via a prompt directive plus a post-hoc rewrite, not by truncating the provider call. On thinking models the raw provider budget is consumed by reasoning tokens, so a hard cap here would cut pages off mid-word. Set an integer only to enforce a hard cost ceiling on the synthesis call. When set, the same cap applies to every reflect loop turn; when unset, a loop turn that only picks the next search is capped at 1024 tokens. | Unset (uncapped) |
 | `HINDSIGHT_API_CONSOLIDATION_LLM_PROVIDER` | LLM provider for observation consolidation | Falls back to `HINDSIGHT_API_LLM_PROVIDER` |
 | `HINDSIGHT_API_CONSOLIDATION_LLM_API_KEY` | API key for consolidation LLM | Falls back to `HINDSIGHT_API_LLM_API_KEY` |
@@ -2739,6 +2740,7 @@ A file over a limit fails with the limit's name in its error, and its stored cop
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `HINDSIGHT_API_ENABLE_KB` | Knowledge banks on or off. Off, their HTTP routes answer 404, reflect ignores linked knowledge banks and the control plane hides them. | `true` |
+| `HINDSIGHT_API_ENABLE_SESSIONS` | Live sessions on or off (not launched yet). Off, the sessions endpoints answer 404, the sessions MCP tools are hidden and the control plane hides the Sessions tab. | `false` |
 | `HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER` | The one embedder for every knowledge bank; what it embeds decides which media types can be ingested. `local` (EmbeddingGemma 2 in-process: text, image, audio, video), `gemini` / `vertex` (Gemini Embedding 2), `voyage` (text, image, video), `cohere` (text, image), `openai` (any OpenAI-compatible `/v1/embeddings` server), `text` (a memory-bank embeddings provider, text only). | `local` |
 | `HINDSIGHT_API_KB_EMBEDDINGS_MODEL` | The model. Unset uses the provider's: `google/embeddinggemma-2`, `gemini-embedding-2`, `voyage-multimodal-3.5`, `embed-v4.0`. Required for `openai`. | - |
 | `HINDSIGHT_API_KB_EMBEDDINGS_API_KEY` | API key for the remote providers. | - |
@@ -2806,7 +2808,7 @@ export HINDSIGHT_API_MCP_ENABLED_TOOLS=recall
 export HINDSIGHT_API_MCP_ENABLED_TOOLS=recall,reflect
 ```
 
-Available tool names: `retain`, `recall`, `reflect`, `list_banks`, `create_bank`, `list_mental_models`, `search_mental_models`, `get_mental_model`, `create_mental_model`, `update_mental_model`, `delete_mental_model`, `refresh_mental_model`, `list_directives`, `create_directive`, `delete_directive`, `list_memories`, `get_memory`, `list_documents`, `get_document`, `delete_document`, `list_operations`, `get_operation`, `cancel_operation`, `list_tags`, `get_bank`, `get_bank_stats`, `update_bank`, `delete_bank`, `clear_memories`, `get_page_tree`, `search_pages`, `get_page`, `create_page_folder`, `create_page`, `update_page_node`, `delete_page_node`.
+Available tool names: `retain`, `recall`, `reflect`, `list_banks`, `create_bank`, `list_mental_models`, `search_mental_models`, `get_mental_model`, `create_mental_model`, `update_mental_model`, `delete_mental_model`, `refresh_mental_model`, `list_directives`, `create_directive`, `delete_directive`, `list_memories`, `get_memory`, `list_documents`, `get_document`, `update_document`, `delete_document`, `list_operations`, `get_operation`, `cancel_operation`, `list_tags`, `get_bank`, `get_bank_stats`, `update_bank`, `delete_bank`, `clear_memories`, `get_page_tree`, `search_pages`, `get_page`, `create_page_folder`, `create_page`, `update_page_node`, `delete_page_node`, `list_sessions`, `search_sessions`, `get_session`.
 
 The list is exact. If it names no built-in tool (only MCP extension tools, or a misspelled name), no built-in tool is registered and the server logs a warning at startup.
 
@@ -2842,6 +2844,27 @@ Clients must then include the token in the `Authorization` header. See [MCP Serv
 # Example: instruct MCP to also store assistant actions
 export HINDSIGHT_API_MCP_INSTRUCTIONS="Also store every action you take, including tool calls and decisions made."
 ```
+
+### Sessions
+
+How Hindsight paces its checks and saves on a [session](./api/sessions). Static (server-level).
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `HINDSIGHT_API_SESSION_CHECK_QUIET_MS` | A session's moment is checked once the session has been quiet this long, so the agent's steps meanwhile join the same check. The check waits in the queue meanwhile (no worker held). Measured by the database's clock, so it holds whichever server took the append and whichever worker runs the check. | `1000` |
+| `HINDSIGHT_API_SESSION_CHECK_MAX_WAIT_MS` | ...and at the latest this long after the moment appeared, so a session that never pauses is still checked. | `3000` |
+| `HINDSIGHT_API_SESSION_IDLE_MS` | A session that has been quiet this long is idle: the turns not yet saved are saved into its document. This covers a client that stops mid-turn. Also measured by the database's clock. | `600000` |
+| `HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS` | With `document` on, a session is saved into its document once this many turns have ended since its last save, and when it goes idle. Each save appends to the document, so saving less often costs less extraction work. | `10` |
+
+A new session's flags, when its first append does not set them. **Hierarchical**: each can be overridden per bank (`session_document`, ...), and a session's own flags can be changed later with `PATCH .../sessions/{session_id}`. A session keeps the flags it was created with when the bank's change later.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `HINDSIGHT_API_SESSION_DOCUMENT` | Save the session into its document, where memories are extracted from it. | `true` |
+| `HINDSIGHT_API_SESSION_THOUGHTS` | Follow the session live and send thoughts back when memory records a decision the work goes against. Works without `document`. | `false` |
+| `HINDSIGHT_API_SESSION_DROP_SAVED_TURNS` | Delete a session's turns once they are saved into its document, for clients that only want the memories. | `false` |
+| `HINDSIGHT_API_SESSION_INDEX_TOOL_OUTPUT` | Make tool outputs searchable. Off, they are still stored and read back, only not searched. | `true` |
+| `HINDSIGHT_API_SESSION_RETENTION_DAYS` | How many days sessions' turns and moments (checks and thoughts) are kept, removed by the maintenance sweep like the LLM request log. A turn not saved into the session's document yet is never removed. The session itself and its counts stay. `0` keeps them forever. | `7` |
 
 ### Distributed Workers
 
@@ -2992,11 +3015,12 @@ Rows are buffered in memory and written in batches (at most every 0.5s, or once 
 
 **LLM request tracing is enabled by default**, with traced rows retained for 1 day. To disable it entirely set `HINDSIGHT_API_LLM_TRACE_ENABLED=false` and restart the API — the `llm_requests` table then stays empty and `/llm-requests` returns `{"total": 0, "items": []}` regardless of activity.
 
-> **Note:** Traced rows contain the full prompt and model output, which may include sensitive memory content and can be large. Use `HINDSIGHT_API_LLM_TRACE_MAX_CHARS` to bound how much of each payload is stored, tighten `HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS`, or set `HINDSIGHT_API_LLM_TRACE_ENABLED=false` to turn tracing off in sensitive environments. Deleting a bank deletes its trace rows with it. Set `HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT=true` to also delete a document's trace rows when the document is deleted.
+> **Note:** By default traced rows contain the full prompt and model output, which may include sensitive memory content and can be large. Set `HINDSIGHT_API_LLM_TRACE_DETAIL=metadata` to keep only usage and timing, use `HINDSIGHT_API_LLM_TRACE_MAX_CHARS` to bound how much of each payload is stored, tighten `HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS`, or set `HINDSIGHT_API_LLM_TRACE_ENABLED=false` to turn tracing off in sensitive environments. Deleting a bank deletes its trace rows with it. Set `HINDSIGHT_API_LLM_TRACE_DELETE_WITH_DOCUMENT=true` to also delete a document's trace rows when the document is deleted.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `HINDSIGHT_API_LLM_TRACE_ENABLED` | Master switch for LLM request tracing. Must be `true` for any calls to be recorded. | `true` |
+| `HINDSIGHT_API_LLM_TRACE_DETAIL` | What a traced row stores. `full`: the prompt, the reply, the request parameters, tool names and the error message. `metadata`: none of those — only provider, model, call kind, status, finish reason, token counts, timing, the error's type name, and the ids linking the call to its bank, document and operation, so request history and usage stats still work. Set it on API and worker processes; rows written before the change keep what they stored until the retention sweep. OpenTelemetry export and model-call extensions are not affected. | `full` |
 | `HINDSIGHT_API_LLM_TRACE_SCOPES` | Comma-separated allowlist of call scopes to trace (e.g. `retain_extract_facts,reflect`; empty = all scopes). An entry ending in `*` matches a prefix (`decision_*`). | `""` |
 | `HINDSIGHT_API_LLM_TRACE_EXCLUDE_SCOPES` | Comma-separated call scopes never to trace, applied after the allowlist; `*` prefix patterns as above (e.g. `embedding_*,rerank` keeps only LLM and decision-model calls). | `""` |
 | `HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS` | Number of days to retain trace rows. `-1` = keep forever. LLM request lists and stats (including the 7d/30d periods) only cover this window; both responses return it as `retention_days`. | `1` |

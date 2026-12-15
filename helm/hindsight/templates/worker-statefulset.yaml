@@ -58,8 +58,8 @@ spec:
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: {{ include "hindsight.secretName" . }}
-              key: postgres-password
+              name: {{ .Values.postgresql.external.existingSecret | default (include "hindsight.secretName" .) }}
+              key: {{ .Values.postgresql.external.existingSecretPasswordKey | default "postgres-password" }}
         {{- end }}
         - name: HINDSIGHT_API_DATABASE_URL
           value: {{ include "hindsight.databaseUrl" . | quote }}
@@ -97,6 +97,9 @@ spec:
               key: {{ $key }}
         {{- end }}
         {{- end }}
+        {{- with .Values.worker.extraEnv }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
         livenessProbe:
           {{- toYaml .Values.worker.livenessProbe | nindent 10 }}
         readinessProbe:
@@ -123,6 +126,10 @@ spec:
       {{- with (.Values.worker.affinity | default .Values.affinity) }}
       affinity:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with (.Values.worker.topologySpreadConstraints | default .Values.topologySpreadConstraints) }}
+      topologySpreadConstraints:
+        {{- include "hindsight.topologySpreadConstraints" (dict "constraints" . "selectorLabels" (include "hindsight.worker.selectorLabels" $)) | nindent 8 }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations:

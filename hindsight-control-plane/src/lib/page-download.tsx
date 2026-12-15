@@ -1,5 +1,5 @@
 /** Download a page or mental model, all in the browser. */
-import { CompactMarkdown } from "@/components/compact-markdown";
+import { PageMarkdown, prerenderMermaid } from "@/components/page-markdown";
 import type { MentalModel } from "@/lib/api";
 import { formatAbsoluteDateTime } from "@/lib/relative-time";
 import { withBasePath } from "@/lib/base-path";
@@ -52,6 +52,8 @@ export async function printPage({ name, body, updatedAt, tags = [], images }: Do
   const w = window.open("", "_blank");
   if (!w) return;
   const { renderToStaticMarkup } = await import("react-dom/server");
+  // Static markup runs no effects, so draw the diagrams first (light, like the print).
+  await prerenderMermaid(body, "default");
   const html = renderToStaticMarkup(
     <div className="max-w-3xl mx-auto">
       <header className="flex items-center justify-between">
@@ -74,8 +76,8 @@ export async function printPage({ name, body, updatedAt, tags = [], images }: Do
           ))}
         </div>
       )}
-      <div className="prose prose-sm max-w-none mt-8">
-        <CompactMarkdown>{body}</CompactMarkdown>
+      <div className="mt-8">
+        <PageMarkdown>{body}</PageMarkdown>
       </div>
       {images && images.urls.length > 0 && (
         <section className="mt-8 border-t border-gray-200 pt-4">

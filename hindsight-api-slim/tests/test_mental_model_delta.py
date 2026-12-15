@@ -23,6 +23,7 @@ This file contains two kinds of tests:
 import os
 import re
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -30,8 +31,10 @@ import pytest
 from hindsight_api import MemoryEngine, RequestContext
 from hindsight_api.engine.llm_wrapper import LLMConfig
 from hindsight_api.engine.maintenance import MaintenanceLoop
+from hindsight_api.engine.memories import get_memories
 from hindsight_api.engine.response_models import LLMCallResult, ReflectResult, TokenUsage
 from hindsight_api.engine.retain import embedding_utils
+from hindsight_api.engine.schema import fq_store_table
 from tests.conftest import stub_refresh_has_sources
 
 
@@ -1040,6 +1043,123 @@ class TestDeltaRefreshPlumbing:
 
         await memory.delete_bank(bank_id, request_context=request_context)
 
+    @pytest.mark.memory_backend_incompatible
+    async def test_delta_refresh_keeps_a_write_that_commits_out_of_order(
+        self,
+        memory: MemoryEngine,
+        request_context: RequestContext,
+        patch_reflect,
+        patch_llm_call,
+        monkeypatch,
+    ):
+        """Two writers commit out of order: A starts first, B starts later and commits,
+        the refresh sees only B, then A commits (#7477).
+
+        A's ``updated_at`` is older than B's, so a watermark saved at B — the newest row
+        the refresh saw — would leave A below it forever. The watermark has to stay below
+        the start of A's still-open transaction so the next staleness check and delta
+        read both pick A up.
+        """
+        bank_id = f"test-delta-out-of-order-{uuid.uuid4().hex[:8]}"
+        await memory.ensure_bank_profile(bank_id, request_context=request_context)
+        mm = await memory.create_mental_model(
+            bank_id=bank_id,
+            name="User Preferences",
+            source_query="What are the user's durable collaboration preferences?",
+            content="# Preferences\n\nThe user prefers concise answers.\n",
+            trigger={"mode": "delta", "refresh_cron": "* * * * *"},
+            request_context=request_context,
+        )
+        assert memory._pool is not None
+        async with memory._pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE mental_models SET last_refreshed_at = NOW() - INTERVAL '1 day', "
+                "last_refreshed_source_query = source_query WHERE bank_id = $1 AND id = $2",
+                bank_id,
+                mm["id"],
+            )
+
+        reflect_calls = patch_reflect(memory, text="No relevant preference changes.", facts=[])
+        patch_llm_call(memory, returns="should-not-be-called")
+        original_update = memory.update_mental_model
+
+        # Raw SQL on purpose: the race needs a write held open in a transaction, which no
+        # engine API can express, and updated_at (its start time) is what the bug is about.
+        # Writer A: starts first and stays open through the refresh's reads.
+        writer_a = await memory._pool.acquire()
+        tx_a = writer_a.transaction()
+        await tx_a.start()
+        fact_a = uuid.uuid4()
+        await writer_a.execute(
+            "INSERT INTO memory_units (id, bank_id, text, fact_type, tags, created_at, updated_at) "
+            "VALUES ($1, $2, 'The user now prefers detailed answers.', 'world', ARRAY[]::varchar[], NOW(), NOW())",
+            fact_a,
+            bank_id,
+        )
+        # Writer B: starts after A and commits first, so it is the newest row the refresh sees.
+        async with memory._pool.acquire() as writer_b:
+            b_updated_at = await writer_b.fetchval(
+                "INSERT INTO memory_units (id, bank_id, text, fact_type, tags, created_at, updated_at) "
+                "VALUES ($1, $2, 'The user is on the platform team.', 'world', ARRAY[]::varchar[], NOW(), NOW()) "
+                "RETURNING updated_at",
+                uuid.uuid4(),
+                bank_id,
+            )
+
+        a_committed = False
+
+        async def commit_a_then_update(*args, **kwargs):
+            nonlocal a_committed
+            # The refresh has read its scope; A commits now, before the watermark is saved.
+            await tx_a.commit()
+            a_committed = True
+            return await original_update(*args, **kwargs)
+
+        monkeypatch.setattr(memory, "update_mental_model", commit_a_then_update)
+        try:
+            await memory.refresh_mental_model(
+                bank_id=bank_id, mental_model_id=mm["id"], request_context=request_context
+            )
+        finally:
+            if not a_committed:
+                await tx_a.rollback()
+            await memory._pool.release(writer_a)
+        assert a_committed
+        assert len(reflect_calls) == 1
+
+        async with memory._pool.acquire() as conn:
+            mm_row = await conn.fetchrow(
+                "SELECT id, tags, trigger, last_refreshed_at, last_memory_seen_at "
+                "FROM mental_models WHERE bank_id = $1 AND id = $2",
+                bank_id,
+                mm["id"],
+            )
+            a_updated_at = await conn.fetchval(
+                "SELECT updated_at FROM memory_units WHERE bank_id = $1 AND id = $2", bank_id, fact_a
+            )
+            assert mm_row is not None
+            watermark = mm_row["last_memory_seen_at"]
+            # The case the issue describes: A is stamped before B but became visible after.
+            assert a_updated_at < b_updated_at
+            # Saving B (the newest seen) would strand A; the watermark stays below A instead.
+            assert watermark < a_updated_at
+            assert await memory.compute_mental_model_is_stale(conn, bank_id, mm_row) is True
+
+        # The next delta read, from the saved watermark, includes A.
+        async with memory._pool.acquire() as conn:
+            pending = await get_memories().memories_updated_between(
+                conn=conn,
+                fq_table=fq_store_table,
+                bank_id=bank_id,
+                until=a_updated_at + timedelta(minutes=1),
+                since=watermark,
+                limit=100,
+            )
+        assert pending is not None
+        assert str(fact_a) in {m.unit_id for m in pending}
+
+        await memory.delete_bank(bank_id, request_context=request_context)
+
     async def test_delta_mode_applies_ops_when_query_stable(
         self,
         memory: MemoryEngine,
@@ -1533,6 +1653,75 @@ class TestDeltaRefreshPlumbing:
         # reads, or it is lost for good, and no refresh finished to record.
         assert preserved["last_memory_seen_at"] == seeded_memory_seen_at
         assert preserved["last_refreshed_at"] == seeded_refreshed_at
+        rr = preserved.get("reflect_response") or {}
+        assert rr.get("refresh_skipped") == "delta_ops_failed"
+        assert rr.get("delta_applied") is False
+
+        await memory.delete_bank(bank_id, request_context=request_context)
+
+    @pytest.mark.parametrize("blank", [None, "", "   "])
+    async def test_blank_delta_reply_preserves_document_and_watermark(
+        self,
+        memory: MemoryEngine,
+        request_context: RequestContext,
+        patch_reflect,
+        monkeypatch,
+        blank,
+    ):
+        """#7453: a blank delta reply is no answer, not a no-op.
+
+        It used to parse as zero ops, so the refresh counted as a clean delta and
+        moved ``last_memory_seen_at`` past the new fact without the model ever
+        deciding on it. Now it is refused and asked for once more; when the re-ask
+        is blank too, the refresh fails with the document and watermark untouched.
+        """
+        bank_id = f"test-delta-blank-{uuid.uuid4().hex[:8]}"
+        await memory.ensure_bank_profile(bank_id, request_context=request_context)
+        mm = await memory.create_mental_model(
+            bank_id=bank_id,
+            name="Team Info",
+            source_query="Tell me about the team",
+            content="# Team\n\nExisting.\n",
+            trigger={"mode": "delta"},
+            request_context=request_context,
+        )
+        patch_reflect(memory, text="ignored")
+
+        async def noop_call(*, messages, **kwargs):
+            return LLMCallResult(content='{"operations": []}', usage=TokenUsage())
+
+        monkeypatch.setattr(memory._mental_model_refresh_llm_config, "call", noop_call)
+        seeded = await memory.refresh_mental_model(
+            bank_id=bank_id, mental_model_id=mm["id"], request_context=request_context
+        )
+
+        patch_reflect(
+            memory,
+            text="# Team\n\nNarrow candidate.\n",
+            facts=[{"id": "obs-new", "text": "some new fact", "type": "observation", "context": None}],
+        )
+        calls: list[list[dict]] = []
+
+        async def blank_call(*, messages, **kwargs):
+            calls.append(messages)
+            return LLMCallResult(content=blank, usage=TokenUsage())
+
+        monkeypatch.setattr(memory._mental_model_refresh_llm_config, "call", blank_call)
+
+        from hindsight_api.engine.memory_engine import MentalModelRefreshError
+
+        with pytest.raises(MentalModelRefreshError):
+            await memory.refresh_mental_model(
+                bank_id=bank_id, mental_model_id=mm["id"], request_context=request_context
+            )
+
+        assert len(calls) == 2, "a blank reply must be asked for once more"
+        preserved = await memory.get_mental_model(
+            bank_id=bank_id, mental_model_id=mm["id"], request_context=request_context
+        )
+        assert preserved is not None
+        assert preserved["content"] == seeded["content"]
+        assert preserved["last_memory_seen_at"] == seeded["last_memory_seen_at"]
         rr = preserved.get("reflect_response") or {}
         assert rr.get("refresh_skipped") == "delta_ops_failed"
         assert rr.get("delta_applied") is False

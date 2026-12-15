@@ -95,8 +95,6 @@ A decision model only ever saves LLM calls; it never becomes the only way an ope
 - **Pages** run reflect for the refresh, as before.
 - **Recall** is the exception: the decision model *is* its ranker, so a recall fails if it cannot be reached after retries — the same as with any remote reranker.
 
-Reflect and page refresh currently need the `hindsight`, `typesafe` or `gemini` provider; with another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it.
-
 Every decision-model call is recorded in the bank's model call log next to the LLM, embedding and reranker calls, so you can see what it was asked and what it answered: open a bank in the control plane and go to **LLM Requests**.
 
 ## Run It Yourself {#run-it-yourself}

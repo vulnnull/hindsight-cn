@@ -56,7 +56,6 @@ from hindsight_api.extensions import (
     ValidationResult,
 )
 from hindsight_api.webhooks.manager import WebhookManager
-from tests.llm_trace_drain import drain_traces
 from tests.retain_result_capture import RetainResultCapture
 
 
@@ -3315,6 +3314,133 @@ async def test_invalidated_facts_survive_a_bank_copy(memory, request_context):
     finally:
         await memory.delete_bank(source, request_context=request_context)
         await memory.delete_bank(target, request_context=request_context)
+
+
+async def _seed_session(memory, bank_id: str, session_id: str, document_id: str) -> None:
+    from hindsight_api.engine.sessions.models import AssistantTurn
+
+    """A session mid-flight: two turns saved, one not yet, a thought handed out, a save and a check running."""
+    from hindsight_api.engine.schema import fq_table
+
+    backend = await memory._get_backend()
+    async with acquire_with_retry(backend) as conn:
+        await conn.execute(
+            f"""
+            INSERT INTO {fq_table("sessions")}
+                (bank_id, session_id, document_id, last_seq, saved_seq, outcomes, verdicts, message_count,
+                 thought_count, acked_thought, last_thought_number, save_plan, checking_since, pending_since)
+            VALUES ($1, $2, $3, 3, 2, $4::jsonb, $5::jsonb, 3, 1, 1, 7, $6::jsonb, now(), now())
+            """,
+            bank_id,
+            session_id,
+            document_id,
+            json.dumps({"thought": 1}),
+            json.dumps({"used": 1}),
+            json.dumps({"to_seq": 3, "operation_id": str(uuid.uuid4())}),
+        )
+        thought = {
+            "seq": 1,
+            "number": 7,
+            "text": "Ivan prefers aisle seats.",
+            "trigger": "request",
+            "memory_ids": [],
+            "created_at": "2026-11-01T10:00:00Z",
+        }
+        record = {"at": "2026-11-01T10:00:00Z", "trigger": "request", "moment": "book", "outcome": "thought"}
+        await conn.execute(
+            f"""
+            INSERT INTO {fq_table("session_moments")}
+                (bank_id, session_id, seq, at, thought_seq, thought_number, record, thought)
+            VALUES ($1, $2, 1, now(), 1, 7, $3::jsonb, $4::jsonb)
+            """,
+            bank_id,
+            session_id,
+            json.dumps(record),
+            json.dumps(thought),
+        )
+        await memory.sessions.turns.append(
+            conn,
+            bank_id,
+            session_id,
+            [
+                AssistantTurn(
+                    role="assistant",
+                    seq=3,
+                    id="e3",
+                    at=datetime(2026, 11, 1, 10, tzinfo=timezone.utc),
+                    content="Booked the flight.",
+                )
+            ],
+            index_tool_output=True,
+        )
+
+
+async def _session_row(memory, bank_id: str, session_id: str) -> Any:
+    from hindsight_api.engine.schema import fq_table
+
+    async with acquire_with_retry(await memory._get_backend()) as conn:
+        return await conn.fetchrow(
+            f"SELECT * FROM {fq_table('sessions')} WHERE bank_id = $1 AND session_id = $2", bank_id, session_id
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("same_id", [True, False])
+async def test_sessions_survive_a_bank_copy_without_their_work_in_flight(memory, request_context, same_id):
+    """A session's turns, moments, thoughts and counts travel with the data; its planned save and running check stay behind."""
+    from hindsight_api.engine.sessions.turns import TurnSearch
+    from hindsight_api.engine.transfer import export_bank
+
+    source = _unique_bank("sess_src")
+    target = source if same_id else _unique_bank("sess_dst")
+    try:
+        await _retain(memory, source, "Ivan is flying to Lisbon.", request_context, "conversation:s1")
+        await _seed_session(memory, source, "s1", "conversation:s1")
+        backend = await memory._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            archive = await export_bank(conn, source, file_storage=memory._file_storage)
+        if same_id:
+            await memory.delete_bank(source, request_context=request_context)
+
+        result = await memory.import_bank_async(archive, request_context, target_bank_id=target)
+        assert result.sessions_imported == 1
+
+        session = await _session_row(memory, target, "s1")
+        assert session["document_id"] == "conversation:s1"
+        counts = ("message_count", "thought_count", "saved_seq", "acked_thought", "last_thought_number")
+        assert tuple(session[c] for c in counts) == (3, 1, 2, 1, 7)
+        turns = await memory.sessions.read_turns(target, "s1", request_context=request_context)
+        assert [(t.seq, t.role, t.content) for t in turns.items] == [(3, "assistant", "Booked the flight.")]
+        # Searchable on the target: its own search index was written for the imported turns.
+        found = await memory.sessions.search(
+            target, TurnSearch(query="flight", limit=5), request_context=request_context
+        )
+        assert [(h.session_id, h.seq) for h in found.hits] == [("s1", 3)]
+        detail = await memory.sessions.get(target, "s1", request_context=request_context)
+        assert [(n.number, n.text) for n in detail.thoughts] == [(7, "Ivan prefers aisle seats.")]
+        assert (detail.outcomes, detail.verdicts) == ({"thought": 1}, {"used": 1})
+        assert session["save_plan"] is None
+        assert session["checking_since"] is None and session["pending_since"] is None
+        if not same_id:
+            # The source is untouched: still mid-save.
+            source_session = await _session_row(memory, source, "s1")
+            assert source_session["save_plan"] is not None
+    finally:
+        await memory.delete_bank(source, request_context=request_context)
+        if not same_id:
+            await memory.delete_bank(target, request_context=request_context)
+
+
+def test_imported_sessions_follow_a_renamed_document_and_drop_work_in_flight():
+    from hindsight_api.engine.transfer.importer import _imported_sessions
+
+    rows = [
+        {"session_id": "s1", "document_id": "doc-a", "save_plan": "{}", "checking_since": "x", "pending_since": "y"},
+        {"session_id": "s2", "document_id": "doc-b", "save_plan": None, "checking_since": None, "pending_since": None},
+    ]
+    out = list(_imported_sessions(rows, {"doc-a": "doc-a-2"}))
+    assert [r["document_id"] for r in out] == ["doc-a-2", "doc-b"]
+    assert all(r["save_plan"] is r["checking_since"] is r["pending_since"] is None for r in out)
 
 
 @pytest.mark.asyncio

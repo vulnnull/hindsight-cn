@@ -82,6 +82,10 @@ class BankTemplateConfig(BaseModel):
     recall_budget_min: Optional[StrictInt] = None
     recall_budget_max: Optional[StrictInt] = None
     audit_log_enabled: Optional[StrictBool] = None
+    session_document: Optional[StrictBool] = None
+    session_thoughts: Optional[StrictBool] = None
+    session_drop_saved_turns: Optional[StrictBool] = None
+    session_index_tool_output: Optional[StrictBool] = None
     store_document_text: Optional[StrictBool] = None
     default_timezone: Optional[StrictStr] = None
     enable_auto_consolidation: Optional[StrictBool] = None
@@ -95,7 +99,7 @@ class BankTemplateConfig(BaseModel):
     recall_max_tokens: Optional[StrictInt] = None
     recall_chunks_max_tokens: Optional[StrictInt] = None
     memory_defense: Optional[Dict[str, Any]] = None
-    __properties: ClassVar[List[str]] = ["reflect_mission", "retain_mission", "retain_extraction_mode", "retain_custom_instructions", "retain_chunk_size", "retain_structured_chunk_size", "enable_observations", "observations_mission", "enable_text_search", "enable_temporal_retrieval", "enable_graph_retrieval", "enable_reranking", "reflect_use_decision_model", "mental_model_refresh_use_decision_model", "mental_model_delta_use_decision_model", "disposition_skepticism", "disposition_literalism", "disposition_empathy", "entity_labels", "entities_allow_free_form", "retain_default_strategy", "retain_strategies", "retain_chunk_batch_size", "retain_max_attachments_per_chunk", "mcp_enabled_tools", "mcp_server_instructions", "knowledge_banks", "reflect_kb_search_media_types", "reflect_kb_search_apply_tags", "consolidation_llm_batch_size", "consolidation_source_facts_max_tokens", "consolidation_source_facts_max_tokens_per_observation", "max_observations_per_scope", "observation_scope_limits", "default_observation_scopes", "consolidation_strategies", "reflect_source_facts_max_tokens", "page_default_trigger", "knowledge_page_default_trigger", "reflect_default_options", "mental_model_min_refresh_interval_seconds", "llm_gemini_safety_settings", "recall_budget_function", "recall_budget_fixed_low", "recall_budget_fixed_mid", "recall_budget_fixed_high", "recall_budget_adaptive_low", "recall_budget_adaptive_mid", "recall_budget_adaptive_high", "recall_budget_min", "recall_budget_max", "audit_log_enabled", "store_document_text", "default_timezone", "enable_auto_consolidation", "consolidation_use_decision_model", "consolidation_max_memories_per_round", "consolidation_llm_parallelism", "recall_include_chunks", "recall_prefer_observations", "recall_decision_model_prune", "recall_decision_model_dedup", "recall_max_tokens", "recall_chunks_max_tokens", "memory_defense"]
+    __properties: ClassVar[List[str]] = ["reflect_mission", "retain_mission", "retain_extraction_mode", "retain_custom_instructions", "retain_chunk_size", "retain_structured_chunk_size", "enable_observations", "observations_mission", "enable_text_search", "enable_temporal_retrieval", "enable_graph_retrieval", "enable_reranking", "reflect_use_decision_model", "mental_model_refresh_use_decision_model", "mental_model_delta_use_decision_model", "disposition_skepticism", "disposition_literalism", "disposition_empathy", "entity_labels", "entities_allow_free_form", "retain_default_strategy", "retain_strategies", "retain_chunk_batch_size", "retain_max_attachments_per_chunk", "mcp_enabled_tools", "mcp_server_instructions", "knowledge_banks", "reflect_kb_search_media_types", "reflect_kb_search_apply_tags", "consolidation_llm_batch_size", "consolidation_source_facts_max_tokens", "consolidation_source_facts_max_tokens_per_observation", "max_observations_per_scope", "observation_scope_limits", "default_observation_scopes", "consolidation_strategies", "reflect_source_facts_max_tokens", "page_default_trigger", "knowledge_page_default_trigger", "reflect_default_options", "mental_model_min_refresh_interval_seconds", "llm_gemini_safety_settings", "recall_budget_function", "recall_budget_fixed_low", "recall_budget_fixed_mid", "recall_budget_fixed_high", "recall_budget_adaptive_low", "recall_budget_adaptive_mid", "recall_budget_adaptive_high", "recall_budget_min", "recall_budget_max", "audit_log_enabled", "session_document", "session_thoughts", "session_drop_saved_turns", "session_index_tool_output", "store_document_text", "default_timezone", "enable_auto_consolidation", "consolidation_use_decision_model", "consolidation_max_memories_per_round", "consolidation_llm_parallelism", "recall_include_chunks", "recall_prefer_observations", "recall_decision_model_prune", "recall_decision_model_dedup", "recall_max_tokens", "recall_chunks_max_tokens", "memory_defense"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -413,6 +417,26 @@ class BankTemplateConfig(BaseModel):
         if self.audit_log_enabled is None and "audit_log_enabled" in self.model_fields_set:
             _dict['audit_log_enabled'] = None
 
+        # set to None if session_document (nullable) is None
+        # and model_fields_set contains the field
+        if self.session_document is None and "session_document" in self.model_fields_set:
+            _dict['session_document'] = None
+
+        # set to None if session_thoughts (nullable) is None
+        # and model_fields_set contains the field
+        if self.session_thoughts is None and "session_thoughts" in self.model_fields_set:
+            _dict['session_thoughts'] = None
+
+        # set to None if session_drop_saved_turns (nullable) is None
+        # and model_fields_set contains the field
+        if self.session_drop_saved_turns is None and "session_drop_saved_turns" in self.model_fields_set:
+            _dict['session_drop_saved_turns'] = None
+
+        # set to None if session_index_tool_output (nullable) is None
+        # and model_fields_set contains the field
+        if self.session_index_tool_output is None and "session_index_tool_output" in self.model_fields_set:
+            _dict['session_index_tool_output'] = None
+
         # set to None if store_document_text (nullable) is None
         # and model_fields_set contains the field
         if self.store_document_text is None and "store_document_text" in self.model_fields_set:
@@ -542,6 +566,10 @@ class BankTemplateConfig(BaseModel):
             "recall_budget_min": obj.get("recall_budget_min"),
             "recall_budget_max": obj.get("recall_budget_max"),
             "audit_log_enabled": obj.get("audit_log_enabled"),
+            "session_document": obj.get("session_document"),
+            "session_thoughts": obj.get("session_thoughts"),
+            "session_drop_saved_turns": obj.get("session_drop_saved_turns"),
+            "session_index_tool_output": obj.get("session_index_tool_output"),
             "store_document_text": obj.get("store_document_text"),
             "default_timezone": obj.get("default_timezone"),
             "enable_auto_consolidation": obj.get("enable_auto_consolidation"),

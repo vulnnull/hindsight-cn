@@ -39,6 +39,8 @@ type FeaturesInfo struct {
 	DocumentImportApi bool `json:"document_import_api"`
 	// Whether knowledge banks are enabled
 	KnowledgeBanks *bool `json:"knowledge_banks,omitempty"`
+	// Whether live sessions are enabled
+	Sessions *bool `json:"sessions,omitempty"`
 	// Whether audit logging is enabled by default (overridable per bank)
 	AuditLog bool `json:"audit_log"`
 	// Whether per-bank LLM request tracing is enabled
@@ -65,6 +67,8 @@ func NewFeaturesInfo(observations bool, mcp bool, worker bool, bankConfigApi boo
 	this.DocumentImportApi = documentImportApi
 	var knowledgeBanks bool = false
 	this.KnowledgeBanks = &knowledgeBanks
+	var sessions bool = false
+	this.Sessions = &sessions
 	this.AuditLog = auditLog
 	this.LlmTrace = llmTrace
 	this.StoreDocumentText = storeDocumentText
@@ -78,6 +82,8 @@ func NewFeaturesInfoWithDefaults() *FeaturesInfo {
 	this := FeaturesInfo{}
 	var knowledgeBanks bool = false
 	this.KnowledgeBanks = &knowledgeBanks
+	var sessions bool = false
+	this.Sessions = &sessions
 	return &this
 }
 
@@ -305,6 +311,38 @@ func (o *FeaturesInfo) SetKnowledgeBanks(v bool) {
 	o.KnowledgeBanks = &v
 }
 
+// GetSessions returns the Sessions field value if set, zero value otherwise.
+func (o *FeaturesInfo) GetSessions() bool {
+	if o == nil || IsNil(o.Sessions) {
+		var ret bool
+		return ret
+	}
+	return *o.Sessions
+}
+
+// GetSessionsOk returns a tuple with the Sessions field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *FeaturesInfo) GetSessionsOk() (*bool, bool) {
+	if o == nil || IsNil(o.Sessions) {
+		return nil, false
+	}
+	return o.Sessions, true
+}
+
+// HasSessions returns a boolean if a field has been set.
+func (o *FeaturesInfo) HasSessions() bool {
+	if o != nil && !IsNil(o.Sessions) {
+		return true
+	}
+
+	return false
+}
+
+// SetSessions gets a reference to the given bool and assigns it to the Sessions field.
+func (o *FeaturesInfo) SetSessions(v bool) {
+	o.Sessions = &v
+}
+
 // GetAuditLog returns the AuditLog field value
 func (o *FeaturesInfo) GetAuditLog() bool {
 	if o == nil {
@@ -397,6 +435,9 @@ func (o FeaturesInfo) ToMap() (map[string]interface{}, error) {
 	toSerialize["document_import_api"] = o.DocumentImportApi
 	if !IsNil(o.KnowledgeBanks) {
 		toSerialize["knowledge_banks"] = o.KnowledgeBanks
+	}
+	if !IsNil(o.Sessions) {
+		toSerialize["sessions"] = o.Sessions
 	}
 	toSerialize["audit_log"] = o.AuditLog
 	toSerialize["llm_trace"] = o.LlmTrace

@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -271,6 +272,8 @@ def mock_memory():
     # Only recall/reflect tools read from the resolver; update_bank now owns both
     # the profile and the config write, so its assertions belong on that mock.
     memory._config_resolver = MagicMock()
+    # Recall shows dates in the bank's default_timezone (#7431); unset means UTC.
+    memory._config_resolver.resolve_full_config = AsyncMock(return_value=SimpleNamespace(default_timezone=None))
 
     async def _update_bank(
         bank_id: str,
@@ -489,7 +492,7 @@ class TestMentalModelToolRegistration:
         assert "create_page" in tools
         assert "delete_page_node" in tools
         assert "search_mental_models" in tools
-        assert len(tools) == 50
+        assert len(tools) == 54
 
     def test_all_tools_have_nonempty_descriptions(self):
         """Every registered tool must expose a non-empty description.
@@ -1283,6 +1286,53 @@ class TestRetainNewParams:
 
 
 @pytest.mark.asyncio
+class TestRetainObservationScopes:
+    """#7450: retain and sync_retain take observation_scopes, in both bank modes."""
+
+    @pytest.fixture
+    def mock_memory(self, mock_memory):
+        # Through call_tool (so the arguments are validated), with no tool filter or audit.
+        mock_memory._config_resolver.get_bank_config = AsyncMock(return_value={})
+        mock_memory._operation_validator = None
+        mock_memory.audit_logger.action_allowed = MagicMock(return_value=False)
+        return mock_memory
+
+    @staticmethod
+    def _item(mock_memory, tool: str) -> dict:
+        engine = mock_memory.submit_async_retain if tool == "retain" else mock_memory.retain_batch_async
+        return engine.call_args.kwargs["contents"][0]
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    @pytest.mark.parametrize("tool", ["retain", "sync_retain"])
+    @pytest.mark.parametrize("scopes", ["shared", [["project:orchid"]]])
+    async def test_scopes_reach_the_item(self, mock_memory, tool, include_bank_id, scopes):
+        mock_memory.retain_batch_async.return_value = [["unit-1"]]
+        mcp = _make_mcp_server(mock_memory, {tool}, include_bank_id=include_bank_id)
+        tags = ["project:orchid", "session:1"]
+        await mcp.call_tool(tool, {"content": "handoff", "tags": tags, "observation_scopes": scopes})
+        item = self._item(mock_memory, tool)
+        assert item["observation_scopes"] == scopes
+        assert item["tags"] == tags
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    @pytest.mark.parametrize("tool", ["retain", "sync_retain"])
+    async def test_omitted_keeps_the_bank_default(self, mock_memory, tool, include_bank_id):
+        mock_memory.retain_batch_async.return_value = [["unit-1"]]
+        mcp = _make_mcp_server(mock_memory, {tool}, include_bank_id=include_bank_id)
+        await mcp.call_tool(tool, {"content": "handoff"})
+        assert "observation_scopes" not in self._item(mock_memory, tool)
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    @pytest.mark.parametrize("tool", ["retain", "sync_retain"])
+    async def test_unknown_mode_is_rejected(self, mock_memory, tool, include_bank_id):
+        mcp = _make_mcp_server(mock_memory, {tool}, include_bank_id=include_bank_id)
+        with pytest.raises(MCP_ARG_VALIDATION_ERRORS):
+            await mcp.call_tool(tool, {"content": "handoff", "observation_scopes": "everything"})
+        mock_memory.submit_async_retain.assert_not_called()
+        mock_memory.retain_batch_async.assert_not_called()
+
+
+@pytest.mark.asyncio
 class TestRecallNewParams:
     """Tests for new recall parameters: budget, types, tags, tags_match, query_timestamp."""
 
@@ -1764,6 +1814,41 @@ class TestDocumentTools:
         mcp = _make_mcp_server(mock_memory, {"delete_document"}, include_bank_id=True)
         result = await _tools(mcp)["delete_document"].fn(document_id="doc-1")
         assert '"deleted"' in result
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    async def test_update_document_passes_only_given_fields(self, mock_memory, include_bank_id):
+        """#6760: an omitted field is None, never [] — an empty tags list would clear every tag."""
+        mock_memory.update_document = AsyncMock(return_value=True)
+        mcp = _make_mcp_server(mock_memory, {"update_document"}, include_bank_id=include_bank_id)
+        result = await _tools(mcp)["update_document"].fn(document_id="doc-1", observation_scopes="shared")
+        data = json.loads(result) if isinstance(result, str) else result
+        assert data == {"status": "updated", "document_id": "doc-1"}
+        call = mock_memory.update_document.call_args
+        assert call.args == ("doc-1", "test-bank")
+        assert call.kwargs["tags"] is None
+        assert call.kwargs["add_tags"] is None
+        assert call.kwargs["remove_tags"] is None
+        assert call.kwargs["observation_scopes"] == "shared"
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    async def test_update_document_without_fields_is_refused(self, mock_memory, include_bank_id):
+        mock_memory.update_document = AsyncMock(return_value=True)
+        mcp = _make_mcp_server(mock_memory, {"update_document"}, include_bank_id=include_bank_id)
+        result = await _tools(mcp)["update_document"].fn(document_id="doc-1")
+        data = json.loads(result) if isinstance(result, str) else result
+        assert "At least one field" in data["error"]
+        mock_memory.update_document.assert_not_called()
+
+    async def test_update_document_not_found(self, mock_memory):
+        mock_memory.update_document = AsyncMock(return_value=False)
+        mcp = _make_mcp_server(mock_memory, {"update_document"}, include_bank_id=True)
+        result = await _tools(mcp)["update_document"].fn(document_id="missing", add_tags=["x"])
+        assert "not found" in json.loads(result)["error"]
+
+    async def test_update_document_is_marked_destructive(self, mock_memory):
+        ann = _tools(_make_mcp_server(mock_memory, {"update_document"}))["update_document"].annotations
+        assert ann is not None
+        assert ann.destructiveHint is True
 
     async def test_list_documents_single_bank(self, mock_memory):
         mcp = _make_mcp_server(mock_memory, {"list_documents"}, include_bank_id=False)
@@ -2934,6 +3019,47 @@ class TestRecallResponseSize:
         assert all("context" not in r for r in data["results"])
         assert data["source_facts"]["s1"]["context_ref"] == "c1"
         assert "context" not in data["source_facts"]["s1"]
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    async def test_recall_shows_dates_in_the_bank_timezone(self, mock_memory, include_bank_id):
+        """#7431: an agent reads these dates as they are, so they are in the bank's zone, offset explicit."""
+        dates = {
+            "occurred_start": "2026-07-30T15:00:00+00:00",
+            "occurred_end": "2026-07-31T14:59:59+00:00",
+            "mentioned_at": "2026-07-31T00:00:00+00:00",
+        }
+        fact = MemoryFact(id="f1", text="incident", fact_type="world", **dates)
+        source = MemoryFact(id="s1", text="source", fact_type="world", **dates)
+        # A value that does not parse is left as it is.
+        odd = MemoryFact(id="f2", text="odd", fact_type="world", mentioned_at="not a date")
+        mock_memory.recall_async = AsyncMock(
+            return_value=RecallResult(results=[fact, odd], source_facts={"s1": source})
+        )
+        mock_memory._config_resolver.resolve_full_config = AsyncMock(
+            return_value=SimpleNamespace(default_timezone="Asia/Seoul")
+        )
+        mcp = _make_mcp_server(mock_memory, {"recall"}, include_bank_id=include_bank_id)
+        out = await _tools(mcp)["recall"].fn(query="incidents")
+        data = json.loads(out) if isinstance(out, str) else out
+
+        local = {
+            "occurred_start": "2026-07-31T00:00:00+09:00",
+            "occurred_end": "2026-07-31T23:59:59+09:00",
+            "mentioned_at": "2026-07-31T09:00:00+09:00",
+        }
+        for shown in (data["results"][0], data["source_facts"]["s1"]):
+            assert {k: shown[k] for k in local} == local
+        assert data["results"][1]["mentioned_at"] == "not a date"
+        assert mock_memory._config_resolver.resolve_full_config.call_args.args[0] == "test-bank"
+
+    @pytest.mark.parametrize("include_bank_id", [True, False])
+    async def test_recall_dates_stay_utc_without_a_bank_timezone(self, mock_memory, include_bank_id):
+        fact = MemoryFact(id="f1", text="x", fact_type="world", mentioned_at="2026-07-31T00:00:00+00:00")
+        mock_memory.recall_async = AsyncMock(return_value=RecallResult(results=[fact]))
+        mcp = _make_mcp_server(mock_memory, {"recall"}, include_bank_id=include_bank_id)
+        out = await _tools(mcp)["recall"].fn(query="x")
+        data = json.loads(out) if isinstance(out, str) else out
+        assert data["results"][0]["mentioned_at"] == "2026-07-31T00:00:00+00:00"
 
     @pytest.mark.parametrize("include_bank_id", [True, False])
     async def test_recall_docs_say_max_tokens_counts_fact_text_only(self, mock_memory, include_bank_id):

@@ -159,6 +159,25 @@ async def lock_memories_for_delete(*, conn, fq_table: Callable[[str], str], bank
     )
 
 
+async def lock_memory_ids_for_delete(
+    *, conn, fq_table: Callable[[str], str], bank_id: str, unit_ids: Sequence[str | uuid.UUID]
+) -> None:
+    """Lock ``unit_ids`` for delete, in id order, before their links are deleted (#7388).
+
+    A relinker locks both ends of a link (``FOR KEY SHARE``) and then inserts it. A delete
+    that drops a memory's links first and locks the memory last can hold a link row the
+    relinker's insert waits on while waiting on the relinker's lock: a deadlock. Locking the
+    memories first makes the delete wait before it holds any link.
+    In sorted groups of 1,000, each above the one before, so the order holds across them
+    (Oracle caps an IN list at 1,000).
+    """
+    ids = sorted({uuid.UUID(str(uid)) for uid in unit_ids})
+    for start in range(0, len(ids), 1000):
+        await lock_memories_for_delete(
+            conn=conn, fq_table=fq_table, bank_id=bank_id, where="id = ANY($2::uuid[])", arg=ids[start : start + 1000]
+        )
+
+
 async def delete_document(*, conn, fq_table: Callable[[str], str], bank_id: str, document_id: str) -> None:
     """Delete every memory unit belonging to ``document_id``.
 
@@ -477,9 +496,11 @@ async def invalidate_memory(*, conn, fq_table, bank_id: str, unit_id: str, reaso
     )
     if inserted is None:
         return False
-    # Links in lock order (see delete_unit_links) — after the causal snapshot above reads them.
+    # The row first, then its links in lock order (see delete_unit_links) — after the causal
+    # snapshot above reads them.
     from .graph import _ops_for
 
+    await lock_memory_ids_for_delete(conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=[unit_id])
     await _ops_for(conn).delete_unit_links(conn, fq_table("memory_links"), bank_id, [str(unit_id)])
     # The cascade prunes `unit_entities` with the row.
     await conn.execute(f"DELETE FROM {mu} WHERE id = $1 AND bank_id = $2", str(unit_id), bank_id)

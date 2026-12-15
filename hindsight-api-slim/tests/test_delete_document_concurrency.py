@@ -83,6 +83,9 @@ async def delete_race(pg0_db_url):
             engine._submit_refreshes_for_retracted_grounding = AsyncMock()
             engine.submit_async_graph_maintenance = AsyncMock()
             engine._submit_vector_index_maintenance_quietly = AsyncMock()
+            # A deleted bank tells the session turn store after the transaction; its Postgres rows
+            # already went with the bank row (FK cascade), inside the lock order this test checks.
+            engine.sessions = SimpleNamespace(turns=SimpleNamespace(bank_deleted=AsyncMock()))
             engines.append(engine)
         async with backends[1].acquire() as conn:
             pid = await conn.fetchval("SELECT pg_backend_pid()")

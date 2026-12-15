@@ -254,6 +254,16 @@ class BankTemplateConfig(BaseModel):
     audit_log_enabled: bool | None = Field(
         default=None, description="Enable audit logging for this bank (overrides the server default)"
     )
+    session_document: bool | None = Field(
+        default=None, description="New sessions are saved into their document (unless their append says)"
+    )
+    session_thoughts: bool | None = Field(default=None, description="New sessions get thoughts back")
+    session_drop_saved_turns: bool | None = Field(
+        default=None, description="New sessions delete their turns once saved into the document"
+    )
+    session_index_tool_output: bool | None = Field(
+        default=None, description="New sessions make tool outputs searchable"
+    )
     store_document_text: bool | None = Field(
         default=None,
         description="Persist raw source text (documents.original_text / chunks.chunk_text). "

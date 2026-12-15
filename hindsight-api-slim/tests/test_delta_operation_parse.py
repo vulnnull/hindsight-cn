@@ -187,8 +187,13 @@ def test_blocks_coercion_does_not_touch_non_block_text_fields():
         parse_delta_operation_list(raw)
 
 
-def test_parse_delta_operation_list_empty():
-    assert parse_delta_operation_list("").operations == []
+@pytest.mark.parametrize("raw", [None, "", "   \n", {}, "{}"])
+def test_parse_delta_operation_list_blank_reply_is_refused(raw):
+    """#7453: a reply with no operations array decided nothing. Taking it as zero
+    ops let the refresh advance its watermark past facts nobody read; refusing it
+    sends it to the fallback model and the re-ask instead."""
+    with pytest.raises(ValueError):
+        parse_delta_operation_list(raw)
 
 
 def test_parse_delta_operation_list_empty_operations_is_noop():
@@ -358,6 +363,21 @@ async def test_request_delta_operations_retries_unparseable_json_too():
     llm = _ScriptedLLM("I cannot do that.", _GOOD)
     op_list = await request_delta_operations(llm, system_prompt="sys", user_prompt="usr", scope="test")
     assert len(op_list.operations) == 1
+    assert len(llm.calls) == 2
+
+
+@pytest.mark.parametrize("blank", [None, "   ", {}])
+async def test_request_delta_operations_asks_again_after_a_blank_reply(blank):
+    """#7453: a blank reply gets the second chance a bad one does, for the edit and
+    the retraction pass alike; a re-ask that comes back blank too is a failure."""
+    llm = _ScriptedLLM(blank, _GOOD)
+    op_list = await request_delta_operations(llm, system_prompt="sys", user_prompt="usr", scope="test")
+    assert len(op_list.operations) == 1
+    assert len(llm.calls) == 2
+
+    llm = _ScriptedLLM(blank, blank)
+    with pytest.raises(ValueError):
+        await request_delta_operations(llm, system_prompt="sys", user_prompt="usr", scope="test")
     assert len(llm.calls) == 2
 
 

@@ -62,6 +62,7 @@ import {
   textToScopes,
 } from "@/lib/observations-config";
 import { RECALL_FIELDS, recallSlice, type RecallEdits } from "@/lib/recall-config";
+import { SESSION_CONFIG_FIELDS, sessionConfigSlice, type SessionConfigEdits } from "@/lib/sessions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -280,7 +281,7 @@ function getMcpToolGroups(t: (key: string) => string): McpToolGroup[] {
     {
       key: "documents",
       label: t("mcpGroupDocuments"),
-      tools: ["list_documents", "get_document", "delete_document"],
+      tools: ["list_documents", "get_document", "update_document", "delete_document"],
     },
     {
       key: "operations",
@@ -300,6 +301,11 @@ function getMcpToolGroups(t: (key: string) => string): McpToolGroup[] {
         "update_page_node",
         "delete_page_node",
       ],
+    },
+    {
+      key: "sessions",
+      label: t("mcpGroupSessions"),
+      tools: ["list_sessions", "search_sessions", "get_session"],
     },
   ];
 }
@@ -333,6 +339,7 @@ const MCP_ALL_TOOLS: string[] = [
   "invalidate_memory",
   "list_documents",
   "get_document",
+  "update_document",
   "delete_document",
   "list_operations",
   "get_operation",
@@ -345,6 +352,9 @@ const MCP_ALL_TOOLS: string[] = [
   "create_page",
   "update_page_node",
   "delete_page_node",
+  "list_sessions",
+  "search_sessions",
+  "get_session",
 ];
 const ALL_TOOLS: string[] = MCP_ALL_TOOLS;
 // Mirrors MCP_SERVER_INSTRUCTIONS_MAX_CHARS in the API, which rejects anything longer.
@@ -529,6 +539,7 @@ export function BankConfigView() {
   const [auditEdits, setAuditEdits] = useState<AuditEdits>(auditSlice({}));
   const [docStorageEdits, setDocStorageEdits] = useState<DocStorageEdits>(docStorageSlice({}));
   const [recallEdits, setRecallEdits] = useState<RecallEdits>(recallSlice({}));
+  const [sessionEdits, setSessionEdits] = useState<SessionConfigEdits>(sessionConfigSlice({}));
   const [mentalModelsEdits, setMentalModelsEdits] = useState<MentalModelsEdits>(
     mentalModelsSlice({})
   );
@@ -550,6 +561,7 @@ export function BankConfigView() {
   const [geminiSaving, setGeminiSaving] = useState(false);
   const [securityPrivacySaving, setSecurityPrivacySaving] = useState(false);
   const [recallSaving, setRecallSaving] = useState(false);
+  const [sessionSaving, setSessionSaving] = useState(false);
   const [mentalModelsSaving, setMentalModelsSaving] = useState(false);
   const [retainError, setRetainError] = useState<string | null>(null);
   const [observationsError, setObservationsError] = useState<string | null>(null);
@@ -559,6 +571,7 @@ export function BankConfigView() {
   const [geminiError, setGeminiError] = useState<string | null>(null);
   const [securityPrivacyError, setSecurityPrivacyError] = useState<string | null>(null);
   const [recallError, setRecallError] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [mentalModelsError, setMentalModelsError] = useState<string | null>(null);
 
   // Dirty tracking
@@ -603,6 +616,10 @@ export function BankConfigView() {
     () => JSON.stringify(recallEdits) !== JSON.stringify(recallSlice(baseOverrides)),
     [recallEdits, baseOverrides]
   );
+  const sessionDirty = useMemo(
+    () => JSON.stringify(sessionEdits) !== JSON.stringify(sessionConfigSlice(baseOverrides)),
+    [sessionEdits, baseOverrides]
+  );
   const mentalModelsDirty = useMemo(
     () => JSON.stringify(mentalModelsEdits) !== JSON.stringify(mentalModelsSlice(baseOverrides)),
     [mentalModelsEdits, baseOverrides]
@@ -640,6 +657,7 @@ export function BankConfigView() {
       setAuditEdits(auditSlice(overrides));
       setDocStorageEdits(docStorageSlice(overrides));
       setRecallEdits(recallSlice(overrides));
+      setSessionEdits(sessionConfigSlice(overrides));
       setMentalModelsEdits(mentalModelsSlice(overrides));
     } catch (err) {
       console.error("Failed to load bank data:", err);
@@ -818,6 +836,28 @@ export function BankConfigView() {
       setSecurityPrivacyError(err.message || t("securityPrivacyFailedToSave"));
     } finally {
       setSecurityPrivacySaving(false);
+    }
+  };
+
+  const saveSessions = async () => {
+    if (!bankId) return;
+    setSessionSaving(true);
+    setSessionError(null);
+    try {
+      // A null clears the bank override server-side, as in the Recall section.
+      await client.updateBankConfig(bankId, { ...sessionEdits });
+      setBaseOverrides((prev) => {
+        const next = { ...prev };
+        for (const [key] of SESSION_CONFIG_FIELDS) {
+          if (sessionEdits[key] === null) delete next[key];
+          else next[key] = sessionEdits[key];
+        }
+        return next;
+      });
+    } catch (err: any) {
+      setSessionError(err.message || t("sessionsFailedToSave"));
+    } finally {
+      setSessionSaving(false);
     }
   };
 
@@ -1547,37 +1587,40 @@ export function BankConfigView() {
           onSave={saveRecall}
         >
           {RECALL_FIELDS.map(([field, key]) => (
-            <FieldRow key={field} label={t(`${key}Label`)} description={t(`${key}Description`)}>
-              {/* Tri-state: inherit the server default, or override per bank. */}
-              <Select
-                value={recallEdits[field] === null ? INHERIT_SENTINEL : String(recallEdits[field])}
-                onValueChange={(v) =>
-                  setRecallEdits({
-                    ...recallEdits,
-                    [field]: v === INHERIT_SENTINEL ? null : v === "true",
-                  })
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={INHERIT_SENTINEL}>
-                    {/* Without a bank override the resolved config IS the inherited
-                        default; with one, the server value is not exposed. */}
-                    {field in baseOverrides
-                      ? t("recallServerDefault")
-                      : t("recallServerDefaultState", {
-                          state: baseConfig[field] ? t("enabled") : t("disabled"),
-                        })}
-                  </SelectItem>
-                  <SelectItem value="true">{t("enabled")}</SelectItem>
-                  <SelectItem value="false">{t("disabled")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </FieldRow>
+            <BoolOverrideRow
+              key={field}
+              label={t(`${key}Label`)}
+              description={t(`${key}Description`)}
+              value={recallEdits[field]}
+              onChange={(v) => setRecallEdits({ ...recallEdits, [field]: v })}
+              inherited={field in baseOverrides ? null : !!baseConfig[field]}
+            />
           ))}
         </ConfigSection>
+
+        {/* Sessions Section — defaults for the sessions clients stream into the bank.
+            Only when the feature is on, like the knowledge section above. */}
+        {features?.sessions && (
+          <ConfigSection
+            title={t("sessionsTitle")}
+            description={t("sessionsDescription")}
+            error={sessionError}
+            dirty={sessionDirty}
+            saving={sessionSaving}
+            onSave={saveSessions}
+          >
+            {SESSION_CONFIG_FIELDS.map(([field, key]) => (
+              <BoolOverrideRow
+                key={field}
+                label={t(`${key}Label`)}
+                description={t(`${key}Description`)}
+                value={sessionEdits[field]}
+                onChange={(v) => setSessionEdits({ ...sessionEdits, [field]: v })}
+                inherited={field in baseOverrides ? null : !!baseConfig[field]}
+              />
+            ))}
+          </ConfigSection>
+        )}
 
         {/* Models Section */}
         <ConfigSection
@@ -1654,6 +1697,50 @@ function getExtractionModes(t: (key: string) => string): { value: string; label:
   ];
 }
 const INHERIT_SENTINEL = "__inherit__";
+
+/**
+ * A tri-state on/off field: inherit the server default, or override it for this bank.
+ * `inherited` is the value inherited, or null when the bank overrides it (the server value
+ * is not exposed then).
+ */
+function BoolOverrideRow({
+  label,
+  description,
+  value,
+  onChange,
+  inherited,
+}: {
+  label: string;
+  description: string;
+  value: boolean | null;
+  onChange: (value: boolean | null) => void;
+  inherited: boolean | null;
+}) {
+  const t = useTranslations("bankConfig");
+  return (
+    <FieldRow label={label} description={description}>
+      <Select
+        value={value === null ? INHERIT_SENTINEL : String(value)}
+        onValueChange={(v) => onChange(v === INHERIT_SENTINEL ? null : v === "true")}
+      >
+        <SelectTrigger>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={INHERIT_SENTINEL}>
+            {inherited === null
+              ? t("recallServerDefault")
+              : t("recallServerDefaultState", {
+                  state: inherited ? t("enabled") : t("disabled"),
+                })}
+          </SelectItem>
+          <SelectItem value="true">{t("enabled")}</SelectItem>
+          <SelectItem value="false">{t("disabled")}</SelectItem>
+        </SelectContent>
+      </Select>
+    </FieldRow>
+  );
+}
 
 type KbSearchEdits = Pick<KnowledgeEdits, (typeof KB_SEARCH_FIELDS)[number]>;
 
@@ -2044,7 +2131,11 @@ function ToolSelector({
   onChange: (tools: string[]) => void;
 }) {
   const t = useTranslations("bankConfig");
-  const mcpToolGroups = getMcpToolGroups(t);
+  const { features } = useFeatures();
+  // The sessions tools exist only when the server has sessions on (the API hides them otherwise).
+  const mcpToolGroups = getMcpToolGroups(t).filter(
+    (g) => g.key !== "sessions" || features?.sessions
+  );
   const selectedSet = new Set(selected);
 
   const toggleTool = (tool: string) => {

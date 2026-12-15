@@ -36,6 +36,10 @@ API_DIR = REPO_ROOT / "hindsight-api-slim"
 # tests at that one would both see their leftovers and block on their locks.
 PG0_INSTANCE = "hindsight-systest"
 PG0_PORT = 15499
+#: Another database instead, e.g. ``postgresql://...``: for a machine where that pg0 instance
+#: belongs to another checkout (its migrations ahead of this branch's) or where starting one
+#: more embedded Postgres runs out of shared memory.
+DATABASE_URL = os.environ.get("HINDSIGHT_SYSTEST_DATABASE_URL") or f"pg0://{PG0_INSTANCE}:{PG0_PORT}"
 
 SERVER_STARTUP_TIMEOUT = 180.0
 
@@ -207,6 +211,9 @@ def stub_environment(stub_url: str) -> dict[str, str]:
         # private still fails, which is what keeps the guard under test.
         "HINDSIGHT_API_WEBHOOK_ALLOWED_HOSTS": "127.0.0.1",
         "HINDSIGHT_API_CONSOLIDATION_RECONCILE_INTERVAL_SECONDS": "5",
+        # A live session saves its conversation every 10 turn ends by default; a story is one or two
+        # turns, so it would only be saved when idle, ten minutes later.
+        "HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS": "1",
         # The knowledge banks' embedder reuses the memory banks' (the stub's lexical embeddings), so it
         # embeds text only: texts, and PDFs through their text layer.
         "HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER": "text",
@@ -322,8 +329,10 @@ def _server_env(stub_url: str, extra_env: dict[str, str] | None) -> dict[str, st
 
     env.update(
         {
-            "HINDSIGHT_API_DATABASE_URL": f"pg0://{PG0_INSTANCE}:{PG0_PORT}",
+            "HINDSIGHT_API_DATABASE_URL": DATABASE_URL,
             "HINDSIGHT_API_LOG_LEVEL": "info",
+            # Live sessions are off by default until launched; their story needs them.
+            "HINDSIGHT_API_ENABLE_SESSIONS": "true",
             # Everything the server does by default stays on, background work
             # included. A retain enqueues observation extraction and can trigger
             # consolidation, and those run in the worker after the request returns
