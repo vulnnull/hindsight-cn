@@ -75,6 +75,12 @@ If you'd rather set things up by hand instead of running the script above:
 ./scripts/dev/start-api.sh
 ```
 
+Each checkout (including each git worktree) gets its own embedded database, kept in
+`.local-db/` of the checkout, and the API takes the first free port from 8888 up, so
+several checkouts can run side by side. Removing a checkout removes its database.
+Set `HINDSIGHT_API_DATABASE_URL` or pass `--port` to choose yourself. The test suites
+do the same: each checkout's tests use a database of their own.
+
 ### Running the Control Plane locally
 
 ```bash

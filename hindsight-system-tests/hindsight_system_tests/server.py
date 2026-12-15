@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import logging
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -31,15 +33,20 @@ logger = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API_DIR = REPO_ROOT / "hindsight-api-slim"
 
-# A pg0 instance of its own, on a port nothing else uses. The api-slim suite and
-# the dev server share the default "hindsight" instance, and pointing system
-# tests at that one would both see their leftovers and block on their locks.
-PG0_INSTANCE = "hindsight-systest"
-PG0_PORT = 15499
+# A pg0 instance of its own, for this checkout only, on a free port, with its data inside
+# the checkout. Other suites and the dev server have instances of their own, and so does
+# every other git worktree: runs in two worktrees never wait on each other or see each
+# other's banks. Removing the checkout removes the database (Postgres stops once its data
+# folder is gone).
+PG0_INSTANCE = "hindsight-systest-{}-{}".format(
+    re.sub(r"[^A-Za-z0-9-]", "-", REPO_ROOT.name)[:30],
+    hashlib.sha256(str(REPO_ROOT).encode()).hexdigest()[:6],
+)
+PG0_DATA_DIR = REPO_ROOT / ".local-db" / "systest"
 #: Another database instead, e.g. ``postgresql://...``: for a machine where that pg0 instance
 #: belongs to another checkout (its migrations ahead of this branch's) or where starting one
 #: more embedded Postgres runs out of shared memory.
-DATABASE_URL = os.environ.get("HINDSIGHT_SYSTEST_DATABASE_URL") or f"pg0://{PG0_INSTANCE}:{PG0_PORT}"
+DATABASE_URL = os.environ.get("HINDSIGHT_SYSTEST_DATABASE_URL") or f"pg0://{PG0_INSTANCE}?data_dir={PG0_DATA_DIR}"
 
 SERVER_STARTUP_TIMEOUT = 180.0
 

@@ -36,7 +36,7 @@ The API service handles all memory operations (retain, recall, reflect).
 
 If not provided, the server uses embedded `pg0` — convenient for development but not recommended for production.
 
-To tune the embedded database, add PostgreSQL settings as a query string: `pg0://hindsight?max_connections=300&shared_buffers=256MB`. They apply when the embedded database starts, so restart it after changing them.
+To tune the embedded database, add PostgreSQL settings as a query string: `pg0://hindsight?max_connections=300&shared_buffers=256MB`. They apply when the embedded database starts, so restart it after changing them. `data_dir` is the one exception: `pg0://hindsight?data_dir=/path/to/folder` keeps the database's files in that folder instead of `~/.pg0/instances/<name>/data`.
 
 To run against Oracle Database 23ai instead, set `HINDSIGHT_API_DATABASE_BACKEND=oracle` and use an `oracle+oracledb://…` URL. See the [Oracle Database guide](./oracle) for full setup instructions.
 
@@ -921,6 +921,7 @@ server-level only (not overridable per tenant/bank) and a change requires a rest
 | `HINDSIGHT_API_EMBEDDINGS_LOCAL_TRUST_REMOTE_CODE` | Allow loading models with custom code (security risk, disabled by default) | `false` |
 | `HINDSIGHT_API_EMBEDDINGS_LOCAL_FORCE_CPU` | Force CPU mode for local embeddings even when CUDA/XPU is available | `false` |
 | `HINDSIGHT_API_EMBEDDINGS_LOCAL_MAX_CONCURRENT` | Threads that run the local embedding model at once. The pool is fixed: each thread that runs the model keeps its own native thread pool and scratch memory for as long as the process lives, so fewer threads means less memory. On Windows, where that memory is charged in full against RAM + pagefile, `1` keeps it lowest | `4` |
+| `HINDSIGHT_API_LOCAL_MODELS_SHARED` | Share one copy of the `local` embedding and reranker models between every Hindsight process on the machine (several APIs, workers, test runs). The first process that needs a model starts a small model server in the background on `127.0.0.1`, later processes with the same model settings use it, and it exits about a minute after the last of them stops. If it cannot start, the model loads in-process as before. Each process saves roughly 1 GB with the default models. Opt-in, for machines running many Hindsight processes at once (e.g. one API per git worktree); a single API gains nothing. Static; ignored on Windows. | `false` |
 | `HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID` | Hugging Face model repo for the ONNX provider. Used for auto-download and as the tokenizer fallback. | `intfloat/multilingual-e5-small` |
 | `HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH` | Local path to the ONNX graph. When unset, Hindsight downloads `HINDSIGHT_API_EMBEDDINGS_ONNX_FILE` from `HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID`. | - |
 | `HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH` | Hugging Face tokenizer repo or local tokenizer directory. Set this when using `HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH`. | Falls back to `HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_ID` |

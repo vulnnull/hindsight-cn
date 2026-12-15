@@ -28,7 +28,7 @@ def test_dev_entrypoint_resolves_its_own_checkout(tmp_path: Path, caller: str, e
     root = tmp_path / "hindsight checkout"
     scripts = root / "scripts" / "dev"
     scripts.mkdir(parents=True)
-    for name in ("start.sh", "start-api.sh", "start-control-plane.sh"):
+    for name in ("start.sh", "start-api.sh", "checkout-env.sh", "start-control-plane.sh"):
         shutil.copy2(SOURCE_ROOT / "scripts" / "dev" / name, scripts / name)
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     (root / ".env").write_text("HINDSIGHT_API_PORT=18888\nHINDSIGHT_CP_PORT=19999\n")

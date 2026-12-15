@@ -76,3 +76,6 @@ hindsight-integrations/_drafts/
 
 blog-post*
 .worktrees/
+
+# Embedded Postgres data of this checkout (tests, system tests, dev API)
+.local-db/

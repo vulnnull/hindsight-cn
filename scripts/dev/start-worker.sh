@@ -2,19 +2,16 @@
 set -e
 
 cd "$(dirname "$0")/../.."
+source scripts/dev/checkout-env.sh
 
-ENV_FILE=".env"
-if [ ! -f "$ENV_FILE" ]; then
-  echo "Error: Environment file $ENV_FILE not found at project root."
-  exit 1
-fi
-
-echo "Loading environment from $ENV_FILE"
-echo ""
-
-# Export all variables from env file
-set -a
-source "$ENV_FILE"
-set +a
+# Same for the worker's health/metrics port (default 8889).
+case " $* " in
+  *" --http-port "* | *" --http-port="*) ;;
+  *)
+    PORT=$(free_port_from "${HINDSIGHT_API_WORKER_HTTP_PORT:-8889}")
+    trap 'rm -rf "$DEV_PORTS_DIR/$PORT"' EXIT
+    set -- --http-port "$PORT" "$@"
+    ;;
+esac
 
 uv run hindsight-worker "$@"

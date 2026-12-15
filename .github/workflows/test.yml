@@ -2019,6 +2019,8 @@ jobs:
       run: |
         mkdir -p pg-server-log
         cp -r ~/.pg0/instances/*/data/log/. pg-server-log/ 2>/dev/null || true
+        # The test suite keeps its server's data in the checkout (tests/conftest.py).
+        cp -r "$GITHUB_WORKSPACE"/.local-db/*/log/. pg-server-log/ 2>/dev/null || true
         ls -la pg-server-log/ || true
 
     - name: Upload Postgres server log on failure

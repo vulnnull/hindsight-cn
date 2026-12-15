@@ -82,6 +82,20 @@ def test_query_string_becomes_postgres_settings(db_url: str, expected: Pg0Url):
     assert parse_pg0_url(db_url) == expected
 
 
+@pytest.mark.parametrize(
+    ("db_url", "expected"),
+    [
+        ("pg0?data_dir=/w/.local-db/dev", Pg0Url(is_pg0=True, instance_name="hindsight", data_dir="/w/.local-db/dev")),
+        (
+            "pg0://mydb?data_dir=/w/db&max_connections=300",
+            Pg0Url(is_pg0=True, instance_name="mydb", config={"max_connections": "300"}, data_dir="/w/db"),
+        ),
+    ],
+)
+def test_data_dir_is_where_the_data_lives_not_a_postgres_setting(db_url: str, expected: Pg0Url):
+    assert parse_pg0_url(db_url) == expected
+
+
 def test_non_pg0_url_passthrough():
     parsed = parse_pg0_url("postgresql://user:pwd@localhost:5432/db")
     assert parsed == Pg0Url(is_pg0=False)
@@ -135,6 +149,7 @@ def test_empty_password_after_colon_is_empty_string():
         ("pg0://alice:@mydb:5544", {"username": "alice", "password": ""}),
         ("pg0://mydb:5544", {}),
         ("pg0://mydb:5544?max_connections=300", {"config": {"max_connections": "300"}}),
+        ("pg0://mydb:5544?data_dir=/w/db", {"data_dir": "/w/db"}),
     ],
 )
 async def test_memory_engine_forwards_pg0_url_fields(db_url: str, expected_extra: dict[str, object]) -> None:

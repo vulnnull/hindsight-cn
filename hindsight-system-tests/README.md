@@ -43,8 +43,10 @@ nothing loads sentence-transformers, so the suite runs with **no torch and no
 model download**. CI (`test-system`) needs no provider secrets either, which
 means it runs on fork PRs — unlike every `test-api` job.
 
-The fixtures start their own embedded Postgres (`pg0://hindsight-systest:15499`),
-separate from the dev database and from the api-slim suite's, and run the server
+The fixtures start their own embedded Postgres (`hindsight-systest-<checkout>`,
+on a free port, data in `.local-db/systest` of the checkout), separate from the
+dev database, from the api-slim suite's and from every other git worktree's, so
+runs in two worktrees never wait on each other. They run the server
 from a scratch directory holding an empty `.env` so your own `.env` cannot leak
 into the test configuration.
 
