@@ -10,7 +10,7 @@ import logging
 import time
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from typing import TYPE_CHECKING, Annotated, Any, Callable, Literal, get_args
 
 from fastmcp import FastMCP
@@ -39,7 +39,7 @@ from hindsight_api.engine.response_models import (
     TemporalWindow,
 )
 from hindsight_api.engine.search.tags import TagGroup, TagsMatch
-from hindsight_api.engine.stored_dates import is_placeholder_date
+from hindsight_api.engine.stored_dates import bank_timezone, finite_utc, is_placeholder_date
 from hindsight_api.extensions import OperationValidationError
 from hindsight_api.models import RequestContext
 from hindsight_api.pagination import TRIM_TO_PAGE, trim_to
@@ -104,6 +104,7 @@ _ALL_TOOLS: frozenset[str] = frozenset(
         "invalidate_memory",
         "list_documents",
         "get_document",
+        "update_document",
         "delete_document",
         "list_operations",
         "get_operation",
@@ -592,6 +593,10 @@ def parse_timestamp(timestamp: str) -> datetime | None:
     return parsed
 
 
+# Same values the HTTP retain and update_document routes accept.
+ObservationScopes = Literal["per_tag", "combined", "all_combinations", "shared"] | list[list[str]]
+
+
 def build_content_dict(
     content: str,
     context: str,
@@ -601,6 +606,7 @@ def build_content_dict(
     document_id: str | None = None,
     strategy: str | None = None,
     update_mode: str | None = None,
+    observation_scopes: ObservationScopes | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """Build a content dict for retain operations.
 
@@ -613,6 +619,7 @@ def build_content_dict(
         document_id: Optional document ID to associate the memory with
         strategy: Optional named retain strategy override (e.g., 'exact', 'verbose')
         update_mode: How to handle existing documents ('replace' or 'append')
+        observation_scopes: Optional observation scoping; omitted keeps the bank default
 
     Returns:
         Tuple of (content_dict, error_message). error_message is None if successful.
@@ -655,6 +662,9 @@ def build_content_dict(
         content_dict["strategy"] = strategy
     if update_mode is not None:
         content_dict["update_mode"] = update_mode
+    # Only when given: an absent key lets the bank's default_observation_scopes apply.
+    if observation_scopes is not None:
+        content_dict["observation_scopes"] = observation_scopes
 
     return content_dict, None
 
@@ -699,6 +709,8 @@ _DESTRUCTIVE_TOOLS = {
     "delete_mental_model",
     "delete_directive",
     "delete_document",
+    # A tag or scope change deletes the observations it moves, and `tags: []` clears every tag.
+    "update_document",
     "invalidate_memory",
     "delete_page_node",
     "delete_knowledge_bank",
@@ -818,6 +830,9 @@ def register_mcp_tools(
 
     if "get_document" in tools_to_register:
         _register_get_document(mcp, memory, config)
+
+    if "update_document" in tools_to_register:
+        _register_update_document(mcp, memory, config)
 
     if "delete_document" in tools_to_register:
         _register_delete_document(mcp, memory, config)
@@ -1153,6 +1168,7 @@ def _register_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
             bank_id: str | None = None,
             strategy: str | None = None,
             update_mode: str | None = None,
+            observation_scopes: ObservationScopes | None = None,
         ) -> dict:
             """
             Args:
@@ -1165,13 +1181,17 @@ def _register_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
                 bank_id: Optional bank to store in (defaults to session bank). Use for cross-bank operations.
                 strategy: Optional named retain strategy (e.g., 'exact' for verbatim storage). Strategies are defined in the bank config.
                 update_mode: How to handle existing documents with the same document_id. 'replace' (default) or 'append' (concatenates new content to existing).
+                observation_scopes: How this memory's observations are grouped during consolidation:
+                    'per_tag', 'combined', 'all_combinations', 'shared', or a list of tag lists (e.g.
+                    [['project:alpha']] to consolidate by project while keeping per-session tags on the
+                    facts). Default: the bank's default_observation_scopes.
             """
             target_bank = await _resolve_bank(config, bank_id)
             if target_bank is None:
                 return {"status": "error", "message": "No bank_id configured"}
 
             content_dict, error = build_content_dict(
-                content, context, timestamp, tags, metadata, document_id, strategy, update_mode
+                content, context, timestamp, tags, metadata, document_id, strategy, update_mode, observation_scopes
             )
             if error:
                 return {"status": "error", "message": error}
@@ -1213,6 +1233,7 @@ def _register_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
             document_id: str | None = None,
             strategy: str | None = None,
             update_mode: str | None = None,
+            observation_scopes: ObservationScopes | None = None,
         ) -> dict:
             """
             Args:
@@ -1224,13 +1245,17 @@ def _register_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
                 document_id: Optional document ID to associate this memory with
                 strategy: Optional named retain strategy (e.g., 'exact' for verbatim storage). Strategies are defined in the bank config.
                 update_mode: How to handle existing documents with the same document_id. 'replace' (default) or 'append' (concatenates new content to existing).
+                observation_scopes: How this memory's observations are grouped during consolidation:
+                    'per_tag', 'combined', 'all_combinations', 'shared', or a list of tag lists (e.g.
+                    [['project:alpha']] to consolidate by project while keeping per-session tags on the
+                    facts). Default: the bank's default_observation_scopes.
             """
             target_bank = await _resolve_bank(config, None)
             if target_bank is None:
                 return {"status": "error", "message": "No bank_id configured"}
 
             content_dict, error = build_content_dict(
-                content, context, timestamp, tags, metadata, document_id, strategy, update_mode
+                content, context, timestamp, tags, metadata, document_id, strategy, update_mode, observation_scopes
             )
             if error:
                 return {"status": "error", "message": error}
@@ -1276,6 +1301,7 @@ def _register_sync_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsCo
             document_id: str | None = None,
             bank_id: str | None = None,
             strategy: str | None = None,
+            observation_scopes: ObservationScopes | None = None,
         ) -> dict:
             """Store information to long-term memory and wait for completion.
 
@@ -1291,12 +1317,25 @@ def _register_sync_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsCo
                 document_id: Optional document ID to associate this memory with
                 bank_id: Optional bank to store in (defaults to session bank). Use for cross-bank operations.
                 strategy: Optional named retain strategy (e.g., 'exact' for verbatim storage). Strategies are defined in the bank config.
+                observation_scopes: How this memory's observations are grouped during consolidation:
+                    'per_tag', 'combined', 'all_combinations', 'shared', or a list of tag lists (e.g.
+                    [['project:alpha']] to consolidate by project while keeping per-session tags on the
+                    facts). Default: the bank's default_observation_scopes.
             """
             target_bank = await _resolve_bank(config, bank_id)
             if target_bank is None:
                 return {"status": "error", "message": "No bank_id configured"}
 
-            content_dict, error = build_content_dict(content, context, timestamp, tags, metadata, document_id, strategy)
+            content_dict, error = build_content_dict(
+                content,
+                context,
+                timestamp,
+                tags,
+                metadata,
+                document_id,
+                strategy,
+                observation_scopes=observation_scopes,
+            )
             if error:
                 return {"status": "error", "message": error}
 
@@ -1337,6 +1376,7 @@ def _register_sync_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsCo
             metadata: dict[str, str] | None = None,
             document_id: str | None = None,
             strategy: str | None = None,
+            observation_scopes: ObservationScopes | None = None,
         ) -> dict:
             """Store information to long-term memory and wait for completion.
 
@@ -1351,12 +1391,25 @@ def _register_sync_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsCo
                 metadata: Optional key-value metadata to attach (e.g., {'source': 'slack', 'channel': 'general'})
                 document_id: Optional document ID to associate this memory with
                 strategy: Optional named retain strategy (e.g., 'exact' for verbatim storage). Strategies are defined in the bank config.
+                observation_scopes: How this memory's observations are grouped during consolidation:
+                    'per_tag', 'combined', 'all_combinations', 'shared', or a list of tag lists (e.g.
+                    [['project:alpha']] to consolidate by project while keeping per-session tags on the
+                    facts). Default: the bank's default_observation_scopes.
             """
             target_bank = await _resolve_bank(config, None)
             if target_bank is None:
                 return {"status": "error", "message": "No bank_id configured"}
 
-            content_dict, error = build_content_dict(content, context, timestamp, tags, metadata, document_id, strategy)
+            content_dict, error = build_content_dict(
+                content,
+                context,
+                timestamp,
+                tags,
+                metadata,
+                document_id,
+                strategy,
+                observation_scopes=observation_scopes,
+            )
             if error:
                 return {"status": "error", "message": error}
 
@@ -1387,6 +1440,17 @@ def _register_sync_retain(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsCo
                 return {"status": "error", "message": str(e)}
 
 
+def _in_zone(value: str | None, tz: tzinfo) -> str | None:
+    """An ISO date shown in ``tz``. A value that does not parse, or a placeholder, is left as is."""
+    if not value:
+        return value
+    try:
+        parsed = finite_utc(datetime.fromisoformat(value))
+    except ValueError:
+        return value
+    return parsed.astimezone(tz).isoformat() if parsed is not None else value
+
+
 class McpRecallFact(MemoryFact):
     """A recall result as MCP sends it: its context named by ``context_ref``, not inlined."""
 
@@ -1413,12 +1477,24 @@ class McpRecallResult(RecallResult):
     contexts: dict[str, str] = Field(default_factory=dict, description="Each distinct context, by key")
 
     @classmethod
-    def from_recall(cls, result: RecallResult) -> "McpRecallResult":
+    def from_recall(cls, result: RecallResult, tz: tzinfo) -> "McpRecallResult":
+        """Compact ``result`` and show its dates in ``tz``, the bank's ``default_timezone``.
+
+        The calling agent reads these dates as they are, and a model handed UTC often gets
+        the local day wrong (#7431), so MCP shows them in the bank's zone, offset kept
+        explicit. HTTP recall stays UTC: programs read it through the generated SDKs.
+        """
         refs: dict[str, str] = {}
 
         def compact(fact: MemoryFact) -> McpRecallFact:
             ref = refs.setdefault(fact.context, f"c{len(refs) + 1}") if fact.context else None
-            return McpRecallFact(**fact.model_dump(), context_ref=ref)
+            local = fact.model_copy(
+                update={
+                    name: _in_zone(getattr(fact, name), tz)
+                    for name in ("occurred_start", "occurred_end", "mentioned_at")
+                }
+            )
+            return McpRecallFact(**local.model_dump(), context_ref=ref)
 
         results = [compact(fact) for fact in result.results]
         source_facts = (
@@ -1568,11 +1644,14 @@ def _register_recall(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
                     recall_kwargs["dedup"] = rerank_options.dedup
 
                 recall_result = await memory.recall_async(**recall_kwargs)
+                bank_config = await memory._config_resolver.resolve_full_config(
+                    target_bank, recall_kwargs["request_context"]
+                )
 
                 # Compact, as FastMCP already sends the session-bank copy's dict. This
                 # used indent=2, which was about a fifth of a recall response that
                 # lands whole in the calling agent's context.
-                return McpRecallResult.from_recall(recall_result).model_dump_json()
+                return McpRecallResult.from_recall(recall_result, bank_timezone(bank_config)).model_dump_json()
             except OperationValidationError as e:
                 logger.warning(f"Recall rejected: {e}")
                 return json.dumps({"error": str(e), "results": []})
@@ -1705,8 +1784,11 @@ def _register_recall(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig)
                     recall_kwargs["dedup"] = rerank_options.dedup
 
                 recall_result = await memory.recall_async(**recall_kwargs)
+                bank_config = await memory._config_resolver.resolve_full_config(
+                    target_bank, recall_kwargs["request_context"]
+                )
 
-                return McpRecallResult.from_recall(recall_result).model_dump()
+                return McpRecallResult.from_recall(recall_result, bank_timezone(bank_config)).model_dump()
             except OperationValidationError as e:
                 logger.warning(f"Recall rejected: {e}")
                 return {"error": str(e), "results": []}
@@ -4299,6 +4381,105 @@ def _register_get_document(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsC
                 as_json=False,
                 action="getting document",
                 run=lambda target_bank: _run(target_bank, document_id),
+            )
+
+
+def _register_update_document(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig) -> None:
+    """Register the update_document tool (the MCP side of PATCH .../documents/{document_id})."""
+
+    # Every field defaults to None, never []: an omitted `tags` must leave the tags alone, while an
+    # explicit `tags: []` clears them, exactly as on the REST route.
+    async def _run(
+        target_bank: str,
+        document_id: str,
+        tags: list[str] | None,
+        add_tags: list[str] | None,
+        remove_tags: list[str] | None,
+        observation_scopes: ObservationScopes | None,
+    ) -> Any:
+        if tags is None and add_tags is None and remove_tags is None and observation_scopes is None:
+            raise _ToolError("At least one field (tags, add_tags, remove_tags, observation_scopes) must be provided")
+        updated = await memory.update_document(
+            document_id,
+            target_bank,
+            tags=tags,
+            add_tags=add_tags,
+            remove_tags=remove_tags,
+            observation_scopes=observation_scopes,
+            request_context=_get_request_context(config),
+        )
+        if not updated:
+            raise _ToolError(f"Document '{document_id}' not found in bank '{target_bank}'")
+        return {"status": "updated", "document_id": document_id}
+
+    if config.include_bank_id_param:
+
+        @mcp.tool(annotations=_tool_annotations("update_document"), output_schema=None)
+        async def update_document(
+            document_id: str,
+            tags: list[str] | None = None,
+            add_tags: list[str] | None = None,
+            remove_tags: list[str] | None = None,
+            observation_scopes: ObservationScopes | None = None,
+            bank_id: str | None = None,
+        ) -> str:
+            """
+            Change a document's tags or observation scopes without re-processing its content.
+
+            Give at least one field; any field left out stays as it is. The new tags reach every
+            memory of the document, and memories whose observation scopes change are re-consolidated.
+
+            Args:
+                document_id: The ID of the document to update
+                tags: The complete new tag set; REPLACES the document's tags ([] clears them all).
+                    Cannot be combined with add_tags/remove_tags.
+                add_tags: Tags to add, keeping the ones the document has
+                remove_tags: Tags to remove, keeping the rest (applied before add_tags)
+                observation_scopes: New observation scoping, with the values retain accepts:
+                    'per_tag', 'combined', 'all_combinations', 'shared', or a list of tag lists
+                bank_id: Optional bank (defaults to session bank). Use for cross-bank operations.
+            """
+            return await _run_tool(
+                config,
+                bank_id=bank_id,
+                as_json=True,
+                action="updating document",
+                run=lambda target_bank: _run(target_bank, document_id, tags, add_tags, remove_tags, observation_scopes),
+                indent=None,
+            )
+
+    else:
+
+        @mcp.tool(annotations=_tool_annotations("update_document"))
+        async def update_document(
+            document_id: str,
+            tags: list[str] | None = None,
+            add_tags: list[str] | None = None,
+            remove_tags: list[str] | None = None,
+            observation_scopes: ObservationScopes | None = None,
+        ) -> dict:
+            """
+            Change a document's tags or observation scopes without re-processing its content.
+
+            Give at least one field; any field left out stays as it is. The new tags reach every
+            memory of the document, and memories whose observation scopes change are re-consolidated.
+
+            Args:
+                document_id: The ID of the document to update
+                tags: The complete new tag set; REPLACES the document's tags ([] clears them all).
+                    Cannot be combined with add_tags/remove_tags.
+                add_tags: Tags to add, keeping the ones the document has
+                remove_tags: Tags to remove, keeping the rest (applied before add_tags)
+                observation_scopes: New observation scoping, with the values retain accepts:
+                    'per_tag', 'combined', 'all_combinations', 'shared', or a list of tag lists
+            """
+            return await _run_tool(
+                config,
+                bank_id=None,
+                as_json=False,
+                action="updating document",
+                run=lambda target_bank: _run(target_bank, document_id, tags, add_tags, remove_tags, observation_scopes),
+                indent=None,
             )
 
 

@@ -161,6 +161,7 @@ def create_mcp_server(memory: MemoryEngine, multi_bank: bool = True, knowledge_b
             "invalidate_memory",
             "list_documents",
             "get_document",
+            "update_document",
             "delete_document",
             "list_operations",
             "get_operation",

@@ -281,7 +281,7 @@ function getMcpToolGroups(t: (key: string) => string): McpToolGroup[] {
     {
       key: "documents",
       label: t("mcpGroupDocuments"),
-      tools: ["list_documents", "get_document", "delete_document"],
+      tools: ["list_documents", "get_document", "update_document", "delete_document"],
     },
     {
       key: "operations",
@@ -339,6 +339,7 @@ const MCP_ALL_TOOLS: string[] = [
   "invalidate_memory",
   "list_documents",
   "get_document",
+  "update_document",
   "delete_document",
   "list_operations",
   "get_operation",

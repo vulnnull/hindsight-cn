@@ -130,9 +130,9 @@ A bank can carry its own MCP server instructions in its `mcp_server_instructions
 MCP clients that read tool annotations also receive safety hints from the built-in tools:
 
 - Read-only operations such as `recall`, `reflect`, `list_*`, and `get_*` are marked with `readOnlyHint: true`.
-- Delete, clear, and invalidate operations are marked with `destructiveHint: true`.
+- Delete, clear, and invalidate operations are marked with `destructiveHint: true`, and so is `update_document`: `tags: []` clears every tag, and a tag or scope change deletes the observations it moves.
 - `openWorldHint` is `false` for the built-in tools because Hindsight operates on its configured memory store rather than the open internet.
-- Write operations such as `retain`, `create_*`, `update_*`, `refresh_mental_model`, and `cancel_operation` are not marked destructive.
+- Other write operations such as `retain`, `create_*`, `update_*`, `refresh_mental_model`, and `cancel_operation` are not marked destructive.
 
 ---
 
@@ -150,6 +150,7 @@ Store information to long-term memory.
 | `tags` | list[string] | No | Tags for organizing and filtering this memory |
 | `metadata` | object | No | Key-value metadata to attach (e.g., `{"source": "slack"}`) |
 | `document_id` | string | No | Associate this memory with an existing document |
+| `observation_scopes` | string or list[list[string]] | No | How this memory's observations are grouped during consolidation: `per_tag`, `combined`, `all_combinations`, `shared`, or a list of tag lists (e.g. `[["project:alpha"]]` to consolidate by project while keeping per-session tags on the facts). Default: the bank's `default_observation_scopes` |
 
 **Example:**
 ```json
@@ -183,6 +184,7 @@ Store information to long-term memory and wait for completion. Unlike [`retain`]
 | `tags` | list[string] | No | Tags for organizing and filtering this memory |
 | `metadata` | object | No | Key-value metadata to attach (e.g., `{"source": "slack"}`) |
 | `document_id` | string | No | Associate this memory with an existing document |
+| `observation_scopes` | string or list[list[string]] | No | How this memory's observations are grouped during consolidation: `per_tag`, `combined`, `all_combinations`, `shared`, or a list of tag lists (e.g. `[["project:alpha"]]` to consolidate by project while keeping per-session tags on the facts). Default: the bank's `default_observation_scopes` |
 
 **Example:**
 ```json
@@ -251,6 +253,8 @@ Facts from the same document usually share one `context`. To keep the response s
 ```
 
 The text is never changed, only identical strings are merged, and a result without a `context` has no `context_ref`. The HTTP recall API still returns `context` on each result.
+
+`occurred_start`, `occurred_end` and `mentioned_at` are shown in the bank's `default_timezone`, with the offset kept explicit (e.g. `2026-07-31T00:00:00+09:00`), so the agent reads local days directly. The HTTP recall API still returns them in UTC.
 
 **When to use:**
 - Start of conversation to recall relevant context
@@ -592,6 +596,20 @@ Retrieve a specific document by ID, including its metadata.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `document_id` | string | Yes | The ID of the document to retrieve |
+
+---
+
+### update_document
+
+Change a document's tags or observation scopes without re-processing its content. Give at least one field; any field left out stays as it is. The new tags reach every memory of the document, and memories whose observation scopes change are re-consolidated.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `document_id` | string | Yes | The ID of the document to update |
+| `tags` | list[string] | No | The complete new tag set. It replaces the document's tags; `[]` clears them all. Cannot be combined with `add_tags`/`remove_tags` |
+| `add_tags` | list[string] | No | Tags to add, keeping the ones the document has |
+| `remove_tags` | list[string] | No | Tags to remove, keeping the rest (applied before `add_tags`) |
+| `observation_scopes` | string or list[list[string]] | No | New observation scoping, with the values `retain` accepts |
 
 ---
 
