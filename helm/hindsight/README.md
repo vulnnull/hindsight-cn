@@ -89,6 +89,7 @@ helm install hindsight ./helm/hindsight -n hindsight --create-namespace -f value
 | `ingress.enabled` | Enable ingress | `false` |
 | `gatewayApi.enabled` | Create a Gateway API `HTTPRoute` (needs `gatewayApi.parentRefs`) | `false` |
 | `revisionHistoryLimit` | Old revisions kept per Deployment/StatefulSet; each component (`api`, `controlPlane`, `worker`, `tei.embedding`, `tei.reranker`, `postgresql`) can override it with its own `revisionHistoryLimit` | unset (Kubernetes default `10`) |
+| `topologySpreadConstraints` | Pod topology spread constraints for every workload; each component (`api`, `worker`, `controlPlane`, `tei.reranker`, `tei.embedding`) can override it with its own `topologySpreadConstraints`. A constraint without a `labelSelector` gets the component's selector labels, so each component spreads its own pods | unset |
 | `autoscaling.enabled` | Enable HPA | `false` |
 | `metrics.serviceMonitor.enabled` | Create ServiceMonitors for api/worker (needs Prometheus operator) | `false` |
 | `metrics.serviceMonitor.labels` | Labels for Prometheus operator selection, e.g. `release: kube-prometheus-stack` | `{}` |

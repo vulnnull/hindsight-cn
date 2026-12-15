@@ -1690,6 +1690,24 @@ jobs:
         out=$(helm template rel helm/hindsight -s templates/api-deployment.yaml --set api.terminationGracePeriodSeconds=90)
         grep -q 'terminationGracePeriodSeconds: 90' <<<"$out"
 
+    - name: Render topologySpreadConstraints
+      run: |
+        # Unset by default.
+        if helm template rel helm/hindsight --set worker.enabled=true | grep -q topologySpreadConstraints; then exit 1; fi
+        # The global value reaches every workload, each with its own selector;
+        # the worker's own value wins over it.
+        out=$(helm template rel helm/hindsight --set worker.enabled=true \
+          --set tei.reranker.enabled=true --set tei.embedding.enabled=true \
+          --set-json 'topologySpreadConstraints=[{"maxSkew":1,"topologyKey":"kubernetes.io/hostname","whenUnsatisfiable":"ScheduleAnyway"}]' \
+          --set-json 'worker.topologySpreadConstraints=[{"maxSkew":2,"topologyKey":"topology.kubernetes.io/zone","whenUnsatisfiable":"DoNotSchedule"}]')
+        echo "$out"
+        test "$(grep -c 'topologySpreadConstraints:' <<<"$out")" = 5
+        test "$(grep -c 'topologyKey: kubernetes.io/hostname' <<<"$out")" = 4
+        for c in api control-plane tei-reranker tei-embedding worker; do
+          grep -A3 'labelSelector:' <<<"$out" | grep -q "app.kubernetes.io/component: $c"
+        done
+        grep -q 'topologyKey: topology.kubernetes.io/zone' <<<"$out"
+
   test-standalone-start-script:
     needs: [detect-changes]
     if: >-

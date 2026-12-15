@@ -106,6 +106,19 @@ api:
   # Pod affinity/anti-affinity (overrides global affinity for this component)
   # affinity: {}
 
+  # Spread api replicas across nodes (overrides global topologySpreadConstraints).
+  # labelSelector may be left out: the chart fills in the api's selector labels
+  # (the "hindsight.api.selectorLabels" helper), shown here written out.
+  # topologySpreadConstraints:
+  #   - maxSkew: 1
+  #     topologyKey: kubernetes.io/hostname
+  #     whenUnsatisfiable: DoNotSchedule
+  #     labelSelector:
+  #       matchLabels:
+  #         app.kubernetes.io/name: hindsight
+  #         app.kubernetes.io/instance: <release name>
+  #         app.kubernetes.io/component: api
+
   # Persistent volume for local model cache (reranker, embeddings)
   # Models are downloaded to /home/hindsight/.cache on first use.
   # Without persistence, models are re-downloaded on every pod restart.
@@ -242,6 +255,13 @@ worker:
   # Pod affinity/anti-affinity (overrides global affinity for this component)
   # affinity: {}
 
+  # Spread worker replicas (overrides global topologySpreadConstraints;
+  # labelSelector defaults to the worker's selector labels)
+  # topologySpreadConstraints:
+  #   - maxSkew: 1
+  #     topologyKey: kubernetes.io/hostname
+  #     whenUnsatisfiable: DoNotSchedule
+
   # Persistent volume for local model cache (reranker, embeddings)
   # Uses volumeClaimTemplates since worker is a StatefulSet — one PVC per
   # replica. For production, prefer baking models into a custom image; see
@@ -341,6 +361,9 @@ controlPlane:
 
   # Pod affinity/anti-affinity (overrides global affinity for this component)
   # affinity: {}
+
+  # Spread control plane replicas (overrides global topologySpreadConstraints)
+  # topologySpreadConstraints: []
 
   # Extra sidecar containers for the control plane pod
   # e.g.
@@ -485,6 +508,19 @@ tolerations: []
 # Affinity (applied to all components unless overridden per-component)
 affinity: {}
 
+# Pod topology spread constraints (applied to api, worker, controlPlane,
+# tei.reranker and tei.embedding unless overridden per-component with their own
+# topologySpreadConstraints; not the bundled PostgreSQL, which runs one pod).
+# A constraint without a labelSelector gets the component's selector labels, so
+# this one list spreads each component's own replicas. Unset by default.
+# topologySpreadConstraints:
+#   - maxSkew: 1
+#     topologyKey: kubernetes.io/hostname
+#     whenUnsatisfiable: ScheduleAnyway
+#   - maxSkew: 1
+#     topologyKey: topology.kubernetes.io/zone
+#     whenUnsatisfiable: ScheduleAnyway
+
 # TEI (Text Embeddings Inference) - optional standalone deployments
 # for reranking and/or embedding models
 tei:
@@ -497,6 +533,8 @@ tei:
       pullPolicy: IfNotPresent
     model: "hindsight-ai/hs-rerank-1"
     port: 8090
+    # Overrides global topologySpreadConstraints for the reranker
+    # topologySpreadConstraints: []
     args:
       - "--auto-truncate"
     env:
@@ -535,6 +573,8 @@ tei:
       pullPolicy: IfNotPresent
     model: "sentence-transformers/all-MiniLM-L6-v2"
     port: 8091
+    # Overrides global topologySpreadConstraints for the embedding server
+    # topologySpreadConstraints: []
     args: []
     env:
       PAYLOAD_LIMIT: "10000000"

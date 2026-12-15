@@ -124,6 +124,10 @@ spec:
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- with (.Values.worker.topologySpreadConstraints | default .Values.topologySpreadConstraints) }}
+      topologySpreadConstraints:
+        {{- include "hindsight.topologySpreadConstraints" (dict "constraints" . "selectorLabels" (include "hindsight.worker.selectorLabels" $)) | nindent 8 }}
+      {{- end }}
       {{- with .Values.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
