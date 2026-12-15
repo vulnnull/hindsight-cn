@@ -377,9 +377,10 @@ export function getDocumentIdBootToken(): string {
   return documentIdBootToken;
 }
 
-// Cooldown + guard to prevent concurrent reinit attempts
-let lastReinitAttempt = 0;
-let isReinitInProgress = false;
+// One lazy re-init at a time: concurrent callers await the same attempt. The
+// cooldown only holds back a new attempt after a failed one. (#7023)
+let reinitPromise: Promise<void> | null = null;
+let lastReinitFailure = 0;
 const REINIT_COOLDOWN_MS = 30_000;
 
 // Retain queue (both external-API and local-daemon mode)
@@ -707,17 +708,22 @@ export function formatCurrentTimeForRecall(date = new Date()): string {
 }
 
 /**
- * Lazy re-initialization after startup failure.
- * Called by waitForReady when initPromise rejected but API may now be reachable.
- * Throttled to one attempt per 30s to avoid hammering a down service.
- * Only works if initialization was attempted at least once (isInitialized guard).
+ * Lazy initialization for a copy that was never started, or re-initialization
+ * after a failed start. Callers that arrive while an attempt is running await
+ * that attempt instead of returning without a client. After a failed attempt
+ * the next one waits 30s, so a down API is not hammered.
  */
-async function lazyReinit(configOverride?: PluginConfig): Promise<void> {
-  const now = Date.now();
-  if (now - lastReinitAttempt < REINIT_COOLDOWN_MS || isReinitInProgress) {
-    return;
+function lazyReinit(configOverride?: PluginConfig): Promise<void> {
+  if (!reinitPromise) {
+    if (Date.now() - lastReinitFailure < REINIT_COOLDOWN_MS) return Promise.resolve();
+    reinitPromise = runLazyReinit(configOverride).finally(() => {
+      reinitPromise = null;
+    });
   }
+  return reinitPromise;
+}
 
+async function runLazyReinit(configOverride?: PluginConfig): Promise<void> {
   const config = configOverride ?? currentPluginConfig;
   if (!config) {
     debug("[Hindsight] lazyReinit skipped - no plugin config available");
@@ -727,13 +733,8 @@ async function lazyReinit(configOverride?: PluginConfig): Promise<void> {
   // Persist config if we only have it from the live hook registration path.
   currentPluginConfig = config;
 
-  isReinitInProgress = true;
-  lastReinitAttempt = now;
   const externalApi = detectExternalApi(config);
-  if (!externalApi.apiUrl) {
-    isReinitInProgress = false;
-    return; // Only external API mode supports lazy reinit
-  }
+  if (!externalApi.apiUrl) return; // Only external API mode supports lazy reinit
 
   // A copy that was never started has no retain queue, so a failed retain
   // would be dropped instead of replayed (#4537). Open it before the health
@@ -760,76 +761,94 @@ async function lazyReinit(configOverride?: PluginConfig): Promise<void> {
     }
 
     usingExternalApi = true;
-    isInitialized = true;
+    markInitialized();
     // Replace the rejected initPromise with a resolved one
     initPromise = Promise.resolve();
     debug("[Hindsight] ✓ Lazy re-initialization succeeded");
   } catch (error) {
+    lastReinitFailure = Date.now();
     log.warn(
       `lazy re-init failed (retry in ${REINIT_COOLDOWN_MS / 1000}s): ${error instanceof Error ? error.message : error}`
     );
-  } finally {
-    isReinitInProgress = false;
   }
 }
 
+/**
+ * This copy now has a working client: point every hook at it.
+ *
+ * OpenClaw evaluates this module once per plugin registry and starts only the
+ * first copy, and every copy's hooks reach the client through the one global
+ * handle below. A later, never-started copy must not take that handle from a
+ * copy that is ready, or recall is skipped on every turn after it. (#7392)
+ */
+function markInitialized(): void {
+  isInitialized = true;
+  (globalThis as any).__hindsightClient = hindsightClientHandle;
+}
+
 // Global access for hooks (Moltbot loads hooks separately)
-if (typeof global !== "undefined") {
-  (global as any).__hindsightClient = {
-    getClient: () => client,
-    waitForReady: async () => {
-      if (isInitialized) {
-        return;
-      }
-      // If initPromise is null, it means service.start() hasn't been called yet
-      // (CLI mode, not gateway mode). Hooks should gracefully no-op.
-      if (!initPromise) {
-        if (currentPluginConfig) {
-          log.warn(
-            "waitForReady called before service.start() — attempting lazy initialization fallback"
-          );
-          await lazyReinit(currentPluginConfig);
-          return;
-        }
+const hindsightClientHandle = {
+  isReady: () => isInitialized && client !== null,
+  getClient: () => client,
+  getReadyClient: (): { client: HindsightClient; options: HindsightClientOptions } | null =>
+    client && clientOptions ? { client, options: clientOptions } : null,
+  waitForReady: async () => {
+    if (isInitialized) {
+      return;
+    }
+    // initPromise is null when service.start() hasn't been called yet (CLI mode,
+    // or a copy OpenClaw never started) or after stop(). With a plugin config we
+    // initialize lazily; without one (CLI mode) hooks gracefully no-op.
+    if (!initPromise) {
+      if (currentPluginConfig) {
         log.warn(
-          "waitForReady called before service.start() — hooks will no-op (expected in CLI mode)"
+          "waitForReady called before service.start() — attempting lazy initialization fallback"
         );
+        await lazyReinit(currentPluginConfig);
         return;
       }
-      try {
-        await initPromise;
-      } catch {
-        // Init failed (e.g., health check timeout at startup).
-        // Attempt lazy re-initialization so Hindsight recovers
-        // once the API becomes reachable again.
-        if (!isInitialized) {
-          await lazyReinit();
-        }
+      log.warn(
+        "waitForReady called before service.start() — hooks will no-op (expected in CLI mode)"
+      );
+      return;
+    }
+    try {
+      await initPromise;
+    } catch {
+      // Init failed (e.g., health check timeout at startup).
+      // Attempt lazy re-initialization so Hindsight recovers
+      // once the API becomes reachable again.
+      if (!isInitialized) {
+        await lazyReinit();
       }
-    },
-    /**
-     * Get a bank-scoped client handle for a specific agent context.
-     * Derives the bank ID from the context for per-channel isolation and
-     * ensures the bank mission is set on first use.
-     */
-    getClientForContext: async (
-      ctx: PluginHookAgentContext | undefined
-    ): Promise<BankScopedClient | null> => {
-      if (!client) return null;
-      const config = currentPluginConfig || {};
-      // deriveBankId already returns the static bank when dynamicBankId is false,
-      // so the branch that used to stand here was redundant — and it routed around
-      // the agentBankMap lookup for static configs. (#3890)
-      const bankId = deriveBankId(ctx, config);
-      const scoped = scopeClient(client, bankId);
+    }
+  },
+  /**
+   * Get a bank-scoped client handle for a specific agent context.
+   * Derives the bank ID from the context for per-channel isolation and
+   * ensures the bank mission is set on first use.
+   */
+  getClientForContext: async (
+    ctx: PluginHookAgentContext | undefined
+  ): Promise<BankScopedClient | null> => {
+    if (!client) return null;
+    const config = currentPluginConfig || {};
+    // deriveBankId already returns the static bank when dynamicBankId is false,
+    // so the branch that used to stand here was redundant — and it routed around
+    // the agentBankMap lookup for static configs. (#3890)
+    const bankId = deriveBankId(ctx, config);
+    const scoped = scopeClient(client, bankId);
 
-      // Stamp configured defaults onto this bank on first use (recall or retain).
-      await ensureBankDefaultsApplied(bankId, config);
+    // Stamp configured defaults onto this bank on first use (recall or retain).
+    await ensureBankDefaultsApplied(bankId, config);
 
-      return scoped;
-    },
-    getPluginConfig: () => currentPluginConfig,
-  };
+    return scoped;
+  },
+  getPluginConfig: () => currentPluginConfig,
+};
+// Take the handle at load unless another copy is already ready behind it.
+if (!(globalThis as any).__hindsightClient?.isReady?.()) {
+  (globalThis as any).__hindsightClient = hindsightClientHandle;
 }
 
 // Default bank name (fallback when channel context not available)
@@ -875,13 +894,19 @@ export function agentOnlyBankId(agentId: string, pluginConfig: PluginConfig): st
   return fields.every((field) => field === "agent") ? deriveBankId(ctx, pluginConfig) : undefined;
 }
 
-/** The initialized client and its options, initializing lazily like the hooks do. */
+/**
+ * The initialized client and its options, initializing lazily like the hooks do.
+ * Read from the global handle, not this copy: on a never-started copy the handle
+ * usually belongs to the started one (see markInitialized).
+ */
 async function readyClient(): Promise<{
   client: HindsightClient;
   options: HindsightClientOptions;
 } | null> {
-  await (global as any).__hindsightClient?.waitForReady();
-  return client && clientOptions ? { client, options: clientOptions } : null;
+  const handle: typeof hindsightClientHandle =
+    (globalThis as any).__hindsightClient ?? hindsightClientHandle;
+  await handle.waitForReady();
+  return handle.getReadyClient();
 }
 
 function authHeaders(options: HindsightClientOptions): Record<string, string> {
@@ -2664,7 +2689,7 @@ export default function (api: MoltbotPluginAPI) {
                   `initialized (mode: ${mode}, bank: ${defaultBankId}, autoRecall: ${autoRecall}, autoRetain: ${autoRetain})`
                 );
               }
-              isInitialized = true;
+              markInitialized();
               debug("[Hindsight] ✓ Ready (external API mode)");
             } else {
               // Local daemon mode - start hindsight-embed daemon
@@ -2717,7 +2742,7 @@ export default function (api: MoltbotPluginAPI) {
                   `initialized (mode: ${mode}, bank: ${defaultBankId}, autoRecall: ${autoRecall}, autoRetain: ${autoRetain})`
                 );
               }
-              isInitialized = true;
+              markInitialized();
               debug("[Hindsight] ✓ Ready");
             }
           } catch (error) {
@@ -2808,7 +2833,7 @@ export default function (api: MoltbotPluginAPI) {
                 await ensureBankDefaultsApplied(defaultBankId, reinitPluginConfig);
               }
 
-              isInitialized = true;
+              markInitialized();
               debug("[Hindsight] Reinitialization complete (external API mode)");
             } else {
               // Local daemon mode
@@ -2841,7 +2866,7 @@ export default function (api: MoltbotPluginAPI) {
                 await ensureBankDefaultsApplied(defaultBankId, reinitPluginConfig);
               }
 
-              isInitialized = true;
+              markInitialized();
               debug("[Hindsight] Reinitialization complete");
             }
           }
@@ -2887,6 +2912,9 @@ export default function (api: MoltbotPluginAPI) {
           usingExternalApi = false;
           banksWithDefaultsApplied.clear();
           isInitialized = false;
+          // Later copies may still route their hooks through this copy's handle
+          // (see markInitialized); let it initialize lazily like an unstarted copy.
+          initPromise = null;
 
           stopLogger();
           debug("[Hindsight] Service stopped");
@@ -3145,7 +3173,7 @@ export default function (api: MoltbotPluginAPI) {
         const client = await clientGlobal.getClientForContext(resolvedCtxForRecall);
         if (!isCurrentRecall()) return;
         if (!client) {
-          debug("[Hindsight] Client not initialized, skipping auto-recall");
+          log.warn("client not initialized, skipping auto-recall for this turn");
           return;
         }
 
