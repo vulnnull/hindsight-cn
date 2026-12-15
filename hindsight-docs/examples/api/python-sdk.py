@@ -214,6 +214,33 @@ with Hindsight(base_url="http://localhost:8888") as client:
 # [/docs:context-manager]
 
 
+# [docs:custom-http-client]
+import asyncio
+
+from hindsight_client_api import ApiClient, Configuration
+from hindsight_client_api.api.banks_api import BanksApi
+from hindsight_client_api.rest import RESTClientObject
+
+
+async def main():
+    configuration = Configuration(host="http://localhost:8888")
+    # Any object with async request(...) and async close() works here,
+    # e.g. an adapter over your own httpx client.
+    transport = RESTClientObject(configuration)
+
+    async with ApiClient(configuration, rest_client=transport) as api_client:
+        banks = await BanksApi(api_client).list_banks(
+            _headers={"Authorization": "Bearer per-call-token"},
+        )
+        print(banks.total)
+
+    # The ApiClient left your transport open; closing it is up to you.
+    await transport.close()
+
+asyncio.run(main())
+# [/docs:custom-http-client]
+
+
 # =============================================================================
 # Cleanup (not shown in docs)
 # =============================================================================

@@ -322,6 +322,7 @@ class Hindsight:
         timeout: float = 300.0,
         user_agent: str | None = None,
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
+        rest_client: Any | None = None,
     ):
         """
         Initialize the Hindsight client.
@@ -339,12 +340,19 @@ class Hindsight:
                 when the server reports it is at capacity (429/503). 1 disables
                 retrying. Waits honour ``Retry-After`` and are jittered; writes are
                 never retried here.
+            rest_client: Optional transport for the generated API calls, passed to
+                ``hindsight_client_api.ApiClient`` (see its docstring for the
+                ``request()``/``close()`` contract). Use it to send on your own HTTP
+                stack, e.g. an httpx client whose lifecycle you manage. It is yours
+                to close: ``close()``/``aclose()`` leave it open. The bank create and
+                config helpers and archive downloads still open their own aiohttp
+                session per call, closed before the call returns.
         """
         # Generated routes already start with a slash, like the handwritten bank
         # routes. Normalize once so a URL copied with a trailing slash works for both.
         base_url = base_url.rstrip("/")
         config = hindsight_client_api.Configuration(host=base_url, access_token=api_key)
-        self._api_client = hindsight_client_api.ApiClient(config)
+        self._api_client = hindsight_client_api.ApiClient(config, rest_client=rest_client)
         # Prefix rather than replace, so the server still learns the client version behind an
         # integration. Before, a caller's value replaced the default and the version was lost.
         self._api_client.user_agent = f"{user_agent} {DEFAULT_USER_AGENT}" if user_agent else DEFAULT_USER_AGENT

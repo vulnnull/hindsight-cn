@@ -56,6 +56,15 @@ class ApiClient:
         the API.
     :param cookie: a cookie to include in the header when making calls
         to the API
+    :param rest_client: optional transport to send requests with, instead of
+        the built-in aiohttp ``rest.RESTClientObject``. It must provide
+        ``async request(method, url, headers=None, body=None, post_params=None,
+        _request_timeout=None)`` returning an object shaped like
+        ``rest.RESTResponse`` (``status``, ``reason``, ``data``, ``async read()``,
+        ``getheader(name, default=None)``, ``getheaders()``), and
+        ``async close()``. A client passed here belongs to the caller:
+        ``close()`` and ``async with`` do not close it. The built-in client,
+        created when this is omitted, is closed as before.
     """
 
     PRIMITIVE_TYPES = (float, bool, bytes, str, int)
@@ -77,14 +86,17 @@ class ApiClient:
         configuration=None,
         header_name=None,
         header_value=None,
-        cookie=None
+        cookie=None,
+        rest_client=None,
     ) -> None:
         # use default configuration if none is provided
         if configuration is None:
             configuration = Configuration.get_default()
         self.configuration = configuration
 
-        self.rest_client = rest.RESTClientObject(configuration)
+        # Close only what we created: a caller's rest_client is theirs to close (#6498).
+        self._owns_rest_client = rest_client is None
+        self.rest_client = rest_client if rest_client is not None else rest.RESTClientObject(configuration)
         self.default_headers = {}
         if header_name is not None:
             self.default_headers[header_name] = header_value
@@ -100,7 +112,8 @@ class ApiClient:
         await self.close()
 
     async def close(self):
-        await self.rest_client.close()
+        if self._owns_rest_client:
+            await self.rest_client.close()
 
     @property
     def user_agent(self):
