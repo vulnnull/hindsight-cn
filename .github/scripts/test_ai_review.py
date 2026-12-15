@@ -298,5 +298,57 @@ class MainVerdict(unittest.TestCase):
         self.assertEqual(run.verdict, ar.REQUEST_CHANGES)
 
 
+class GetDiffTests(unittest.TestCase):
+    """_get_diff against a real throwaway git repo: generated files are left out,
+    hand-written ones (including hand-written client code) stay in."""
+
+    def test_generated_files_are_skipped(self) -> None:
+        kept = [
+            "hindsight-api-slim/hindsight_api/api/http.py",
+            "hindsight-clients/python/hindsight_client/hindsight_client.py",
+            "hindsight-clients/go/hindsight_client.go",
+            "hindsight-clients/typescript/src/index.ts",
+        ]
+        skipped = [
+            "hindsight-docs/static/openapi.json",
+            "skills/hindsight-docs/references/openapi.json",
+            "hindsight-clients/python/hindsight_client_api/models/x.py",
+            "hindsight-clients/python/.openapi-generator/FILES",
+            "hindsight-clients/typescript/generated/types.gen.ts",
+            "hindsight-clients/go/api/openapi.yaml",
+            "hindsight-clients/go/api_documents.go",
+            "hindsight-clients/go/model_x.go",
+            "hindsight-clients/go/client.go",
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            def git(*args: str) -> None:
+                ar.subprocess.run(["git", "-C", d, *args], check=True, capture_output=True)
+
+            git("init", "-q", "-b", "main")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+            for rel in kept + skipped:
+                p = pathlib.Path(d, rel)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("x\n")
+            git("add", "-A")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "change")
+            git("checkout", "-q", "--detach", "HEAD")
+            git("branch", "-f", "main", "HEAD~1")
+
+            cwd = os.getcwd()
+            try:
+                # From a subdirectory: the diff must still cover the whole repo.
+                os.chdir(pathlib.Path(d, "hindsight-clients"))
+                with mock.patch.dict(os.environ, {"DIFF_BASE": "main"}):
+                    diff = ar._get_diff()
+            finally:
+                os.chdir(cwd)
+
+        for rel in kept:
+            self.assertIn(f"diff --git a/{rel} ", diff)
+        for rel in skipped:
+            self.assertNotIn(f"a/{rel} ", diff)
+
+
 if __name__ == "__main__":
     unittest.main()
