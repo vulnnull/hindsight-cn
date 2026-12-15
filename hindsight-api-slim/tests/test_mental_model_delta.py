@@ -1659,6 +1659,75 @@ class TestDeltaRefreshPlumbing:
 
         await memory.delete_bank(bank_id, request_context=request_context)
 
+    @pytest.mark.parametrize("blank", [None, "", "   "])
+    async def test_blank_delta_reply_preserves_document_and_watermark(
+        self,
+        memory: MemoryEngine,
+        request_context: RequestContext,
+        patch_reflect,
+        monkeypatch,
+        blank,
+    ):
+        """#7453: a blank delta reply is no answer, not a no-op.
+
+        It used to parse as zero ops, so the refresh counted as a clean delta and
+        moved ``last_memory_seen_at`` past the new fact without the model ever
+        deciding on it. Now it is refused and asked for once more; when the re-ask
+        is blank too, the refresh fails with the document and watermark untouched.
+        """
+        bank_id = f"test-delta-blank-{uuid.uuid4().hex[:8]}"
+        await memory.ensure_bank_profile(bank_id, request_context=request_context)
+        mm = await memory.create_mental_model(
+            bank_id=bank_id,
+            name="Team Info",
+            source_query="Tell me about the team",
+            content="# Team\n\nExisting.\n",
+            trigger={"mode": "delta"},
+            request_context=request_context,
+        )
+        patch_reflect(memory, text="ignored")
+
+        async def noop_call(*, messages, **kwargs):
+            return LLMCallResult(content='{"operations": []}', usage=TokenUsage())
+
+        monkeypatch.setattr(memory._mental_model_refresh_llm_config, "call", noop_call)
+        seeded = await memory.refresh_mental_model(
+            bank_id=bank_id, mental_model_id=mm["id"], request_context=request_context
+        )
+
+        patch_reflect(
+            memory,
+            text="# Team\n\nNarrow candidate.\n",
+            facts=[{"id": "obs-new", "text": "some new fact", "type": "observation", "context": None}],
+        )
+        calls: list[list[dict]] = []
+
+        async def blank_call(*, messages, **kwargs):
+            calls.append(messages)
+            return LLMCallResult(content=blank, usage=TokenUsage())
+
+        monkeypatch.setattr(memory._mental_model_refresh_llm_config, "call", blank_call)
+
+        from hindsight_api.engine.memory_engine import MentalModelRefreshError
+
+        with pytest.raises(MentalModelRefreshError):
+            await memory.refresh_mental_model(
+                bank_id=bank_id, mental_model_id=mm["id"], request_context=request_context
+            )
+
+        assert len(calls) == 2, "a blank reply must be asked for once more"
+        preserved = await memory.get_mental_model(
+            bank_id=bank_id, mental_model_id=mm["id"], request_context=request_context
+        )
+        assert preserved is not None
+        assert preserved["content"] == seeded["content"]
+        assert preserved["last_memory_seen_at"] == seeded["last_memory_seen_at"]
+        rr = preserved.get("reflect_response") or {}
+        assert rr.get("refresh_skipped") == "delta_ops_failed"
+        assert rr.get("delta_applied") is False
+
+        await memory.delete_bank(bank_id, request_context=request_context)
+
     async def test_delta_all_ops_skipped_preserves_document_and_raises(
         self,
         memory: MemoryEngine,

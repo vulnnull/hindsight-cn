@@ -360,7 +360,11 @@ def _operations_of(payload: dict[str, Any]) -> Any:
             f"the reply has top-level key(s) {stray} beside operations; every operation "
             "must be one more object inside the operations array, never keys next to it"
         )
-    return payload.get("operations", [])
+    # A reply with no ``operations`` at all is no answer, not a no-op: taking it as
+    # ``[]`` would let the refresh advance its watermark past facts nobody read (#7453).
+    if "operations" not in payload:
+        raise ValueError("delta payload must be an object with an operations array")
+    return payload["operations"]
 
 
 def parse_delta_operation_list(raw: Any) -> DeltaOperationList:
@@ -381,7 +385,9 @@ def parse_delta_operation_list(raw: Any) -> DeltaOperationList:
 
     text = (raw or "").strip()
     if not text:
-        return DeltaOperationList()
+        # A blank reply decided nothing. Only an explicit ``{"operations": []}`` is a
+        # no-op; refusing this sends it to the fallback model and the re-ask (#7453).
+        raise ValueError("the reply is empty; send an object with an operations array")
 
     candidates: list[str] = [text]
     extracted = _extract_balanced_json_object(text)
