@@ -73,7 +73,7 @@ function MermaidDiagram({ code, theme }: { code: string; theme: MermaidTheme }) 
   }
   return (
     <div
-      className="not-prose my-6 flex justify-center overflow-x-auto [&_svg]:h-auto [&_svg]:max-w-full"
+      className="not-prose my-4 flex justify-center overflow-x-auto [&_svg]:h-auto [&_svg]:max-w-full"
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );
@@ -89,8 +89,10 @@ export function PageMarkdown({
   mermaidTheme?: MermaidTheme;
 }) {
   return (
-    // h1 matches the page title above (text-2xl) instead of the 36px prose default.
-    <div className="prose dark:prose-invert max-w-none prose-h1:text-2xl prose-a:text-primary">
+    // prose-sm keeps body text at 14px, like the rest of the app. Headings step down
+    // from the page title above (24px): h1 20px, h2 18px, h3 16px. Tables and code
+    // blocks get 13px; prose-sm would shrink them to 12px and code inside a block to 10px.
+    <div className="prose prose-sm dark:prose-invert max-w-none prose-h1:text-xl prose-h2:text-lg prose-h3:text-base prose-a:text-primary prose-table:my-0 prose-table:text-[13px] prose-pre:text-[13px] [&_pre_code]:[font-size:inherit]">
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         components={{
@@ -105,9 +107,11 @@ export function PageMarkdown({
             );
           },
           // Wide tables scroll inside the page instead of pushing it sideways on a phone.
+          // The margin sits on this wrapper: the scroll box would stop the table's own
+          // margin from collapsing into the heading's, leaving a double gap.
           // eslint-disable-next-line @typescript-eslint/no-unused-vars
           table: ({ node, ...props }) => (
-            <div className="overflow-x-auto">
+            <div className="my-5 overflow-x-auto">
               <table {...props} />
             </div>
           ),
