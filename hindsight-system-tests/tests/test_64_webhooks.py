@@ -136,6 +136,27 @@ async def test_the_receiver_can_dedupe_and_match_the_delivery_log(client, stubs,
     assert delivery.event_id == received.body["event_id"]
 
 
+async def test_an_async_retain_event_names_the_operation_the_caller_was_given(
+    client, stubs, bank_id, stub_server, settled
+):
+    """A receiver matches retain.completed to its request by operation id. The async
+    retain answers with a parent operation while a child does the work; the event used
+    to carry the child's id, which the caller never saw (#7447)."""
+    await client.webhooks.create_webhook(
+        bank_id, {"url": f"{stub_server.url}/webhook", "event_types": ["retain.completed"]}
+    )
+    response = await client.aretain(bank_id=bank_id, content="Alice moved to Berlin.", retain_async=True)
+    await settled(bank_id)
+
+    for _ in range(30):
+        if stubs.webhooks:
+            break
+        await asyncio.sleep(1)
+
+    assert [w.body["event"] for w in stubs.webhooks] == ["retain.completed"]
+    assert stubs.webhooks[0].body["operation_id"] == response.operation_id
+
+
 async def test_a_loopback_destination_is_refused(client, bank_id):
     """The SSRF guard (GHSA-ggrr-69wp-fj54).
 

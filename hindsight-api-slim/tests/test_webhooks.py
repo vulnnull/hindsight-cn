@@ -23,8 +23,10 @@ from aiohttp import web
 
 from hindsight_api import LLMConfig
 from hindsight_api.api import create_app
+from hindsight_api.config import clear_config_cache
 from hindsight_api.engine.memory_engine import MemoryEngine
 from hindsight_api.engine.query_analyzer import QueryAnalyzer
+from hindsight_api.engine.retain.fold import FoldMemberRef
 from hindsight_api.extensions import OperationValidationError
 from hindsight_api.webhooks.manager import MAX_ATTEMPTS, RETRY_DELAYS, WebhookManager
 from hindsight_api.webhooks.models import (
@@ -1545,6 +1547,111 @@ class TestRetainCompletedWebhook:
                     bank_id,
                 )
                 await conn.execute("DELETE FROM webhooks WHERE id = $1", webhook_id)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("children", [1, 2])
+    async def test_async_retain_webhook_reports_the_returned_operation_id(
+        self, retain_count_memory: MemoryEngine, request_context, retain_count_store, monkeypatch, children: int
+    ):
+        """The event names the operation the caller was given, not the child that ran it.
+
+        The API returns the parent of the queued sub-batches, so a child's id in the
+        event matches nothing the caller has, whether the batch was split or not.
+        """
+        memory = retain_count_memory
+        if children > 1:
+            monkeypatch.setenv("HINDSIGHT_API_RETAIN_BATCH_TOKENS", "1")
+            clear_config_cache()
+        async with self._retain_webhook(memory, request_context) as bank_id:
+            submitted = await memory.submit_async_retain(
+                bank_id=bank_id,
+                contents=[
+                    {"content": "Alice works at Google", "document_id": "doc-1"},
+                    {"content": "Bob works at Microsoft", "document_id": "doc-2"},
+                ],
+                request_context=request_context,
+            )
+            operation = await memory.get_operation_status(
+                bank_id, submitted["operation_id"], request_context=request_context
+            )
+            assert len(operation["child_operations"]) == children, "fixture precondition"
+
+            payloads = await self._retain_delivery_payloads(memory._pool, bank_id)
+            assert {p["data"]["document_id"]: p["operation_id"] for p in payloads} == {
+                "doc-1": submitted["operation_id"],
+                "doc-2": submitted["operation_id"],
+            }
+
+    @pytest.mark.asyncio
+    @pytest.mark.xdist_group("worker_tests")  # its queued retains could be claimed by a concurrent worker test
+    async def test_folded_retains_each_report_their_own_operation_id(
+        self, retain_count_memory: MemoryEngine, request_context, retain_count_store
+    ):
+        """Three queued appends that ran as one execution still send three callers' ids."""
+        memory = retain_count_memory
+        task_backend = memory._task_backend
+        async with self._retain_webhook(memory, request_context) as bank_id:
+            submitted = []
+            memory._task_backend = MagicMock(submit_task=AsyncMock())
+            try:
+                for turn in ("Alice works at Google.", "Bob works at Microsoft.", "Carol works at Amazon."):
+                    result = await memory.submit_async_retain(
+                        bank_id=bank_id,
+                        contents=[{"content": turn, "document_id": "chat", "update_mode": "append"}],
+                        request_context=request_context,
+                    )
+                    submitted.append(result["operation_id"])
+                queued = [call.args[0] for call in memory._task_backend.submit_task.await_args_list]
+            finally:
+                memory._task_backend = task_backend
+
+            # What the worker hands over after folding the second and third append into the first.
+            await memory._handle_batch_retain(
+                {
+                    **queued[0],
+                    "contents": [item for payload in queued for item in payload["contents"]],
+                    "_fold_members": [
+                        FoldMemberRef(operation_id=payload["operation_id"], items_count=1).to_payload()
+                        for payload in queued
+                    ],
+                }
+            )
+
+            payloads = await self._retain_delivery_payloads(memory._pool, bank_id)
+            assert [p["data"]["document_id"] for p in payloads] == ["chat"] * 3
+            assert sorted(p["operation_id"] for p in payloads) == sorted(submitted)
+
+    @staticmethod
+    @asynccontextmanager
+    async def _retain_webhook(memory: MemoryEngine, request_context) -> AsyncIterator[str]:
+        """A bank with one ``retain.completed`` webhook registered, removed afterwards."""
+        bank_id = f"wh-op-id-{uuid.uuid4().hex[:8]}"
+        webhook_id = uuid.uuid4()
+        original_manager = memory._webhook_manager
+        original_auto_consolidation = memory._config_resolver._global_config.enable_auto_consolidation
+        memory._webhook_manager = WebhookManager(backend=memory._backend, global_webhooks=[])
+        memory._config_resolver._global_config.enable_auto_consolidation = False
+        await _ensure_bank(memory._pool, bank_id)
+        try:
+            async with memory._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO webhooks (id, bank_id, url, secret, event_types, enabled, created_at, updated_at)
+                    VALUES ($1, $2, $3, NULL, $4, true, NOW(), NOW())
+                    """,
+                    webhook_id,
+                    bank_id,
+                    "https://example.com/retain-hook",
+                    ["retain.completed"],
+                )
+            yield bank_id
+        finally:
+            memory._webhook_manager = original_manager
+            memory._config_resolver._global_config.enable_auto_consolidation = original_auto_consolidation
+            async with memory._pool.acquire() as conn:
+                await conn.execute("DELETE FROM async_operations WHERE bank_id = $1", bank_id)
+                await conn.execute("DELETE FROM webhooks WHERE id = $1", webhook_id)
+            await memory.delete_bank(bank_id, request_context=request_context)
 
     @staticmethod
     async def _retain_delivery_payloads(pool, bank_id: str) -> list[dict]:

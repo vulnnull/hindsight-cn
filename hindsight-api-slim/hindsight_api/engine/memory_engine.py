@@ -4656,6 +4656,32 @@ class MemoryEngine(MemoryEngineInterface):
                 purged += 1
         return purged
 
+    async def _submitted_operation_ids(self, operation_ids: list[str]) -> list[str]:
+        """The ids the callers of these queued retains were given, in the same order.
+
+        An async retain answers with its parent operation while its children do the work, so a
+        child is known to the caller by its parent's id. A retain without a parent (a converted
+        file) keeps its own. The parent is read from the child's ``result_metadata``, so retains
+        queued before this fix resolve too.
+        """
+        if not operation_ids:
+            return []
+        backend = await self._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            # `= ANY($1)` is portable: the Oracle connection rewrites it into an IN list of RAW binds.
+            rows = await conn.fetch(
+                f"SELECT operation_id, result_metadata FROM {fq_table('async_operations')} WHERE operation_id = ANY($1)",
+                list({uuid.UUID(operation_id) for operation_id in operation_ids}),
+            )
+            # Keyed by UUID, not string: Postgres and Oracle hand the column back in different shapes.
+            parents = {
+                uuid.UUID(str(row["operation_id"])): (conn.parse_json(row["result_metadata"]) or {}).get(
+                    "parent_operation_id"
+                )
+                for row in rows
+            }
+        return [parents.get(uuid.UUID(operation_id)) or operation_id for operation_id in operation_ids]
+
     async def _handle_batch_retain(self, task_dict: dict[str, Any]):
         """
         Handler for batch retain tasks.
@@ -4711,20 +4737,26 @@ class MemoryEngine(MemoryEngineInterface):
                 )
                 return
         # Present when the claim folded other queued retains for this document into this task;
-        # drives one post-retain hook per member.
+        # drives one post-retain hook and one retain.completed event per member.
         fold_members = FoldMemberRef.list_from_payload(task_dict.get("_fold_members"))
-        if operation_id:
+        # The queued operation behind each item: a fold's items come from several, in member order.
+        item_operation_ids = (
+            [member.operation_id for member in fold_members for _ in range(member.items_count)]
+            if fold_members
+            else [operation_id] * len(contents)
+            if operation_id
+            else []
+        )
+        if item_operation_ids:
             # An append knows which operation queued it, so that running the operation again does
             # not append the same text twice (#7444).
-            item_operation_ids = (
-                [member.operation_id for member in fold_members for _ in range(member.items_count)]
-                if fold_members
-                else [operation_id] * len(contents)
-            )
             contents = [
                 {**item, "append_operation_id": item_operation_id} if item.get("update_mode") == "append" else item
                 for item, item_operation_id in zip(contents, item_operation_ids, strict=True)
             ]
+        # The caller of an async retain was given its parent operation's id, not the id of the child
+        # that runs here, so retain.completed must carry the parent's (#7447).
+        submitted_ids = await self._submitted_operation_ids(item_operation_ids)
         await self.retain_batch_async(
             bank_id=bank_id,
             contents=contents,
@@ -4735,8 +4767,10 @@ class MemoryEngine(MemoryEngineInterface):
             fold_members=fold_members,
             outbox_callback_factory=self._build_retain_outbox_callback_factory(
                 bank_id=bank_id,
-                operation_id=operation_id,
+                operation_id=submitted_ids[0] if submitted_ids else operation_id,
                 schema=_current_schema.get(),
+                # A fold holds a single document, so its factory call gets every item, in this order.
+                item_operation_ids=submitted_ids if fold_members else None,
             ),
         )
 
@@ -5763,12 +5797,17 @@ class MemoryEngine(MemoryEngineInterface):
         contents: list[RetainContentDict],
         operation_id: str | None,
         schema: str | None = None,
+        item_operation_ids: list[str] | None = None,
     ) -> RetainOutboxCallback | None:
         """Build a transactional outbox callback for retain.completed webhook events.
 
         Returns a coroutine function that queues one webhook delivery row per content
         item using the provided connection (inside the retain transaction). Returns None
         if no webhook manager is configured.
+
+        ``item_operation_ids`` names the operation of each content item when they were
+        submitted separately (a folded execution); otherwise every event carries
+        ``operation_id``.
         """
         webhook_manager = getattr(self, "_webhook_manager", None)
         if not webhook_manager:
@@ -5779,7 +5818,11 @@ class MemoryEngine(MemoryEngineInterface):
         from .retain import fact_storage
 
         now = datetime.now(UTC)
-        op_id = operation_id or uuid.uuid4().hex
+        if item_operation_ids and len(item_operation_ids) == len(contents):
+            event_operation_ids = item_operation_ids
+        else:
+            # An operation validator may have added or dropped items since the claim.
+            event_operation_ids = [operation_id or uuid.uuid4().hex] * len(contents)
         # memory_unit_count is left unset here and filled in at fire time: it is
         # only knowable once the retain has written its units — see _callback.
         event_data = []
@@ -5798,7 +5841,7 @@ class MemoryEngine(MemoryEngineInterface):
             # from the HTTP path (http.py calls _build_retain_outbox_callback before
             # retain_batch_async which is where _authenticate_tenant sets the schema).
             resolved_schema = schema or _current_schema.get()
-            for data in event_data:
+            for data, event_operation_id in zip(event_data, event_operation_ids, strict=True):
                 if data.document_id:
                     # Counted on the retain's own connection, so the units written
                     # by the transaction this callback is queued in are already
@@ -5810,7 +5853,7 @@ class MemoryEngine(MemoryEngineInterface):
                 event = WebhookEvent(
                     event=WebhookEventType.RETAIN_COMPLETED,
                     bank_id=bank_id,
-                    operation_id=op_id,
+                    operation_id=event_operation_id,
                     status="completed",
                     timestamp=now,
                     data=data,
@@ -5824,11 +5867,13 @@ class MemoryEngine(MemoryEngineInterface):
         bank_id: str,
         operation_id: str | None,
         schema: str | None = None,
+        item_operation_ids: list[str] | None = None,
     ) -> RetainOutboxCallbackFactory:
         """Build retain outbox callbacks for grouped retain batches.
 
         The factory captures one operation_id so per-document webhook events from
-        the same logical retain operation keep a shared event operation_id.
+        the same logical retain operation keep a shared event operation_id. A folded
+        execution passes ``item_operation_ids`` instead: its items came from several.
         """
         op_id = operation_id or uuid.uuid4().hex
 
@@ -5840,6 +5885,7 @@ class MemoryEngine(MemoryEngineInterface):
                 contents=callback_contents,
                 operation_id=op_id,
                 schema=schema,
+                item_operation_ids=item_operation_ids,
             )
 
         return _factory
