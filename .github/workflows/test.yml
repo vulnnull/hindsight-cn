@@ -5613,6 +5613,8 @@ jobs:
         HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE=${{ env.HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_JSON_MODE }}
         HINDSIGHT_API_VLM_PROVIDER=${{ env.HINDSIGHT_API_VLM_PROVIDER }}
         HINDSIGHT_API_VLM_MODEL=${{ env.HINDSIGHT_API_VLM_MODEL }}
+        # Sessions are off by default; the sessions page examples need them.
+        HINDSIGHT_API_ENABLE_SESSIONS=true
         EOF
 
     - name: Start API server

@@ -24,6 +24,7 @@ import {
 import { version as PKG_VERSION } from "../../package.json";
 import { pool, semverGte, sleep } from "./util";
 import type { RetainStamp } from "./retain-stamp";
+import type { AppendResult, SessionAppend, SessionThought } from "./session-events";
 
 /** Sent on every request so the server can tell which integration is calling. */
 export const USER_AGENT = `hindsight-coding-agents/${PKG_VERSION}`;
@@ -1005,7 +1006,10 @@ export class HindsightClient {
    * tool (minutes, on a populated bank). This used to default to 120s, which silently overrode the
    * tool's configured window and aborted every high-budget synthesis mid-flight (#3590).
    */
-  async reflect(query: string, opts: { budget?: string; timeoutMs: number }): Promise<string> {
+  async reflect(
+    query: string,
+    opts: { budget?: string; timeoutMs: number; observationsOnly?: boolean }
+  ): Promise<string> {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
     try {
@@ -1013,7 +1017,15 @@ export class HindsightClient {
         this.bankUrl("/reflect"),
         {
           method: "POST",
-          body: JSON.stringify({ query, budget: opts.budget ?? "high", ...this.tagFilter }),
+          body: JSON.stringify({
+            query,
+            budget: opts.budget ?? "high",
+            // A live session's tool reads what its thoughts read: observations, no pages.
+            ...(opts.observationsOnly
+              ? { fact_types: ["observation"], exclude_mental_models: true }
+              : {}),
+            ...this.tagFilter,
+          }),
           signal: ctrl.signal,
         },
         opts.timeoutMs
@@ -1037,6 +1049,29 @@ export class HindsightClient {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * Send a live session what happened since the last append, and take the notes it has (see
+   * core/session-sync.ts). `supported: false` when the server predates sessions: the route is
+   * unknown (404, or 405 where the path exists for other methods), since on a server that has it an append
+   * creates the session it names.
+   */
+  async appendSession(
+    sessionId: string,
+    body: SessionAppend,
+    timeoutMs: number
+  ): Promise<AppendResult> {
+    const r = await this.req(
+      "POST",
+      this.bankUrl(`/sessions/${encodeURIComponent(sessionId)}`),
+      body,
+      [405],
+      timeoutMs
+    );
+    if (r.status === 404 || r.status === 405) return { supported: false };
+    const data = (await r.json()) as { thoughts?: SessionThought[]; checking?: boolean };
+    return { supported: true, thoughts: data.thoughts ?? [], checking: data.checking === true };
   }
 
   /**

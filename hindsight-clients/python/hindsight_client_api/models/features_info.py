@@ -35,10 +35,11 @@ class FeaturesInfo(BaseModel):
     document_export_api: StrictBool = Field(description="Whether the document export endpoint is enabled")
     document_import_api: StrictBool = Field(description="Whether the document import endpoint is enabled")
     knowledge_banks: Optional[StrictBool] = Field(default=False, description="Whether knowledge banks are enabled")
+    sessions: Optional[StrictBool] = Field(default=False, description="Whether live sessions are enabled")
     audit_log: StrictBool = Field(description="Whether audit logging is enabled by default (overridable per bank)")
     llm_trace: StrictBool = Field(description="Whether per-bank LLM request tracing is enabled")
     store_document_text: StrictBool = Field(description="Whether raw source text is persisted. When false, document/chunk source text is not stored.")
-    __properties: ClassVar[List[str]] = ["observations", "mcp", "worker", "bank_config_api", "bank_llm_health", "file_upload_api", "document_export_api", "document_import_api", "knowledge_banks", "audit_log", "llm_trace", "store_document_text"]
+    __properties: ClassVar[List[str]] = ["observations", "mcp", "worker", "bank_config_api", "bank_llm_health", "file_upload_api", "document_export_api", "document_import_api", "knowledge_banks", "sessions", "audit_log", "llm_trace", "store_document_text"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -100,6 +101,7 @@ class FeaturesInfo(BaseModel):
             "document_export_api": obj.get("document_export_api"),
             "document_import_api": obj.get("document_import_api"),
             "knowledge_banks": obj.get("knowledge_banks") if obj.get("knowledge_banks") is not None else False,
+            "sessions": obj.get("sessions") if obj.get("sessions") is not None else False,
             "audit_log": obj.get("audit_log"),
             "llm_trace": obj.get("llm_trace"),
             "store_document_text": obj.get("store_document_text")

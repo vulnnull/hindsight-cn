@@ -46,6 +46,7 @@ import { deriveBankIdOrSkip } from "./core/bank";
 import {
   applyBankConfig,
   DEFAULT_MCP_SERVER_NAME,
+  asksForThoughts,
   loadConfig,
   MCP_SERVER_NAME_RE,
   type Config,
@@ -332,7 +333,8 @@ const mcpServerEntry = (
 function mergeHarnessHooks(
   hooks: Record<string, any>,
   harness: HookHarnessName,
-  dist: string
+  dist: string,
+  thoughts = false
 ): void {
   const spec = HOOK_HARNESSES[harness];
   // A harness whose hooks live outside the two JSON shapes must never reach the generic
@@ -345,6 +347,7 @@ function mergeHarnessHooks(
   for (const hook of [...Object.values(spec.install), ...(spec.additionalHooks ?? [])]) {
     // Antigravity has no SessionStart event. Its first PreInvocation performs the same seed guard,
     // so both conceptual lifecycle names intentionally resolve to one native hook entry.
+    if (hook.whenThoughts && !thoughts) continue;
     if (installedEvents.has(hook.event)) continue;
     installedEvents.add(hook.event);
     const entry =
@@ -786,7 +789,7 @@ const claudeCode: HarnessInstaller = {
     const path = join(c.home, ".claude", "settings.json");
     const settings = readJson(path);
     settings.hooks = settings.hooks ?? {};
-    mergeHarnessHooks(settings.hooks, "claude-code", c.dist);
+    mergeHarnessHooks(settings.hooks, "claude-code", c.dist, wantsThoughts(c, "claude-code"));
     writeJson(path, settings);
     c.log?.(`claude-code: hooks merged into ${path}`);
     // Companion SKILL: every skills-capable host gets it (claude/antigravity/cursor native dirs;
@@ -887,7 +890,7 @@ const codex: HarnessInstaller = {
     const hooksPath = join(c.home, ".codex", "hooks.json");
     const cfg = readJson(hooksPath);
     cfg.hooks = cfg.hooks ?? {};
-    mergeHarnessHooks(cfg.hooks, "codex", c.dist);
+    mergeHarnessHooks(cfg.hooks, "codex", c.dist, wantsThoughts(c, "codex"));
     writeJson(hooksPath, cfg);
     c.log?.(`codex: hooks merged into ${hooksPath}`);
 
@@ -1173,6 +1176,11 @@ const CONFIG_RELATIVE = [".hindsight", "coding-agent.json"];
  *  (core/config.ts CONFIG_PATH); every installer read/write must honor the same override. */
 const hindsightConfigPath = (c: InstallCtx): string =>
   process.env.HINDSIGHT_CONFIG || join(c.home, ...CONFIG_RELATIVE);
+
+/** Whether the config asks for autoInject "thoughts", so the live session's tool hook is installed.
+ *  Read at install: turning "thoughts" on later needs `install` again (README). */
+const wantsThoughts = (c: InstallCtx, harness: HookHarnessName): boolean =>
+  asksForThoughts(loadConfig({ path: hindsightConfigPath(c), harness }));
 
 /**
  * Ask which of the three connection modes to use, once.

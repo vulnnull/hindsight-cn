@@ -7,6 +7,7 @@
 import { runHook, type HookSpec } from "../core/hook";
 import { claimPromptMark } from "../core/session-cache";
 import { runRetainHook, type RetainHookSpec } from "../core/retain-hook";
+import { SESSION_HARNESSES } from "../core/session-events";
 import { runSessionStartHook, type SessionStartHookSpec } from "../core/session-start";
 import { ensureTraecodeWorkspaceMcp } from "../core/traecode-mcp";
 import { codexOriginator, readCodexTranscript } from "../core/transcript-codex";
@@ -62,6 +63,9 @@ export interface HookInstallSpec {
   entry: string;
   /** In `HookHarnessSpec.timeoutUnit` — NOT always seconds. See that field. */
   timeout?: number;
+  /** Installed only when the config asks for autoInject "thoughts" (core/config.ts asksForThoughts):
+   *  the live session's tool hook would otherwise start a process on every tool call for nothing. */
+  whenThoughts?: true;
 }
 
 /**
@@ -304,6 +308,17 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
       prompt: { event: "UserPromptSubmit", entry: "claude-hook.js", timeout: 30 },
       stop: { event: "Stop", entry: "claude-stop-hook.js", timeout: 60 },
     },
+    // The live session (autoInject: "thoughts"; installed only then, see whenThoughts). Every tool, not only edits:
+    // a heads-up must reach the agent on its first read, before it has changed anything. The hook
+    // returns in milliseconds; the sync runs detached (see core/live-entry.ts).
+    additionalHooks: [
+      {
+        event: "PostToolUse",
+        entry: SESSION_HARNESSES["claude-code"].entry,
+        timeout: 10,
+        whenThoughts: true,
+      },
+    ],
     // Claude Code paints color codes in systemMessage; hosts left without `color` get plain text,
     // since one that does not paint them shows the codes as text (#6502).
     sessionStart: { ...standardSessionStart("claude-code"), accept: notGrokHosted, color: true },
@@ -312,13 +327,19 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
       hostTimeoutSec: 60,
       harness: "claude-code",
       accept: notGrokHosted,
+      // A late live-session note is shown to the user at once (`systemMessage`), and reaches the agent
+      // with the next prompt. Not `decision: "block"`: Claude Code labels that "Stop hook error".
+      stopShowsNotes: true,
       parse: (ev) => ({
         sessionId: ev.session_id as string | undefined,
         transcriptPath: ev.transcript_path as string | undefined,
         cwd: ev.cwd as string | undefined,
         // The transcript may not hold the final reply yet when Stop fires after a tool call (#5790).
         lastAssistantMessage: ev.last_assistant_message as string | undefined,
+        reply: ev.last_assistant_message as string | undefined,
       }),
+      // Prose passes through; a content-block list becomes its text.
+      readReply: dcodeAssistantText,
     },
   },
   codex: {
@@ -328,16 +349,28 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
       prompt: { event: "UserPromptSubmit", entry: "codex-hook.js", timeout: 30 },
       stop: { event: "Stop", entry: "codex-stop-hook.js", timeout: 60 },
     },
+    // The live session, as on Claude Code: Codex's PostToolUse hook speaks Claude's protocol.
+    additionalHooks: [
+      {
+        event: "PostToolUse",
+        entry: SESSION_HARNESSES.codex.entry,
+        timeout: 10,
+        whenThoughts: true,
+      },
+    ],
     sessionStart: standardSessionStart("codex"),
     prompt: codexPrompt,
     retain: {
       hostTimeoutSec: 60,
       harness: "codex",
+      // Codex's Stop hook shows no message: a late note just waits for the next prompt.
       parse: (ev) => ({
         sessionId: ev.session_id as string | undefined,
         transcriptPath: ev.transcript_path as string | undefined,
         cwd: ev.cwd as string | undefined,
+        reply: ev.last_assistant_message as string | undefined,
       }),
+      readReply: dcodeAssistantText,
       readTranscript: readCodexTranscript,
       originator: codexOriginator,
     },

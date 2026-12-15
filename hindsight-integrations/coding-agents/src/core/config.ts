@@ -19,6 +19,7 @@ import { isOptedIn, pathSection } from "./bank";
 import { log } from "./log";
 import { parseSessionContext, type SessionContextRef } from "./session-context";
 import { type KeptToolInput, setKeptToolInputs } from "./transcript-util";
+import { SESSION_HARNESSES } from "./session-events";
 import {
   DEFAULT_OBSERVATION_SCOPES,
   DEFAULT_PAGE_SEARCH_LIMIT,
@@ -149,11 +150,14 @@ export interface RawConfig {
    *  timeout. The automatic session-start reflect is NOT affected — it always uses "low" to fit
    *  its hook window. */
   reflectBudget?: "low" | "mid" | "high";
-  /** What to inject on the session's first prompt (default "reflect"):
+  /** What to inject on the session's first prompt (default "reflect"; "thoughts" is opt-in, Claude Code
+   *  and Codex only, and needs a server with live sessions on: HINDSIGHT_API_ENABLE_SESSIONS):
    *    "reflect" — one low-budget reflect synthesis (falls back to pages, then recall, on timeout/5xx)
    *    "pages"   — the pages matching the prompt by search (retrieval only, no LLM)
    *    "recall"  — the bank's memories recalled for the prompt (`recallOptions`; no LLM)
-   *    "none"    — nothing; the tool guide routes new goals through pages before optional reflection */
+   *    "none"    — nothing; the tool guide routes new goals through pages before optional reflection
+   *    "thoughts" — nothing up front: Hindsight follows the session live in the background and
+   *                speaks only when memory holds what the agent must hear (Claude Code, Codex; core/session-sync.ts) */
   autoInject?: AutoInject;
   /** Run a `"recall"` or `"pages"` auto-inject again every N user turns, with the CURRENT prompt as
    *  the query (default 0 = first prompt only). For long sessions whose topic moves on, where the
@@ -662,17 +666,50 @@ function resolveDefaultBankConfig(raw: RawConfig["defaultBankConfig"]): Record<s
 }
 
 /** Apply defaults to a raw (file) config. Pure — the single place the defaults live. */
-export type AutoInject = "reflect" | "pages" | "recall" | "none";
-const AUTO_INJECT_MODES: readonly AutoInject[] = ["reflect", "pages", "recall", "none"];
+export type AutoInject = "reflect" | "pages" | "recall" | "none" | "thoughts";
+const AUTO_INJECT_MODES: readonly AutoInject[] = ["reflect", "pages", "recall", "none", "thoughts"];
 
-/** `autoInject` wins; otherwise the deprecated `autoReflect: false` means "none". */
+/** The harnesses whose PostToolUse hook runs the live session (core/live-entry.ts): the ones
+ *  whose transcript the plugin reads into a session. */
+export const LIVE_HARNESSES: readonly string[] = Object.keys(SESSION_HARNESSES);
+
+/** Whether any part of the config (global, a `banks.<id>` or `paths.<dir>` override) asks for
+ *  "thoughts". A string check of the overrides: cheap enough for a hook that runs on every tool call. */
+export const asksForThoughts = (cfg: Pick<Config, "autoInject" | "banks" | "paths">): boolean =>
+  cfg.autoInject === "thoughts" || JSON.stringify([cfg.banks, cfg.paths]).includes('"thoughts"');
+
+/** Whether this session runs the live session. */
+export const isLive = (cfg: Pick<Config, "autoInject">, harness: string): boolean =>
+  cfg.autoInject === "thoughts" && LIVE_HARNESSES.includes(harness);
+
+/** `autoInject` wins; then the deprecated `autoReflect`; then "thoughts" where it runs, else "reflect". */
 function resolveAutoInject(raw: RawConfig): AutoInject {
   if (raw.autoReflect !== undefined) {
     const replacement = raw.autoReflect === false ? "none" : "reflect";
     log.warn("config", `autoReflect is deprecated — use autoInject: "${replacement}" instead`);
   }
+  // The live session needs a tool hook that hands context to the model. Elsewhere "thoughts" would inject
+  // nothing and follow nothing, so those harnesses keep the default instead of going memoryless.
+  if (raw.autoInject === "thoughts" && raw.harness && !LIVE_HARNESSES.includes(raw.harness)) {
+    log.warn(
+      "config",
+      `autoInject "thoughts" runs on ${LIVE_HARNESSES.join(" and ")} only; ${raw.harness} uses "reflect"`
+    );
+    return "reflect";
+  }
   if (AUTO_INJECT_MODES.includes(raw.autoInject as AutoInject)) return raw.autoInject as AutoInject;
-  return raw.autoReflect === false ? "none" : "reflect";
+  // An unknown mode (a typo, or "live", the name "thoughts" had before release) is said, not dropped
+  // silently: the user would otherwise lose the mode they asked for without a word.
+  if (raw.autoInject !== undefined)
+    log.warn(
+      "config",
+      `autoInject "${String(raw.autoInject)}" is not a mode (${AUTO_INJECT_MODES.join(", ")}); using "reflect"`
+    );
+  if (raw.autoReflect !== undefined) return raw.autoReflect === false ? "none" : "reflect";
+  // The live session is opt-in. It was the default on Claude Code and Codex, but on sdebench (61 tasks,
+  // 2026-11-24/25) it needed 19 nudges where the first-prompt reflect needed 17, so reflect stays the
+  // default until the live session does better.
+  return "reflect";
 }
 
 export const CLOUD_URL = "https://api.hindsight.ai";
@@ -1131,7 +1168,9 @@ function overrideFields(section: object): Record<string, unknown> {
 /** Resolve just the fields present in `patch`, defaulting against the CURRENT cfg (not the global
  *  defaults) so an override only changes what it names. */
 function resolvePartial(cfg: Config, patch: RawConfig): Partial<Config> {
-  const full = resolveConfig(patch);
+  // Resolved for the session's harness, so a harness-bound default or fallback (autoInject "thoughts"
+  // only where the live session runs) holds in a per-bank or per-path override too.
+  const full = resolveConfig({ ...patch, harness: patch.harness ?? cfg.harness });
   const out: Partial<Config> = {};
   for (const key of Object.keys(patch) as (keyof RawConfig)[]) {
     if (key in full)

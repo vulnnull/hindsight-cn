@@ -31,6 +31,8 @@ def _tick_cfg(**overrides):
         "audit_log_retention_days": 0,
         "llm_trace_enabled": False,
         "llm_trace_retention_days": 0,
+        "enable_sessions": False,
+        "session_retention_days": 0,
         "mental_model_refresh_tick_seconds": 0,
         "retention_sweep_interval_seconds": 3600,
         "operation_retention_days": 0,

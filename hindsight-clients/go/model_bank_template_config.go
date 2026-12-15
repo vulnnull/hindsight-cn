@@ -71,6 +71,10 @@ type BankTemplateConfig struct {
 	RecallBudgetMin NullableInt32 `json:"recall_budget_min,omitempty"`
 	RecallBudgetMax NullableInt32 `json:"recall_budget_max,omitempty"`
 	AuditLogEnabled NullableBool `json:"audit_log_enabled,omitempty"`
+	SessionDocument NullableBool `json:"session_document,omitempty"`
+	SessionThoughts NullableBool `json:"session_thoughts,omitempty"`
+	SessionDropSavedTurns NullableBool `json:"session_drop_saved_turns,omitempty"`
+	SessionIndexToolOutput NullableBool `json:"session_index_tool_output,omitempty"`
 	StoreDocumentText NullableBool `json:"store_document_text,omitempty"`
 	DefaultTimezone NullableString `json:"default_timezone,omitempty"`
 	EnableAutoConsolidation NullableBool `json:"enable_auto_consolidation,omitempty"`
@@ -2188,6 +2192,174 @@ func (o *BankTemplateConfig) UnsetAuditLogEnabled() {
 	o.AuditLogEnabled.Unset()
 }
 
+// GetSessionDocument returns the SessionDocument field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *BankTemplateConfig) GetSessionDocument() bool {
+	if o == nil || IsNil(o.SessionDocument.Get()) {
+		var ret bool
+		return ret
+	}
+	return *o.SessionDocument.Get()
+}
+
+// GetSessionDocumentOk returns a tuple with the SessionDocument field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *BankTemplateConfig) GetSessionDocumentOk() (*bool, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.SessionDocument.Get(), o.SessionDocument.IsSet()
+}
+
+// HasSessionDocument returns a boolean if a field has been set.
+func (o *BankTemplateConfig) HasSessionDocument() bool {
+	if o != nil && o.SessionDocument.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetSessionDocument gets a reference to the given NullableBool and assigns it to the SessionDocument field.
+func (o *BankTemplateConfig) SetSessionDocument(v bool) {
+	o.SessionDocument.Set(&v)
+}
+// SetSessionDocumentNil sets the value for SessionDocument to be an explicit nil
+func (o *BankTemplateConfig) SetSessionDocumentNil() {
+	o.SessionDocument.Set(nil)
+}
+
+// UnsetSessionDocument ensures that no value is present for SessionDocument, not even an explicit nil
+func (o *BankTemplateConfig) UnsetSessionDocument() {
+	o.SessionDocument.Unset()
+}
+
+// GetSessionThoughts returns the SessionThoughts field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *BankTemplateConfig) GetSessionThoughts() bool {
+	if o == nil || IsNil(o.SessionThoughts.Get()) {
+		var ret bool
+		return ret
+	}
+	return *o.SessionThoughts.Get()
+}
+
+// GetSessionThoughtsOk returns a tuple with the SessionThoughts field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *BankTemplateConfig) GetSessionThoughtsOk() (*bool, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.SessionThoughts.Get(), o.SessionThoughts.IsSet()
+}
+
+// HasSessionThoughts returns a boolean if a field has been set.
+func (o *BankTemplateConfig) HasSessionThoughts() bool {
+	if o != nil && o.SessionThoughts.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetSessionThoughts gets a reference to the given NullableBool and assigns it to the SessionThoughts field.
+func (o *BankTemplateConfig) SetSessionThoughts(v bool) {
+	o.SessionThoughts.Set(&v)
+}
+// SetSessionThoughtsNil sets the value for SessionThoughts to be an explicit nil
+func (o *BankTemplateConfig) SetSessionThoughtsNil() {
+	o.SessionThoughts.Set(nil)
+}
+
+// UnsetSessionThoughts ensures that no value is present for SessionThoughts, not even an explicit nil
+func (o *BankTemplateConfig) UnsetSessionThoughts() {
+	o.SessionThoughts.Unset()
+}
+
+// GetSessionDropSavedTurns returns the SessionDropSavedTurns field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *BankTemplateConfig) GetSessionDropSavedTurns() bool {
+	if o == nil || IsNil(o.SessionDropSavedTurns.Get()) {
+		var ret bool
+		return ret
+	}
+	return *o.SessionDropSavedTurns.Get()
+}
+
+// GetSessionDropSavedTurnsOk returns a tuple with the SessionDropSavedTurns field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *BankTemplateConfig) GetSessionDropSavedTurnsOk() (*bool, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.SessionDropSavedTurns.Get(), o.SessionDropSavedTurns.IsSet()
+}
+
+// HasSessionDropSavedTurns returns a boolean if a field has been set.
+func (o *BankTemplateConfig) HasSessionDropSavedTurns() bool {
+	if o != nil && o.SessionDropSavedTurns.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetSessionDropSavedTurns gets a reference to the given NullableBool and assigns it to the SessionDropSavedTurns field.
+func (o *BankTemplateConfig) SetSessionDropSavedTurns(v bool) {
+	o.SessionDropSavedTurns.Set(&v)
+}
+// SetSessionDropSavedTurnsNil sets the value for SessionDropSavedTurns to be an explicit nil
+func (o *BankTemplateConfig) SetSessionDropSavedTurnsNil() {
+	o.SessionDropSavedTurns.Set(nil)
+}
+
+// UnsetSessionDropSavedTurns ensures that no value is present for SessionDropSavedTurns, not even an explicit nil
+func (o *BankTemplateConfig) UnsetSessionDropSavedTurns() {
+	o.SessionDropSavedTurns.Unset()
+}
+
+// GetSessionIndexToolOutput returns the SessionIndexToolOutput field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *BankTemplateConfig) GetSessionIndexToolOutput() bool {
+	if o == nil || IsNil(o.SessionIndexToolOutput.Get()) {
+		var ret bool
+		return ret
+	}
+	return *o.SessionIndexToolOutput.Get()
+}
+
+// GetSessionIndexToolOutputOk returns a tuple with the SessionIndexToolOutput field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *BankTemplateConfig) GetSessionIndexToolOutputOk() (*bool, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.SessionIndexToolOutput.Get(), o.SessionIndexToolOutput.IsSet()
+}
+
+// HasSessionIndexToolOutput returns a boolean if a field has been set.
+func (o *BankTemplateConfig) HasSessionIndexToolOutput() bool {
+	if o != nil && o.SessionIndexToolOutput.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetSessionIndexToolOutput gets a reference to the given NullableBool and assigns it to the SessionIndexToolOutput field.
+func (o *BankTemplateConfig) SetSessionIndexToolOutput(v bool) {
+	o.SessionIndexToolOutput.Set(&v)
+}
+// SetSessionIndexToolOutputNil sets the value for SessionIndexToolOutput to be an explicit nil
+func (o *BankTemplateConfig) SetSessionIndexToolOutputNil() {
+	o.SessionIndexToolOutput.Set(nil)
+}
+
+// UnsetSessionIndexToolOutput ensures that no value is present for SessionIndexToolOutput, not even an explicit nil
+func (o *BankTemplateConfig) UnsetSessionIndexToolOutput() {
+	o.SessionIndexToolOutput.Unset()
+}
+
 // GetStoreDocumentText returns the StoreDocumentText field value if set, zero value otherwise (both if not set or set to explicit null).
 func (o *BankTemplateConfig) GetStoreDocumentText() bool {
 	if o == nil || IsNil(o.StoreDocumentText.Get()) {
@@ -2890,6 +3062,18 @@ func (o BankTemplateConfig) ToMap() (map[string]interface{}, error) {
 	}
 	if o.AuditLogEnabled.IsSet() {
 		toSerialize["audit_log_enabled"] = o.AuditLogEnabled.Get()
+	}
+	if o.SessionDocument.IsSet() {
+		toSerialize["session_document"] = o.SessionDocument.Get()
+	}
+	if o.SessionThoughts.IsSet() {
+		toSerialize["session_thoughts"] = o.SessionThoughts.Get()
+	}
+	if o.SessionDropSavedTurns.IsSet() {
+		toSerialize["session_drop_saved_turns"] = o.SessionDropSavedTurns.Get()
+	}
+	if o.SessionIndexToolOutput.IsSet() {
+		toSerialize["session_index_tool_output"] = o.SessionIndexToolOutput.Get()
 	}
 	if o.StoreDocumentText.IsSet() {
 		toSerialize["store_document_text"] = o.StoreDocumentText.Get()

@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import { deriveBankIdOrSkip } from "./bank";
 import { REQUEST_BUDGET_MS, retainLiveSession } from "./chat";
-import { applyBankConfig, loadConfig } from "./config";
+import { applyBankConfig, loadConfig, isLive } from "./config";
 import { DAEMON_WAIT_RETAIN_MS, ensureDaemon } from "./daemon";
 import { diag, readHookEvent } from "./diag";
 import { describeError, log, setLogLevel } from "./log";
@@ -30,15 +30,25 @@ import {
   fileUsageCursorStore,
   orphanedCursors,
   sessionRootDir,
+  stashPendingContext,
+  takePendingContext,
   type OrphanedCursor,
 } from "./session-cache";
+import { SESSION_HARNESSES } from "./session-events";
+import { sessionsUnsupported, type SyncResult } from "./session-sync";
+import { notesKey, sessionStateDir, startSync, syncHarnessSession } from "./live-entry";
+import { notesForUser } from "./live";
 import { readClaudeTranscript } from "./transcript";
 import { appendJournalTurn, journalPath, readJournalTranscript } from "./turn-journal";
 import { stripInjectedMemory } from "./transcript-util";
 import { recordUsage, type UsageCursorStore } from "./usage";
 
+/** How long a Stop whose sync failed keeps retrying it in the background. */
+const STOP_RETRY_MS = 15 * 60_000;
+
 /** Headroom left before the host's kill: the response still has to come back after the last wait. */
 const HOST_DEADLINE_MARGIN_MS = 2000;
+
 import type { TransportTurn } from "./chat";
 
 export interface RetainHookEventFields {
@@ -47,6 +57,8 @@ export interface RetainHookEventFields {
   cwd?: string;
   /** Dcode's materialized transcript may lag the just-finished assistant response. */
   lastAssistantMessage?: string;
+  /** The final reply for the live session only (autoInject "thoughts"); the write-back never reads it. */
+  reply?: string;
 }
 
 /** Read a harness's transcript file into normalized turns. Claude and Codex use different JSONL
@@ -76,6 +88,8 @@ export interface RetainHookSpec {
   readTranscript?: TranscriptReader;
   /** Harness-specific decoder for `lastAssistantMessage`. Defaults to identity. */
   readLastMessage?: LastMessageReader;
+  /** Decoder for `reply`, the live session's copy of the final reply. Defaults to identity. */
+  readReply?: LastMessageReader;
   /** Which client started the session, read from the transcript — gates `skipOriginators`. Only
    *  Codex records one (core/transcript-codex.ts). */
   originator?(transcriptPath: string): string | undefined;
@@ -87,6 +101,13 @@ export interface RetainHookSpec {
    * Declaring it here rather than in `parse` is what keeps `parse` pure — resolving the reply is a
    * read of the ephemeral transcript the host is about to delete, and closing the turn is a write.
    */
+  /**
+   * Whether this Stop hook can show the user a message (Claude Code's `systemMessage`). A late
+   * live-session note always waits for the next prompt to reach the agent; where the host can, the
+   * user also sees it now. It used to keep the agent going with `decision: "block"`, which Claude
+   * Code shows as "Stop hook error": the user read memory at work as a failure.
+   */
+  stopShowsNotes?: boolean;
   journal?: {
     /** The assistant reply for this turn, from the Stop event. "" when the host sent none. */
     assistantText(event: Record<string, unknown>): string;
@@ -134,7 +155,7 @@ export async function buildRetain(args: {
   // Decode BEFORE stripping/trimming: the raw field can be a serialized content-block list rather
   // than prose (see LastMessageReader), and the injected-memory tags live inside its text blocks.
   const decoded = args.lastAssistantMessage
-    ? (args.readLastMessage ?? ((raw: string) => raw))(args.lastAssistantMessage)
+    ? (args.readLastMessage?.(args.lastAssistantMessage) ?? args.lastAssistantMessage)
     : "";
   const lastAssistantMessage = stripInjectedMemory(decoded).trim();
   // Dcode materializes before Stop handlers run, so its final response can be absent from the
@@ -308,7 +329,7 @@ export async function runRetainHook(
   if (!ev) return;
   if (spec.accept && !spec.accept(ev)) return;
   const parsed = spec.parse(ev);
-  const { sessionId, cwd: rawCwd, lastAssistantMessage } = parsed;
+  const { sessionId, cwd: rawCwd, lastAssistantMessage, reply } = parsed;
   const cwd = rawCwd || process.cwd();
   let transcriptPath = parsed.transcriptPath;
   let readTranscript = spec.readTranscript;
@@ -343,6 +364,87 @@ export async function runRetainHook(
   cfg = resolved.cfg;
   const bankId = resolved.bankId;
   if (cfg.disabled) return; // per-bank opt-out (banks.<id> override)
+
+  // With autoInject "thoughts", a harness whose transcript the plugin reads streams the conversation
+  // into a Hindsight session (a server with sessions, core/session-sync.ts): the end of the turn goes to the session, and
+  // the session saves the turn into this same `conversation:<session>` document — so nothing is
+  // written back from here, and only usage is recorded (`retainSessions: false` reaches the session
+  // as `document: false`, see sessionOptions; with no live session either there is nothing to stream).
+  // Once a session is in use the plugin never also writes back itself, even when this sync fails:
+  // the document would get the turn twice when the session saves it later. With the memory
+  // watcher, a note written after the agent's last tool call is handed over now as a reason to go
+  // on, where the harness allows it, instead of waiting a turn.
+  const live = isLive(cfg, spec.harness);
+  if (
+    SESSION_HARNESSES[spec.harness] &&
+    sessionId &&
+    // Only in "thoughts" mode: every other mode writes back exactly as before sessions existed.
+    live &&
+    // A client the user excluded (`skipOriginators`, e.g. `codex exec`) is not streamed either: the
+    // session would save what the write-back below skips.
+    !(transcriptPath && cfg.skipOriginators.includes(spec.originator?.(transcriptPath) ?? "")) &&
+    !sessionsUnsupported(sessionStateDir(sessionId))
+  ) {
+    await ensureDaemon(cfg, spec.harness, { waitMs: DAEMON_WAIT_RETAIN_MS });
+    let synced: SyncResult | null = null;
+    let failed = false;
+    try {
+      synced = await syncHarnessSession(
+        spec.harness,
+        {
+          session_id: sessionId,
+          transcript_path: transcriptPath,
+          cwd,
+          ...(reply ? { reply: spec.readReply?.(reply) ?? reply } : {}),
+        },
+        { cfg, bankId },
+        true
+      );
+    } catch (e) {
+      failed = true;
+      diag(spec.harness, "session_sync_failed", { error: describeError(e) });
+      // Nothing after a Stop sends this turn again: hand it to a background sync that retries while
+      // the server comes back. The messages are safe to resend (they carry their ids).
+      startSync(spec.harness, {
+        session_id: sessionId,
+        transcript_path: transcriptPath,
+        cwd,
+        ...(reply ? { reply: spec.readReply?.(reply) ?? reply } : {}),
+        turn_end: true,
+        retry_until: Date.now() + STOP_RETRY_MS,
+      });
+    }
+    // A late note waits for the next prompt, headless runs included (`claude -p`, a scheduled job).
+    // Those used to be held open: the hook waited up to 25 s for a running check and handed its note
+    // back as `decision: "block"`, then asked once more for any thought lines the agent owed. On
+    // sde-bench (2026-12-14, 408 tasks) that reopened half the runs after the agent had finished, at
+    // 1.5 extra model calls a task: of 256 reopenings 37 were credited and 94 called wrong, since a
+    // thought judged against work the agent has since finished is mostly stale.
+    if (synced || failed) {
+      const notes = [
+        takePendingContext(notesKey(spec.harness), sessionId),
+        ...(synced?.notes ?? []),
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      if (notes) {
+        stashPendingContext(notesKey(spec.harness), sessionId, notes); // the next prompt hands it over
+        if (spec.stopShowsNotes)
+          process.stdout.write(JSON.stringify({ systemMessage: notesForUser(notes) }));
+      }
+      await buildRetain({
+        harness: spec.harness,
+        sessionId,
+        transcriptPath,
+        readTranscript,
+        lastAssistantMessage,
+        readLastMessage: spec.readLastMessage,
+        retryUntil: hostDeadline,
+        bankId,
+      });
+      return;
+    }
+  }
   // Checked only HERE, after the bank is resolved, so a `banks.<id>` section can turn write-back
   // back on for one repo under a global `retainSessions: false` (and vice versa). Before the
   // daemon start below: a session that writes nothing has no reason to bring a server up. It still

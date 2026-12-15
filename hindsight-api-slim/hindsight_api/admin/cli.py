@@ -93,6 +93,9 @@ BACKUP_TABLES = [
     "llm_requests",
     "graph_maintenance_queue",
     "entity_maintenance_queue",
+    "sessions",
+    "session_turns",
+    "session_moments",
 ]
 
 MANIFEST_VERSION = "2"

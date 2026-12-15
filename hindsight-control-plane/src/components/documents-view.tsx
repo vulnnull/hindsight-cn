@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { toast } from "sonner";
 import { client, DocumentTimeField } from "@/lib/api";
@@ -632,7 +632,18 @@ function ChunkRow({ chunk, bankId }: { chunk: any; bankId: string }) {
   );
 }
 
-export function DocumentsView() {
+/**
+ * `tabs`: the Documents | Sessions row, shown under the header with its Actions menu.
+ * `openDocumentId`: a document to open in the detail dialog on arrival (`?document=`), so
+ * other pages (a session's "Open document") link to this dialog instead of a copy of it.
+ */
+export function DocumentsView({
+  tabs,
+  openDocumentId,
+}: {
+  tabs?: ReactNode;
+  openDocumentId?: string | null;
+}) {
   const t = useTranslations("documentsView");
   const tCommon = useTranslations("common");
   const tBank = useTranslations("bank");
@@ -926,6 +937,12 @@ export function DocumentsView() {
       setLoadingDocument(false);
     }
   };
+
+  useEffect(() => {
+    if (openDocumentId && currentBank) viewDocumentText(openDocumentId);
+    // Only when the linked id (or bank) changes, not on every re-render's new function.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDocumentId, currentBank]);
 
   const loadChunks = async (documentId: string) => {
     if (!currentBank) return;
@@ -1307,6 +1324,7 @@ export function DocumentsView() {
           </DropdownMenu>
         )}
       </div>
+      {tabs}
 
       {/* Export dialog: offers opt-in inclusion of derived/bank-level knowledge. */}
       <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>

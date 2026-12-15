@@ -803,6 +803,47 @@ bank as a single markdown bundle. Use the HTTP endpoint
 
 ---
 
+### list_sessions
+
+List the bank's [sessions](./api/sessions) (conversations an agent streamed in), most recently active first.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `start_date` | string | No | Only sessions active from this time on (ISO 8601) |
+| `end_date` | string | No | Only sessions active before this time (ISO 8601) |
+| `cursor` | string | No | The `next_cursor` of the previous page |
+| `limit` | integer | No | Maximum sessions, at most 50 (default: 50) |
+
+---
+
+### search_sessions
+
+Search what was said in the bank's sessions: the turns whose words match, best first (BM25), each with the words around the match.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `query` | string | Yes | The words to find |
+| `session_ids` | array | No | Only these sessions |
+| `start_date` | string | No | Only turns from this time on (ISO 8601) |
+| `end_date` | string | No | Only turns before this time (ISO 8601) |
+| `role` | string | No | `user` or `assistant`: only what that side said |
+| `limit` | integer | No | Maximum hits, at most 25 (default: 25) |
+
+---
+
+### get_session
+
+Read a session's turns in order, with each tool's output. One call carries at most 32768 characters of text: a long turn is cut and marked `truncated` (each turn keeps at least 256 characters). Read on from the last `seq` + 1 while `more` is true.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `session_id` | string | Yes | The session |
+| `from_seq` | integer | No | The first turn (default: 1) |
+| `to_seq` | integer | No | The last turn |
+| `limit` | integer | No | Maximum turns, at most 60 (default: 60) |
+
+---
+
 ## Knowledge-Bank Tools
 
 These work on a [knowledge bank](./knowledge-banks), and answer with the same JSON as its HTTP API. Connect to `/mcp/kb/{bank_id}/` for one knowledge bank, or to `/mcp/`, where each takes an optional `bank_id`. Authentication and the operation validator apply as on the HTTP API. They are hidden when `HINDSIGHT_API_ENABLE_KB` is off.

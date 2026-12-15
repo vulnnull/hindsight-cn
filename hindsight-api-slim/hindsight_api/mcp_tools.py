@@ -45,6 +45,7 @@ from hindsight_api.models import RequestContext
 from hindsight_api.pagination import TRIM_TO_PAGE, trim_to
 
 if TYPE_CHECKING:
+    from hindsight_api.engine.sessions.models import SessionTurn
     from hindsight_api.knowledge.service import KnowledgeService
 
 _TAG_GROUP_LIST_ADAPTER = TypeAdapter(list[TagGroup])
@@ -120,6 +121,9 @@ _ALL_TOOLS: frozenset[str] = frozenset(
         "create_page",
         "update_page_node",
         "delete_page_node",
+        "list_sessions",
+        "search_sessions",
+        "get_session",
     }
 )
 
@@ -140,6 +144,14 @@ _KNOWLEDGE_TOOLS: frozenset[str] = frozenset(
     }
 )
 _ALL_TOOLS = _ALL_TOOLS | _KNOWLEDGE_TOOLS
+# Live session tools, hidden and refused while live sessions are not launched (HINDSIGHT_API_ENABLE_SESSIONS).
+_SESSION_TOOLS: frozenset[str] = frozenset({"list_sessions", "search_sessions", "get_session"})
+
+
+def _require_sessions() -> None:
+    if not get_config().enable_sessions:
+        raise _ToolError("Sessions are not enabled on this server")
+
 
 logger = logging.getLogger(__name__)
 
@@ -651,6 +663,9 @@ def build_content_dict(
 # access), so openWorldHint=False throughout. readOnlyHint lets clients group and
 # auto-approve safe reads; destructiveHint flags tools that delete or clear memory.
 _READ_ONLY_TOOLS = {
+    "list_sessions",
+    "search_sessions",
+    "get_session",
     "recall",
     "reflect",
     "list_banks",
@@ -859,6 +874,7 @@ def register_mcp_tools(
         _register_delete_page_node(mcp, memory, config)
 
     _register_knowledge_tools(mcp, memory, config, tools_to_register)
+    _register_session_tools(mcp, memory, config, tools_to_register)
 
     _apply_bank_tool_filtering(mcp, memory, config)
     _apply_audit_logging(mcp, memory, config)
@@ -941,12 +957,16 @@ def _apply_bank_tool_filtering(mcp: FastMCP, memory: MemoryEngine, config: MCPTo
         # tool called on one is still refused when it resolves its bank.
         bank_id = await _resolve_bank(config, None, knowledge=True)
         if not bank_id:
-            return lambda name: True
+            # No bank to read a filter from: everything, less the session tools while sessions are off.
+            return lambda name: get_config().enable_sessions or name not in _SESSION_TOOLS
         request_context = _get_request_context(config)
 
         # Knowledge tools are hidden when knowledge banks are off (checked per request, as the
         # HTTP routes do, so the flag can flip without a restart).
         hidden = _KNOWLEDGE_TOOLS if not get_config().enable_kb else frozenset()
+        # Session tools likewise, while live sessions are not launched (HINDSIGHT_API_ENABLE_SESSIONS).
+        if not get_config().enable_sessions:
+            hidden = hidden | _SESSION_TOOLS
 
         # Layer 1: bank config filter (existing)
         bank_cfg = await memory._config_resolver.get_bank_config(bank_id, request_context)
@@ -1027,6 +1047,9 @@ def _apply_bank_tool_filtering(mcp: FastMCP, memory: MemoryEngine, config: MCPTo
 # A deny-list, so a new write tool is audited without anyone remembering to add it.
 _UNAUDITED_MCP_TOOLS: frozenset[str] = frozenset(
     {
+        "list_sessions",
+        "search_sessions",
+        "get_session",
         "get_bank",
         "get_bank_stats",
         "get_document",
@@ -5645,3 +5668,309 @@ def _register_list_knowledge_tags(mcp: FastMCP, memory: MemoryEngine, config: MC
                 run=lambda target_bank: _run(target_bank, q, limit, offset),
                 error_extra={"items": []},
             )
+
+
+# Session tools: read-only, with Hatchery's limits so one call stays a reasonable size for an agent.
+_SESSIONS_LIST_MAX = 50
+_SESSIONS_SEARCH_MAX = 25
+_SESSIONS_READ_MAX = 60
+# A get_session answer carries at most this much turn text; each turn keeps at least
+# _SESSIONS_READ_MIN_TURN of it, so a long tool output cannot crowd out the turns after it.
+_SESSIONS_READ_BUDGET = 32768
+_SESSIONS_READ_MIN_TURN = 256
+
+
+def _aware(name: str, value: str | None) -> datetime | None:
+    """An ISO 8601 date argument, UTC when it names no zone. A bad one is the caller's mistake: it
+    comes back as an error naming the argument, never ignored."""
+    if not value:
+        return None
+    try:
+        parsed = parse_timestamp(value)
+    except ValueError as e:
+        raise _ToolError(f"{name}: {e}") from None
+    if parsed is not None and parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+@dataclass
+class _ClippedTurn:
+    turn: "SessionTurn"
+    kept: int  # characters of text it keeps
+    truncated: bool
+
+
+def _clip_turn(turn: "SessionTurn", allowed: int) -> _ClippedTurn:
+    """Cut the turn's text (its content, then each tool call's arguments) to ``allowed`` characters in all."""
+    from .engine.sessions.models import AssistantTurn
+
+    kept = 0
+
+    def cut(value: str) -> str:
+        nonlocal kept
+        value = value[: max(allowed - kept, 0)]
+        kept += len(value)
+        return value
+
+    content = cut(turn.content)
+    truncated = content != turn.content
+    clipped = turn.model_copy(update={"content": content})
+    if isinstance(turn, AssistantTurn):
+        calls = []
+        for c in turn.tool_calls:
+            args = c.function.arguments
+            text = args if isinstance(args, str) else json.dumps(args)
+            short = cut(text)
+            if short != text:
+                truncated = True
+                c = c.model_copy(update={"function": c.function.model_copy(update={"arguments": short})})
+            calls.append(c)
+        clipped = clipped.model_copy(update={"tool_calls": calls})
+    return _ClippedTurn(turn=clipped, kept=kept, truncated=truncated)
+
+
+async def _list_sessions(
+    memory: MemoryEngine,
+    config: MCPToolsConfig,
+    bank: str,
+    start_date: str | None,
+    end_date: str | None,
+    cursor: str | None,
+    limit: int,
+) -> dict[str, Any]:
+    _require_sessions()
+    limit = max(1, min(limit, _SESSIONS_LIST_MAX))
+    if cursor and not cursor.isdigit():
+        raise _ToolError(f"cursor: {cursor!r} is not a cursor; pass the next_cursor of the previous page")
+    offset = int(cursor) if cursor else 0
+    page = await memory.sessions.list(
+        bank,
+        limit=limit,
+        offset=offset,
+        start=_aware("start_date", start_date),
+        end=_aware("end_date", end_date),
+        request_context=_get_request_context(config),
+    )
+    following = offset + len(page.items)
+    return {
+        "sessions": [s.model_dump(mode="json") for s in page.items],
+        "next_cursor": str(following) if following < page.total else None,
+    }
+
+
+async def _search_sessions(
+    memory: MemoryEngine,
+    config: MCPToolsConfig,
+    bank: str,
+    query: str,
+    session_ids: list[str] | None,
+    start_date: str | None,
+    end_date: str | None,
+    role: Literal["user", "assistant"] | None,
+    limit: int,
+) -> dict[str, Any]:
+    _require_sessions()
+    from .engine.sessions.turns import TurnSearch
+
+    found = await memory.sessions.search(
+        bank,
+        TurnSearch(
+            query=query,
+            limit=max(1, min(limit, _SESSIONS_SEARCH_MAX)),
+            session_ids=session_ids,
+            start=_aware("start_date", start_date),
+            end=_aware("end_date", end_date),
+            role=role,
+        ),
+        request_context=_get_request_context(config),
+    )
+    return found.model_dump(mode="json")
+
+
+async def _get_session(
+    memory: MemoryEngine,
+    config: MCPToolsConfig,
+    bank: str,
+    session_id: str,
+    from_seq: int,
+    to_seq: int | None,
+    limit: int,
+) -> dict[str, Any]:
+    _require_sessions()
+    from .engine.sessions import SessionNotFoundError
+
+    try:
+        page = await memory.sessions.read_turns(
+            bank,
+            session_id,
+            from_seq=max(1, from_seq),
+            to_seq=to_seq,
+            limit=max(1, min(limit, _SESSIONS_READ_MAX)),
+            request_context=_get_request_context(config),
+        )
+    except SessionNotFoundError:
+        raise _ToolError(f"Session '{session_id}' not found") from None
+    turns: list[dict[str, Any]] = []
+    left = _SESSIONS_READ_BUDGET
+    for t in page.items:
+        clipped = _clip_turn(t, max(left, _SESSIONS_READ_MIN_TURN))
+        left -= clipped.kept
+        turns.append({**clipped.turn.model_dump(mode="json"), **({"truncated": True} if clipped.truncated else {})})
+    return {"turns": turns, "more": page.more, "truncated": any("truncated" in t for t in turns)}
+
+
+_SESSIONS_LIST_DOC = """
+            List the bank's sessions (conversations an agent streamed in), most recently active first.
+
+            Args:
+                start_date: Only sessions active from this time on (ISO 8601).
+                end_date: Only sessions active before this time (ISO 8601).
+                cursor: The `next_cursor` of the previous page.
+                limit: Max sessions to return (default and max 50).
+"""
+_SESSIONS_SEARCH_DOC = """
+            Search what was said in the bank's sessions: the turns whose words match, best first, each with
+            the words around the match. Read the turns around a hit with get_session (its `seq`).
+
+            Args:
+                query: The words to find.
+                session_ids: Only these sessions.
+                start_date: Only turns from this time on (ISO 8601).
+                end_date: Only turns before this time (ISO 8601).
+                role: "user" or "assistant": only what that side said.
+                limit: Max hits (default and max 25).
+"""
+_SESSIONS_READ_DOC = """
+            Read a session's turns in order: what the user said, what the assistant said and the tools it
+            called, and each tool's output. At most 32768 characters of text per call: a long turn is cut
+            (`truncated`); read on from the last `seq` + 1 while `more` is true.
+
+            Args:
+                session_id: The session.
+                from_seq: The first turn to read (default 1).
+                to_seq: The last turn to read.
+                limit: Max turns (default and max 60).
+"""
+_BANK_ID_DOC = """                bank_id: Optional bank (defaults to session bank). Use for cross-bank operations.
+"""
+
+
+def _register_session_tools(
+    mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig, tools_to_register: set[str]
+) -> None:
+    """list_sessions, search_sessions and get_session, each in the two shapes every tool has (see
+    _run_tool): with an explicit ``bank_id`` returning JSON text, and on the session bank returning a
+    dict, with no ``bank_id`` to reach another bank through."""
+
+    def run(bank_id: str | None, action: str, call: Callable[[str], Awaitable[Any]]) -> Any:
+        return _run_tool(config, bank_id=bank_id, as_json=config.include_bank_id_param, action=action, run=call)
+
+    def register(name: str, doc: str, fn: Callable[..., Any]) -> None:
+        fn.__doc__ = doc
+        if config.include_bank_id_param:
+            mcp.tool(name=name, annotations=_tool_annotations(name), output_schema=None)(fn)
+        else:
+            mcp.tool(name=name, annotations=_tool_annotations(name))(fn)
+
+    if "list_sessions" in tools_to_register:
+
+        def list_call(start_date: str | None, end_date: str | None, cursor: str | None, limit: int):
+            return lambda bank: _list_sessions(memory, config, bank, start_date, end_date, cursor, limit)
+
+        if config.include_bank_id_param:
+
+            async def list_sessions(
+                start_date: str | None = None,
+                end_date: str | None = None,
+                cursor: str | None = None,
+                limit: int = _SESSIONS_LIST_MAX,
+                bank_id: str | None = None,
+            ) -> str:
+                return await run(bank_id, "listing sessions", list_call(start_date, end_date, cursor, limit))
+
+            register("list_sessions", _SESSIONS_LIST_DOC + _BANK_ID_DOC, list_sessions)
+        else:
+
+            async def list_sessions_here(
+                start_date: str | None = None,
+                end_date: str | None = None,
+                cursor: str | None = None,
+                limit: int = _SESSIONS_LIST_MAX,
+            ) -> dict:
+                return await run(None, "listing sessions", list_call(start_date, end_date, cursor, limit))
+
+            register("list_sessions", _SESSIONS_LIST_DOC, list_sessions_here)
+
+    if "search_sessions" in tools_to_register:
+
+        def search_call(
+            query: str,
+            session_ids: list[str] | None,
+            start_date: str | None,
+            end_date: str | None,
+            role: Literal["user", "assistant"] | None,
+            limit: int,
+        ):
+            return lambda bank: _search_sessions(
+                memory, config, bank, query, session_ids, start_date, end_date, role, limit
+            )
+
+        if config.include_bank_id_param:
+
+            async def search_sessions(
+                query: str,
+                session_ids: list[str] | None = None,
+                start_date: str | None = None,
+                end_date: str | None = None,
+                role: Literal["user", "assistant"] | None = None,
+                limit: int = _SESSIONS_SEARCH_MAX,
+                bank_id: str | None = None,
+            ) -> str:
+                call = search_call(query, session_ids, start_date, end_date, role, limit)
+                return await run(bank_id, "searching sessions", call)
+
+            register("search_sessions", _SESSIONS_SEARCH_DOC + _BANK_ID_DOC, search_sessions)
+        else:
+
+            async def search_sessions_here(
+                query: str,
+                session_ids: list[str] | None = None,
+                start_date: str | None = None,
+                end_date: str | None = None,
+                role: Literal["user", "assistant"] | None = None,
+                limit: int = _SESSIONS_SEARCH_MAX,
+            ) -> dict:
+                call = search_call(query, session_ids, start_date, end_date, role, limit)
+                return await run(None, "searching sessions", call)
+
+            register("search_sessions", _SESSIONS_SEARCH_DOC, search_sessions_here)
+
+    if "get_session" in tools_to_register:
+
+        def read_call(session_id: str, from_seq: int, to_seq: int | None, limit: int):
+            return lambda bank: _get_session(memory, config, bank, session_id, from_seq, to_seq, limit)
+
+        if config.include_bank_id_param:
+
+            async def get_session(
+                session_id: str,
+                from_seq: int = 1,
+                to_seq: int | None = None,
+                limit: int = _SESSIONS_READ_MAX,
+                bank_id: str | None = None,
+            ) -> str:
+                return await run(bank_id, "reading a session", read_call(session_id, from_seq, to_seq, limit))
+
+            register("get_session", _SESSIONS_READ_DOC + _BANK_ID_DOC, get_session)
+        else:
+
+            async def get_session_here(
+                session_id: str,
+                from_seq: int = 1,
+                to_seq: int | None = None,
+                limit: int = _SESSIONS_READ_MAX,
+            ) -> dict:
+                return await run(None, "reading a session", read_call(session_id, from_seq, to_seq, limit))
+
+            register("get_session", _SESSIONS_READ_DOC, get_session_here)

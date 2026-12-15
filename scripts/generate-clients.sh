@@ -632,7 +632,8 @@ else
         --package-name hindsight \
         --git-user-id vectorize-io \
         --git-repo-id hindsight/hindsight-clients/go \
-        --global-property apiDocs=false,apiTests=false,modelDocs=false,modelTests=false
+        --global-property apiDocs=false,apiTests=false,modelDocs=false,modelTests=false \
+        --additional-properties useOneOfDiscriminatorLookup=true
 
     # Remove OpenAPI Generator boilerplate files
     echo "Removing boilerplate files..."
@@ -709,6 +710,14 @@ else
                 s/^\treturn nil, nil \/\/ no data in ((?:any|one)Of) schemas/\tif src.Raw != nil {\n\t\treturn *src.Raw, nil\n\t}\n\n\treturn nil, nil \/\/ no data in $1 schemas/m;
                 s/\t"fmt"\n// unless /fmt\./;
             }' "$f"
+    done
+    # A union read by its discriminator (useOneOfDiscriminatorLookup, e.g. a session turn by role)
+    # never calls the validator its template still imports, and Go refuses an unused import.
+    for f in model_*.go; do
+        [ -e "$f" ] || continue
+        if grep -q '"gopkg.in/validator.v2"' "$f" && ! grep -q 'validator\.[A-Z]' "$f"; then
+            perl -0pi -e 's/\t"gopkg\.in\/validator\.v2"\n//' "$f"
+        fi
     done
     # Fail loudly if a generator upgrade changed the code these patterns expect.
     if grep -lE 'is not a valid \w+", value\)|data failed to match schemas' model_*.go; then

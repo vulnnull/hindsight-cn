@@ -115,6 +115,41 @@ class ContentAnyOfInner(BaseModel):
         error_messages = []
         match = 0
 
+        # use oneOf discriminator to lookup the data type
+        _data_type = json.loads(json_str).get("type")
+        if not _data_type:
+            raise ValueError("Failed to lookup data type from the field `type` in the input.")
+
+        # check if data type is `FileContentBlock`
+        if _data_type == "file":
+            instance.actual_instance = FileContentBlock.from_json(json_str)
+            return instance
+
+        # check if data type is `ImageContentBlock`
+        if _data_type == "image":
+            instance.actual_instance = ImageContentBlock.from_json(json_str)
+            return instance
+
+        # check if data type is `TextContentBlock`
+        if _data_type == "text":
+            instance.actual_instance = TextContentBlock.from_json(json_str)
+            return instance
+
+        # check if data type is `FileContentBlock`
+        if _data_type == "FileContentBlock":
+            instance.actual_instance = FileContentBlock.from_json(json_str)
+            return instance
+
+        # check if data type is `ImageContentBlock`
+        if _data_type == "ImageContentBlock":
+            instance.actual_instance = ImageContentBlock.from_json(json_str)
+            return instance
+
+        # check if data type is `TextContentBlock`
+        if _data_type == "TextContentBlock":
+            instance.actual_instance = TextContentBlock.from_json(json_str)
+            return instance
+
         # deserialize data into TextContentBlock
         try:
             instance.actual_instance = TextContentBlock.from_json(json_str)

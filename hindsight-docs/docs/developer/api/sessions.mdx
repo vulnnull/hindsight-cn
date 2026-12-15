@@ -1,0 +1,371 @@
+---
+sidebar_position: 4
+---
+
+# Live sessions
+
+A **live session** is one conversation that your client streams into a bank while it happens: a
+coding agent's run, a support chat, an assistant's day. Hindsight keeps every turn of it, so you can
+read it back and search it; saves it into memory every few turns; and, with `thoughts` on, follows it
+and sends **thoughts** back when memory holds something that helps the agent's next step.
+
+It turns retain and reflect into a three-way conversation: the user, your agent, and Hindsight
+following along.
+
+:::note
+Sessions are off by default: start the server with `HINDSIGHT_API_ENABLE_SESSIONS=true`. Without it every
+endpoint on this page answers 404.
+:::
+
+import Figure from '@site/src/components/Figure';
+import sessionsFigure from '@site/figures/sessions-lifecycle.json';
+
+<Figure doc={sessionsFigure} />
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+import CodeSnippet from '@site/src/components/CodeSnippet';
+
+{/* Import raw source files */}
+import sessionsPy from '!!raw-loader!@site/examples/api/sessions.py';
+import sessionsMjs from '!!raw-loader!@site/examples/api/sessions.mjs';
+import sessionsSh from '!!raw-loader!@site/examples/api/sessions.sh';
+import sessionsGo from '!!raw-loader!@site/examples/api/sessions.go';
+
+:::tip Prerequisites
+Make sure you've completed the [Quick Start](./quickstart) to install the client and start the server.
+:::
+
+## How it works
+
+Your client does one thing: after something happens, it sends the new messages.
+
+- **Append.** `POST /v1/default/banks/{bank_id}/sessions/{session_id}` with the messages since
+  your last append. The first append creates the session. Each message is stored as a **turn**,
+  numbered by `seq` (1, 2, 3, ...) in the session, tool outputs included. The response comes back in
+  milliseconds and carries any thoughts waiting for you.
+- **Follow.** With `thoughts` on, each **moment** (a user's request, or a batch of the agent's work,
+  closed when the agent says something or after 5 actions) is checked against memory in the
+  background. Your append never waits for it. A check runs one [reflect](./reflect) with `abstain`:
+  most moments end silently, and a thought is sent only when memory holds something the agent cannot
+  see and has not been told already.
+- **Save.** With `document` on, every few turns (`HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS`, 10 by
+  default; and every 600 turns of a turn that keeps going), and when the session goes idle, the new
+  turns are appended to the session's document, and memories are extracted from it like from any
+  [retained](./retain) document. Thoughts do not need the document: they read the bank's memories.
+  There is no "close": a session is idle once it has been quiet for a while (10 minutes by default),
+  so a client that finishes and a client that crashes mid-turn end the same way, with nothing lost.
+- **Read.** `GET .../sessions/{session_id}` returns the session: its counts, the request and files
+  the checks read, how its moments ended, and every thought with what the agent said it did with it.
+  `GET .../sessions/{session_id}/turns` reads its turns, and `GET .../sessions/search` finds turns
+  across the bank's sessions by their words. The control plane's **Sessions** view shows the same.
+
+### Safe to retry, any server
+
+The protocol is plain request and response, so any server instance can take any request, and every
+call is safe to repeat:
+
+- Each message carries **your own id**, unique in the session. An append that is retried after a lost
+  response stores nothing twice.
+- **Thoughts are delivered until you acknowledge them.** Send `acked_thought` = the `seq` of the last thought
+  you handed to your agent; the response carries only the thoughts after it.
+- Checks and saves are queued jobs. A server that dies in the middle of one leaves it to the next
+  worker, and a save that is retried writes the same turns once.
+
+## Sending messages
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-append" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-append" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-append" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-append" language="go" />
+</TabItem>
+</Tabs>
+
+Messages are in the OpenAI chat format most agents already keep, plus your own `id` per message
+(unknown keys are ignored, so you can send the messages you have as they are):
+
+| Message | Fields |
+|---|---|
+| Something said | `role` (`user`, `assistant`, `system`), `content` (a string, or a list of parts whose text parts are read) |
+| The assistant calling tools | `role: assistant`, `tool_calls`: `[{id, type: "function", function: {name, arguments}}]` (`arguments` a JSON string or object) |
+| What a tool returned | `role: tool`, `tool_call_id`, `content`, `is_error` |
+
+Any message can carry a `timestamp` (ISO 8601): when it was said, by your clock. Send it when you
+have it. Without it a turn is stamped when the server receives it, so a tool call sent in the same
+append as its output shows the tool as taking no time. A time later than the server's own is taken
+as the server's.
+
+Up to 500 messages per append. Two more fields of the append:
+
+- `state`: a snapshot of the work, said by no one: `{"files": [{"path", "added", "removed"}]}`, the
+  files a coding agent changed so far with lines added and removed (as `git diff --numstat` prints
+  them). Names and counts only, never code. Never saved into memory.
+- `turn_end: true`: the assistant finished its turn. Sent again with nothing new in between, it is
+  the same turn end.
+
+Hindsight recognizes tools by what their names say, whichever agent named them: an edit (`Edit`,
+`apply_patch`, `write_file`, `patch`), a command (`Bash`, `shell`, `terminal`), or anything else.
+
+### Session options
+
+Sent with an append (`session`), applied when the append creates the session; later appends that
+carry options update what they set. The four flags can also be changed later
+([below](#changing-a-sessions-flags)); unset, a new session takes the bank's `session_*`
+[config](../configuration#sessions).
+
+| Option | Meaning | Default |
+|---|---|---|
+| `document` | Save the conversation into its document, where memories are extracted (every `HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS` turn ends, and when idle) | `true` |
+| `thoughts` | Hindsight follows the session and may send thoughts back. Works without `document` | `false` |
+| `drop_saved_turns` | Delete the turns once they are saved into the document, for a client that only wants the memories | `false` |
+| `index_tool_output` | Make tool outputs searchable. Off, they are still stored and read back, only not searched | `true` |
+| `document_id` | The document it is saved into; fixed once the session exists | `session:<session_id>` |
+| `metadata` | Labels, copied onto the saved document. `harness` names the client (e.g. `claude-code`) and the Control Plane shows its logo | — |
+| `tags`, `context`, `strategy`, `observation_scopes` | Passed to the save's retain, as on [retain](./retain) | the bank's |
+
+## Getting thoughts back
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-thoughts" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-thoughts" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-thoughts" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-thoughts" language="go" />
+</TabItem>
+</Tabs>
+
+Every append answers with just two fields: `thoughts` (the thoughts after your `acked_thought`) and `checking`.
+A thought has its `seq` (its position among the session's thoughts: send it back as `acked_thought` once
+delivered), its `number` (its number in the bank: what your agent is shown and names), its `text`, and
+its `source`: the document it comes from and the sentence of that memory's source text closest to the
+thought (`quote`), so your agent can check it. What caused a thought and the memories it used are on
+the session ([below](#reading-a-session)).
+`checking` is `true` while a check is queued or running: another thought may still come, so a client
+at the end of a turn can poll a little longer.
+
+The rules for thoughts: Hindsight waits for the session to settle before checking (a plan and the
+command right after it are one moment), never sends a thought built only from memories an earlier
+thought of the session used, nor one resting on a memory built only from the session's own saved turns
+(the agent already has those), and judges the same moment once.
+
+Ask your agent to tell the user about every thought, in its reply, with one line naming it by its
+`number`: `**Thanks to Hindsight thought #12**, <what changed>` for a thought it used, and
+`Hindsight thought #12 — <what it said>; already had it: <how>` for one that was right but the
+agent already had, `...; all clear: <why>` for one that does not apply (memory checked the work and
+found nothing to change), and `...; outdated: <why>` when it is false or out of date. The older
+`no change:` and `wrong:` are read the same way. Hindsight reads these lines in the agent's messages as they stream in,
+records each thought's verdict and reason, and counts each thought once under its latest verdict, in
+the session's `verdicts` (`used`, `known`, `all_clear`, `outdated`).
+
+## Saving into memory
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-turn-end" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-turn-end" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-turn-end" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-turn-end" language="go" />
+</TabItem>
+</Tabs>
+
+What is saved into the document: what the user and the assistant said, and one short line per tool
+call (the tool and its main target, such as `Edit pay/rounding.py`). Tool output and `state`
+snapshots stay out of the document (the turns keep tool output). Each save appends the turns after
+the last saved one, so its memories are extracted from the new turns only.
+
+## Reading a session
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-get" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-get" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-get" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-get" language="go" />
+</TabItem>
+</Tabs>
+
+Besides its `settings` (`document`, `thoughts`, `drop_saved_turns`, `index_tool_output`, and how its
+saves are retained) and the counts of the list (`message_count`, `checked_count`, `thought_count`,
+`verdicts`, `turn_count`, `saved_turn_count`, `unsaved_turn_count`), a session has:
+
+- `request`: the user's latest request, as the checks read it.
+- `files`: the files the work changed so far, from your latest `state`.
+- `outcomes`: how its moments ended, by outcome: `thought` (sent), `silent` (nothing worth saying),
+  `repeat` (held back: already said, built only from memories an earlier thought used, or from this
+  session's own turns), `error`, `skipped: <why>` and `not checked: <why>`.
+- `thoughts`, oldest first: each thought's `seq`, `number`, `text`, `trigger` (what it answered:
+  `request` for a user's request, `work` for a batch of the agent's work), the `turn_seq` of the turn
+  that made the moment and the `from_seq` of its first turn, the `memory_ids` it used, its `source`,
+  when it was written (`created_at`) and first handed to your client (`delivered_at`), and the agent's
+  `feedback`: a `verdict` (`used`, `known`, `all_clear`, `outdated`) and the agent's own `reason`. Each
+  thought also has its `moment` (the request, or what the agent said in the batch it answered) and its
+  `trace`: the `question` reflect was asked and the `context` sent with it, the `steps` it took (`kind`,
+  `ms`, `detail`), the `memories` it read (`id`, `text`), its `answer`, the `quote_score`, and how long
+  reflect took (`reflect_ms`).
+- `recent_moments`, oldest first: the latest 200 moments (kept `HINDSIGHT_API_SESSION_RETENTION_DAYS`,
+  7 by default, like the session's turns and thoughts), each with when it ended (`at`), its `trigger`,
+  its `moment` and how many `steps` it holds, the turns it spans (`from_seq` to `turn_seq`: read them
+  to see what was happening), its `outcome`, how long it took (`ms`), the `thought_number` it sent, if
+  any, and for a `repeat` why it was held back (`repeat_reason`), the `thought` it would have said and
+  the thought it repeated (`repeat_of`).
+- `turns_since_save` and `save_every_turns`: how many ended turns are waiting, and how many make a
+  save (with `document` on).
+
+### Turns and why a thought came
+
+`GET .../sessions/{session_id}/turns` returns the session's turns in `seq` order, from `from_seq`
+(default 1) to `to_seq`, at most `limit` (default 100, at most 1000); `more` says turns follow. Each
+turn has its `seq`, your message `id`, when the server got it (`at`) and its `content`, typed by its
+`role`:
+
+| `role` | Also has |
+|---|---|
+| `user` | — |
+| `assistant` | `tool_calls`: `[{id, type, function: {name, arguments}}]` |
+| `tool` | `tool_call_id`, `is_error`; `content` is the tool's output |
+
+A moment and a thought carry the `turn_seq` of the turn that made the moment: read the turns around
+it to see what was happening. Turns a save deleted (`drop_saved_turns`) are not there.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-turns" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-turns" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-turns" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-turns" language="go" />
+</TabItem>
+</Tabs>
+
+## Searching sessions
+
+`GET .../sessions/search?q=...` finds the turns of the bank's sessions whose words match, best
+first: BM25 on the server's [text-search backend](../configuration), the same index code as
+memory recall. Text only, no embeddings. Filters: `session_ids` (repeat it), `start_date` and `end_date` (the
+turn's time), `role` (`user` or `assistant`). Each hit has its `session_id`, `seq`, `role`, `at`, a
+`snippet` (the words around the match) and a `score` (higher is better, within one search); `more`
+says more turns matched than `limit` (default 25, at most 100). Tool outputs are searched too,
+unless the session has `index_tool_output` off.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-search" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-search" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-search" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-search" language="go" />
+</TabItem>
+</Tabs>
+
+## Changing a session's flags
+
+`PATCH .../sessions/{session_id}` with any of `document`, `thoughts`, `drop_saved_turns` and
+`index_tool_output`; the ones left out stay. It returns the session's summary. Turning `document`
+on later saves the turns kept so far; `index_tool_output` applies to the turns that come after.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-update" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-update" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-update" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-update" language="go" />
+</TabItem>
+</Tabs>
+
+## Listing and deleting
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-list" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-list" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-list" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-list" language="go" />
+</TabItem>
+</Tabs>
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={sessionsPy} section="sessions-delete" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={sessionsMjs} section="sessions-delete" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={sessionsSh} section="sessions-delete" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={sessionsGo} section="sessions-delete" language="go" />
+</TabItem>
+</Tabs>
+
+## Access
+
+Sessions go through the same extension hooks as other bank reads and writes
+(`append_session`, `update_session`, `delete_session`; `list_sessions`, `get_session` (also
+for turns), `search_sessions`). A caller confined to a tag scope is refused (`403`): the checks search the
+whole bank, so the thoughts could carry memories outside the caller's tags.
+
+## Configuration
+
+| Variable | What it does | Default |
+|---|---|---|
+| `HINDSIGHT_API_SESSION_CHECK_QUIET_MS` | A moment is checked once the session has been quiet this long | `1000` |
+| `HINDSIGHT_API_SESSION_CHECK_MAX_WAIT_MS` | ...or at the latest this long after the moment appeared | `3000` |
+| `HINDSIGHT_API_SESSION_IDLE_MS` | A session quiet this long is idle: its turns not saved yet are saved | `600000` |
+| `HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS` | With `document` on, the conversation is saved once this many turns have ended since the last save | `10` |
+| `HINDSIGHT_API_SESSION_DOCUMENT`, `_THOUGHTS`, `_DROP_SAVED_TURNS`, `_INDEX_TOOL_OUTPUT` | A new session's flags when its first append does not set them; per bank as `session_document`, ... | `true`, `false`, `false`, `true` |
+
+The checks use reflect's [decision model](../configuration#decision-model) when one is set: most
+moments are then settled without an LLM call.
+
+The coding-agents plugin streams every Claude Code and Codex session into a live session (see
+[Coding Agents](/sdks/integrations/coding-agents)). Agents can also read sessions through the
+[MCP server](../mcp-server): `list_sessions`, `search_sessions` and `get_session`.

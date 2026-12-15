@@ -12,7 +12,6 @@ package hindsight
 
 import (
 	"encoding/json"
-	"gopkg.in/validator.v2"
 	"fmt"
 )
 
@@ -21,8 +20,6 @@ type ContentAnyOfInner struct {
 	FileContentBlock *FileContentBlock
 	ImageContentBlock *ImageContentBlock
 	TextContentBlock *TextContentBlock
-	// Raw holds a shape added on the server after this client was built.
-	Raw *json.RawMessage
 }
 
 // FileContentBlockAsContentAnyOfInner is a convenience function that returns FileContentBlock wrapped in ContentAnyOfInner
@@ -50,72 +47,86 @@ func TextContentBlockAsContentAnyOfInner(v *TextContentBlock) ContentAnyOfInner 
 // Unmarshal JSON data into one of the pointers in the struct
 func (dst *ContentAnyOfInner) UnmarshalJSON(data []byte) error {
 	var err error
-	match := 0
-	// try to unmarshal data into FileContentBlock
-	err = newStrictDecoder(data).Decode(&dst.FileContentBlock)
-	if err == nil {
-		jsonFileContentBlock, _ := json.Marshal(dst.FileContentBlock)
-		if string(jsonFileContentBlock) == "{}" { // empty struct
+	// use discriminator value to speed up the lookup
+	var jsonDict map[string]interface{}
+	err = newStrictDecoder(data).Decode(&jsonDict)
+	if err != nil {
+		return fmt.Errorf("failed to unmarshal JSON into map for the discriminator lookup")
+	}
+
+	// check if the discriminator value is 'file'
+	if jsonDict["type"] == "file" {
+		// try to unmarshal JSON data into FileContentBlock
+		err = json.Unmarshal(data, &dst.FileContentBlock)
+		if err == nil {
+			return nil // data stored in dst.FileContentBlock, return on the first match
+		} else {
 			dst.FileContentBlock = nil
-		} else {
-			if err = validator.Validate(dst.FileContentBlock); err != nil {
-				dst.FileContentBlock = nil
-			} else {
-				match++
-			}
+			return fmt.Errorf("failed to unmarshal ContentAnyOfInner as FileContentBlock: %s", err.Error())
 		}
-	} else {
-		dst.FileContentBlock = nil
 	}
 
-	// try to unmarshal data into ImageContentBlock
-	err = newStrictDecoder(data).Decode(&dst.ImageContentBlock)
-	if err == nil {
-		jsonImageContentBlock, _ := json.Marshal(dst.ImageContentBlock)
-		if string(jsonImageContentBlock) == "{}" { // empty struct
+	// check if the discriminator value is 'image'
+	if jsonDict["type"] == "image" {
+		// try to unmarshal JSON data into ImageContentBlock
+		err = json.Unmarshal(data, &dst.ImageContentBlock)
+		if err == nil {
+			return nil // data stored in dst.ImageContentBlock, return on the first match
+		} else {
 			dst.ImageContentBlock = nil
-		} else {
-			if err = validator.Validate(dst.ImageContentBlock); err != nil {
-				dst.ImageContentBlock = nil
-			} else {
-				match++
-			}
+			return fmt.Errorf("failed to unmarshal ContentAnyOfInner as ImageContentBlock: %s", err.Error())
 		}
-	} else {
-		dst.ImageContentBlock = nil
 	}
 
-	// try to unmarshal data into TextContentBlock
-	err = newStrictDecoder(data).Decode(&dst.TextContentBlock)
-	if err == nil {
-		jsonTextContentBlock, _ := json.Marshal(dst.TextContentBlock)
-		if string(jsonTextContentBlock) == "{}" { // empty struct
+	// check if the discriminator value is 'text'
+	if jsonDict["type"] == "text" {
+		// try to unmarshal JSON data into TextContentBlock
+		err = json.Unmarshal(data, &dst.TextContentBlock)
+		if err == nil {
+			return nil // data stored in dst.TextContentBlock, return on the first match
+		} else {
 			dst.TextContentBlock = nil
-		} else {
-			if err = validator.Validate(dst.TextContentBlock); err != nil {
-				dst.TextContentBlock = nil
-			} else {
-				match++
-			}
+			return fmt.Errorf("failed to unmarshal ContentAnyOfInner as TextContentBlock: %s", err.Error())
 		}
-	} else {
-		dst.TextContentBlock = nil
 	}
 
-	if match > 1 { // more than 1 match
-		// reset to nil
-		dst.FileContentBlock = nil
-		dst.ImageContentBlock = nil
-		dst.TextContentBlock = nil
-
-		return fmt.Errorf("data matches more than one schema in oneOf(ContentAnyOfInner)")
-	} else if match == 1 {
-		return nil // exactly one match
-	} else { // no match
-		raw := append(json.RawMessage(nil), data...)
-		dst.Raw = &raw
-		return nil
+	// check if the discriminator value is 'FileContentBlock'
+	if jsonDict["type"] == "FileContentBlock" {
+		// try to unmarshal JSON data into FileContentBlock
+		err = json.Unmarshal(data, &dst.FileContentBlock)
+		if err == nil {
+			return nil // data stored in dst.FileContentBlock, return on the first match
+		} else {
+			dst.FileContentBlock = nil
+			return fmt.Errorf("failed to unmarshal ContentAnyOfInner as FileContentBlock: %s", err.Error())
+		}
 	}
+
+	// check if the discriminator value is 'ImageContentBlock'
+	if jsonDict["type"] == "ImageContentBlock" {
+		// try to unmarshal JSON data into ImageContentBlock
+		err = json.Unmarshal(data, &dst.ImageContentBlock)
+		if err == nil {
+			return nil // data stored in dst.ImageContentBlock, return on the first match
+		} else {
+			dst.ImageContentBlock = nil
+			return fmt.Errorf("failed to unmarshal ContentAnyOfInner as ImageContentBlock: %s", err.Error())
+		}
+	}
+
+	// check if the discriminator value is 'TextContentBlock'
+	if jsonDict["type"] == "TextContentBlock" {
+		// try to unmarshal JSON data into TextContentBlock
+		err = json.Unmarshal(data, &dst.TextContentBlock)
+		if err == nil {
+			return nil // data stored in dst.TextContentBlock, return on the first match
+		} else {
+			dst.TextContentBlock = nil
+			return fmt.Errorf("failed to unmarshal ContentAnyOfInner as TextContentBlock: %s", err.Error())
+		}
+	}
+
+	return nil
 }
 
 // Marshal data from the first non-nil pointers in the struct to JSON
@@ -130,10 +141,6 @@ func (src ContentAnyOfInner) MarshalJSON() ([]byte, error) {
 
 	if src.TextContentBlock != nil {
 		return json.Marshal(&src.TextContentBlock)
-	}
-
-	if src.Raw != nil {
-		return *src.Raw, nil
 	}
 
 	return nil, nil // no data in oneOf schemas

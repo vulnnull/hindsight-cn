@@ -120,7 +120,7 @@ def test_populated_legacy_mental_models_converts_to_pgroonga(monkeypatch):
         },
     )
 
-    assert conn.table_checks == ["memory_units", "mental_models", "kb_passages"]
+    assert conn.table_checks == ["memory_units", "mental_models", "kb_passages", "session_turns"]
     assert conn.ddl == [
         "CREATE EXTENSION IF NOT EXISTS pgroonga CASCADE",
         "DROP INDEX IF EXISTS public.idx_mental_models_text_search",
@@ -144,7 +144,7 @@ def test_pgroonga_state_is_idempotent(monkeypatch):
         },
     )
 
-    assert conn.table_checks == ["memory_units", "mental_models", "kb_passages"]
+    assert conn.table_checks == ["memory_units", "mental_models", "kb_passages", "session_turns"]
     _assert_no_schema_changes(conn)
 
 
@@ -266,7 +266,7 @@ def test_store_owned_memories_drops_mental_models_bm25_index_and_reconciles_noth
         store_owned_memories=True,
     )
 
-    assert conn.table_checks == ["kb_passages"]
+    assert conn.table_checks == ["kb_passages", "session_turns"]
     assert conn.ddl == ["DROP INDEX IF EXISTS public.idx_mental_models_text_search"]
 
 
@@ -336,7 +336,7 @@ def test_kb_passages_as_migrated_is_left_alone_on_native(monkeypatch):
         extension="native",
     )
 
-    assert conn.table_checks == ["memory_units", "mental_models", "kb_passages"]
+    assert conn.table_checks == ["memory_units", "mental_models", "kb_passages", "session_turns"]
     _assert_no_schema_changes(conn)
 
 
@@ -425,7 +425,7 @@ def test_store_owned_memories_still_reconciles_kb_passages(monkeypatch):
         store_owned_memories=True,
     )
 
-    assert conn.table_checks == ["kb_passages"]
+    assert conn.table_checks == ["kb_passages", "session_turns"]
     assert conn.ddl[0] == "DROP INDEX IF EXISTS public.idx_mental_models_text_search"
     assert conn.ddl[-1].startswith(
         "CREATE INDEX IF NOT EXISTS idx_kb_passages_search ON public.kb_passages USING pgroonga"

@@ -26,7 +26,7 @@
 import { existsSync } from "node:fs";
 import { deriveBankIdOrSkip } from "./bank";
 import type { Config } from "./config";
-import { applyBankConfig, loadConfig } from "./config";
+import { applyBankConfig, loadConfig, isLive } from "./config";
 import { diag, diagFilePath, readHookEvent } from "./diag";
 import { describeError, log, setLogLevel } from "./log";
 import { startBackgroundSeed } from "./seed";
@@ -55,6 +55,7 @@ import {
 } from "./session-cache";
 import { appendJournalTurn, journalPath } from "./turn-journal";
 import { resolveRecallTags } from "./retain-stamp";
+import { notesKey, startSync } from "./live-entry";
 
 export interface HookEventFields {
   prompt?: string;
@@ -265,8 +266,10 @@ export async function buildHookOutput(args: {
   // Started HERE, alongside the auto-inject below, which it does not depend on, and bounded by
   // injectTimeoutMs. Run after reflect with no limit, it pushed the hook past the host's 30s
   // window, which then discarded the whole turn's output (#6167).
+  // A live session has no memory tools (see mcp-server.ts): no roster or tool guide to refresh.
+  const live = isLive(cfg, harness);
   const cadence = cfg.pageRefreshEveryTurns;
-  const stale = !cached.pages || (cadence > 0 && turns - cached.pages.atTurn >= cadence);
+  const stale = !live && (!cached.pages || (cadence > 0 && turns - cached.pages.atTurn >= cadence));
   const rosterT0 = Date.now();
   const roster = stale
     ? client
@@ -426,7 +429,7 @@ export async function buildHookOutput(args: {
   // hindsight_search_pages when a question warrants it — an unprompted injection on
   // every turn (even a plain "yes") read as phantom research. The roster below keeps the tool
   // and the page names in front of the agent.
-  if (cadence > 0 && turns % cadence === 0 && !(turns === 1 && args.preambleOnFirstTurn)) {
+  if (!live && cadence > 0 && turns % cadence === 0 && !(turns === 1 && args.preambleOnFirstTurn)) {
     // The full guide goes out once per session: in the turn-1 preamble on plugin hosts, else in the
     // FIRST refresh — hook hosts' copy, since some never show SessionStart text to the model. Later
     // refreshes are one line: re-sending ~5 KB the model already has was 90% of each block (#6597).
@@ -520,6 +523,23 @@ export async function runHook(
     log.debug(spec.harness, "hook skipped: bank disabled via banks override", { bank: bankId });
     return;
   }
+  // The live session on a session: the request goes to the session at once, so its heads-up
+  // check starts while the agent reads its first files rather than at its first tool call; and a
+  // note still waiting (written after the last tool call of the previous turn) goes out with it.
+  let liveNotes: string | undefined;
+  // Not on Claude Code's `source: "poll_event"` prompt (Code Mode firing the hook again when
+  // background code settles, with the code's output as `prompt`): syncing it stored command output
+  // as something the user said.
+  if (isLive(cfg, spec.harness) && sessionId && ev.source !== "poll_event") {
+    const transcriptPath = (ev as { transcript_path?: unknown }).transcript_path;
+    startSync(spec.harness, {
+      session_id: sessionId,
+      transcript_path: typeof transcriptPath === "string" ? transcriptPath : undefined,
+      cwd,
+      prompt,
+    });
+    liveNotes = takePendingContext(notesKey(spec.harness), sessionId);
+  }
   const client = makeClient({
     apiUrl: cfg.apiUrl,
     apiToken: cfg.apiToken,
@@ -562,7 +582,7 @@ export async function runHook(
   if (cfg.autoSeed !== false && client.pagesSupported !== false && output.pages.length === 0) {
     startBackgroundSeed(cwd, { limit: cfg.seedLimit, harness: spec.harness });
   }
-  let context = output.context;
+  let context = [liveNotes, output.context].filter(Boolean).join("\n\n") || undefined;
   if (context && spec.toolHook && sessionId) {
     stashPendingContext(spec.harness, sessionId, context);
     context = undefined;

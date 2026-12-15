@@ -51,7 +51,7 @@ def _search_vector_sql(text_sql: str) -> str | None:
 def kb_search_vector_sql(config: HindsightConfig | StaticConfigProxy, text_sql: str) -> str | None:
     """What a passage's ``search_vector`` is written as on ``config``'s text-search backend, or None
     where nothing is written: pg_textsearch and pgroonga index ``text`` itself, and pg_search's column
-    is generated (``migrations._add_kb_passages_search_column``). Native stays the plain ``simple``
+    is generated (``migrations._add_single_text_search_column``). Native stays the plain ``simple``
     words it always was; vchord tokenizes as the memory tables do. ``hindsight-admin
     repair-knowledge-bank`` fills a rebuilt column with it too."""
     if config.text_search_extension == "native":
@@ -1142,22 +1142,12 @@ class PostgresKnowledgeStore(KnowledgeStore):
             # the bank. Each df stops at _DF_CAP matches, so the GIN count of a common word stays bounded.
             # This was worked out in Python between two statements; here it is part of the search's own.
             params.append(query_text)
-            ctes += [
-                f"n AS (SELECT coalesce(sum(passage_count), 0)::float8 AS n FROM {docs} WHERE bank_id = $2)",
-                f"""df AS (
-                    SELECT w.w, df.df
-                    FROM (SELECT DISTINCT unnest(tsvector_to_array(to_tsvector('simple', ${len(params)}))) AS w) w,
-                      LATERAL (SELECT count(*)::float8 AS df FROM (
-                               SELECT 1 FROM {passages} x
-                               WHERE x.bank_id = $2 AND x.search_vector @@ to_tsquery('simple', quote_literal(w.w))
-                               LIMIT {_DF_CAP}) m) df
-                    WHERE df.df > 0)""",
-                "idf AS (SELECT df.w, ln(1 + greatest(n.n - df.df, 0) / (df.df + 0.5) + 0.5 / (df.df + 0.5)) AS idf"
-                " FROM df, n)",
-                f"terms AS (SELECT w, idf FROM idf WHERE idf >= least({KEYWORD_IDF_SHARE} * (SELECT max(idf) FROM idf), "
-                f"{KEYWORD_IDF_FLOOR}))",
-                "tq AS (SELECT to_tsquery('simple', string_agg(quote_literal(w), ' | ')) AS q FROM terms)",
-            ]
+            ctes += idf_term_ctes(
+                table=passages,
+                bank_param="$2",
+                query_param=f"${len(params)}",
+                n_sql=f"SELECT coalesce(sum(passage_count), 0)::float8 FROM {docs} WHERE bank_id = $2",
+            )
 
         def nearest(table: str) -> str:
             roles = f" AND {CANDIDATE_ROLES_SQL.replace('role', 'x.role')}" if table == "kb_passage_vectors" else ""
@@ -1514,6 +1504,30 @@ EXPAND_DOCUMENTS = 3
 EXPAND_PASSAGES_CAP = 3000
 #: Where a query word's document frequency stops being counted (see the IDF in ``search``).
 _DF_CAP = 50_000
+
+
+def idf_term_ctes(*, table: str, bank_param: str, query_param: str, n_sql: str) -> list[str]:
+    """The CTEs that weight a query's plain words by their BM25 IDF in one bank (see the comment in
+    ``PostgresKnowledgeStore.search``): ``n`` (rows in the bank, from ``n_sql``), ``df``, ``idf``,
+    ``terms`` (the words rare enough to take part, with their IDF) and ``tq`` (them as one OR tsquery,
+    NULL when none is). ``table`` has ``bank_id`` and a 'simple' ``search_vector``. Shared by the
+    knowledge passages and the session turns (engine/sessions/turns.py)."""
+    return [
+        f"n AS (SELECT ({n_sql}) AS n)",
+        f"""df AS (
+            SELECT w.w, df.df
+            FROM (SELECT DISTINCT unnest(tsvector_to_array(to_tsvector('simple', {query_param})))) AS w(w),
+              LATERAL (SELECT count(*)::float8 AS df FROM (
+                       SELECT 1 FROM {table} x
+                       WHERE x.bank_id = {bank_param} AND x.search_vector @@ to_tsquery('simple', quote_literal(w.w))
+                       LIMIT {_DF_CAP}) m) df
+            WHERE df.df > 0)""",
+        "idf AS (SELECT df.w, ln(1 + greatest(n.n - df.df, 0) / (df.df + 0.5) + 0.5 / (df.df + 0.5)) AS idf"
+        " FROM df, n)",
+        f"terms AS (SELECT w, idf FROM idf WHERE idf >= least({KEYWORD_IDF_SHARE} * (SELECT max(idf) FROM idf), "
+        f"{KEYWORD_IDF_FLOOR}))",
+        "tq AS (SELECT to_tsquery('simple', string_agg(quote_literal(w), ' | ')) AS q FROM terms)",
+    ]
 
 
 def fuse_keyword(dense: list[float], keyword: list[float], weight: float, has_text: list[bool]) -> list[float]:

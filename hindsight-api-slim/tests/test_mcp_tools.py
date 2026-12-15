@@ -489,7 +489,7 @@ class TestMentalModelToolRegistration:
         assert "create_page" in tools
         assert "delete_page_node" in tools
         assert "search_mental_models" in tools
-        assert len(tools) == 50
+        assert len(tools) == 53
 
     def test_all_tools_have_nonempty_descriptions(self):
         """Every registered tool must expose a non-empty description.

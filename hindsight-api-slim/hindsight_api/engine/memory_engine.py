@@ -3453,30 +3453,33 @@ class MemoryEngine(MemoryEngineInterface):
             else:
                 reflect_base_url = ""
 
-        _reflect_base_llm = LLMConfig(
-            provider=reflect_provider,
-            api_key=reflect_api_key,
-            base_url=reflect_base_url,
-            model=reflect_model,
-            reasoning_effort=config.reflect_llm_reasoning_effort or config.llm_reasoning_effort,
-            extra_body=config.reflect_llm_extra_body or config.llm_extra_body,
-            default_headers=config.llm_default_headers,
-            cache_affinity=config.reflect_llm_cache_affinity or config.llm_cache_affinity,
-            ollama_num_ctx=config.llm_ollama_num_ctx,
-            litellmrouter_config=config.reflect_llm_litellmrouter_config or config.llm_litellmrouter_config,
-            bedrock_service_tier=config.llm_bedrock_service_tier,
-            structured_output_in_prompt=config.llm_structured_output_in_prompt,
-            gemini_service_tier=config.llm_gemini_service_tier,
-            groq_service_tier=config.llm_groq_service_tier,
-            openai_service_tier=config.llm_openai_service_tier,
-            gemini_safety_settings=_llm_gemini_safety_settings,
-            prompt_cache_enabled=config.llm_prompt_cache_enabled,
-            codex_home=config.llm_codex_home,
-            vertexai_project_id=config.llm_vertexai_project_id,
-            vertexai_region=config.llm_vertexai_region,
-            vertexai_service_account_key=config.llm_vertexai_service_account_key,
-            **reflect_call_defaults.as_kwargs(),
-        )
+        def _reflect_llm(model: str, extra_body: dict[str, Any] | None) -> LLMConfig:
+            return LLMConfig(
+                provider=reflect_provider,
+                api_key=reflect_api_key,
+                base_url=reflect_base_url,
+                model=model,
+                reasoning_effort=config.reflect_llm_reasoning_effort or config.llm_reasoning_effort,
+                extra_body=extra_body,
+                default_headers=config.llm_default_headers,
+                cache_affinity=config.reflect_llm_cache_affinity or config.llm_cache_affinity,
+                ollama_num_ctx=config.llm_ollama_num_ctx,
+                litellmrouter_config=config.reflect_llm_litellmrouter_config or config.llm_litellmrouter_config,
+                bedrock_service_tier=config.llm_bedrock_service_tier,
+                structured_output_in_prompt=config.llm_structured_output_in_prompt,
+                gemini_service_tier=config.llm_gemini_service_tier,
+                groq_service_tier=config.llm_groq_service_tier,
+                openai_service_tier=config.llm_openai_service_tier,
+                gemini_safety_settings=_llm_gemini_safety_settings,
+                prompt_cache_enabled=config.llm_prompt_cache_enabled,
+                codex_home=config.llm_codex_home,
+                vertexai_project_id=config.llm_vertexai_project_id,
+                vertexai_region=config.llm_vertexai_region,
+                vertexai_service_account_key=config.llm_vertexai_service_account_key,
+                **reflect_call_defaults.as_kwargs(),
+            )
+
+        _reflect_base_llm = _reflect_llm(reflect_model, config.reflect_llm_extra_body or config.llm_extra_body)
         self._reflect_llm_config = _build_llm(_reflect_base_llm, config, "reflect_", reflect_call_defaults)
         self._reflect_llm_config_at_init = self._reflect_llm_config
 
@@ -3627,6 +3630,12 @@ class MemoryEngine(MemoryEngineInterface):
                 pool_getter=lambda: self._backend,
                 schema_getter=get_current_schema,
             )
+
+        # Live conversations a client streams in, and the memory watcher that follows them. Imported
+        # here: at module level it closes an import cycle through hindsight_api.extensions.
+        from .sessions import SessionService
+
+        self.sessions = SessionService(self)
 
         # Audit logger for feature usage tracking
         config = get_config()
@@ -5428,6 +5437,8 @@ class MemoryEngine(MemoryEngineInterface):
                     await run_ingest_task(self, task_dict)
                 elif task_type == "webhook_delivery":
                     await self._handle_webhook_delivery(task_dict)
+                elif task_type == "session_sync":
+                    await self.sessions.run_sync(task_dict)
                 else:
                     logger.error(f"Unknown task type: {task_type}")
                     # Don't retry unknown task types
@@ -13011,6 +13022,10 @@ class MemoryEngine(MemoryEngineInterface):
                 else [f"{prefix}documents/", f"{prefix}attachments/", f"{prefix}files/"],
             )
 
+        # The sessions' turns, in a store of their own (the Postgres one's rows went with the bank row).
+        if delete_bank_profile and not fact_type:
+            await self.sessions.turns.bank_deleted(bank_id)
+
         # A store that keeps memories outside SQL was not touched by the deletes above (its
         # purge_bank_rows / delete_bank_memories_of_type leave its memories alone), so it must be
         # told to drop the bank's memories here, or they are orphaned. Runs after the
@@ -16596,15 +16611,15 @@ class MemoryEngine(MemoryEngineInterface):
             return None
         return model
 
-    async def _prune_reflect_evidence(self, query: str, texts: list[str]) -> list[bool]:
-        """Keep flags for the first retrieval of a decision-orchestrated reflect."""
+    async def _prune_reflect_evidence(self, query: str, texts: list[str]) -> list[float]:
+        """Rank scores for the first retrieval of a decision-orchestrated reflect: higher ranks
+        first, and 0.0 for a candidate the decision model cut."""
         model = self._reflect_decision_model()
         assert model is not None  # only wired when a decision model is configured
         # The recall cut keeps at most 12; a reflect answer can need more (a count over seven
         # customers is seven facts plus the observations about them). The floor guards the
         # cut's coarse levels: on that count it kept five.
-        scores = await model.rank(query, texts, prune=True, shortlist=25, min_keep=15)
-        return [score > 0.0 for score in scores]
+        return await model.rank(query, texts, prune=True, shortlist=25, min_keep=15)
 
     def _llm_for_reflect_operation(self, operation_label: str) -> "LLMConfig | MultiLLMProvider":
         """Pick the LLM for a reflect-pipeline run: interactive, or background refresh.
@@ -16645,6 +16660,7 @@ class MemoryEngine(MemoryEngineInterface):
         created_after: datetime | None = None,
         created_before: datetime | None = None,
         answer_as_document: bool = False,
+        abstain: bool = False,
         _skip_span: bool = False,
         _operation_label: str = "reflect",
     ) -> ReflectResult:
@@ -16857,6 +16873,11 @@ class MemoryEngine(MemoryEngineInterface):
         reflect_source_facts_max_tokens = config_dict.get(
             "reflect_source_facts_max_tokens", DEFAULT_REFLECT_SOURCE_FACTS_MAX_TOKENS
         )
+        if abstain and reflect_source_facts_max_tokens == -1:
+            # An abstain answer reads the source text under the memory it picked (see the agent's
+            # _answer_picked), reached through the observation's source fact ids — which recall
+            # attaches only when source facts are on. A small budget: the ids are what is needed.
+            reflect_source_facts_max_tokens = 1000
 
         # Reflect options an operator can default per bank: caller arg (the reflect
         # request) → bank reflect_default_options →
@@ -17084,6 +17105,8 @@ class MemoryEngine(MemoryEngineInterface):
                             tool_token_limits=tool_token_limits,
                             evidence_is_sufficient_fn=decision_model.evidence_is_sufficient if decision_model else None,
                             prune_evidence_fn=self._prune_reflect_evidence if decision_model else None,
+                            abstain=abstain,
+                            pick_evidence_fn=decision_model.pick_answering if decision_model and abstain else None,
                             reflect_id=reflect_id,
                             tz=bank_timezone(resolved_reflect_config),
                         )
@@ -17134,7 +17157,9 @@ class MemoryEngine(MemoryEngineInterface):
 
             # Convert agent LLM trace to LLMCallTrace objects
             llm_trace_result = [
-                LLMCallTrace(scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms)
+                LLMCallTrace(
+                    scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms, detail=lc.detail
+                )
                 for lc in agent_result.llm_trace
             ]
 
@@ -17157,7 +17182,9 @@ class MemoryEngine(MemoryEngineInterface):
                 "directives": [],
             }
             seen_memory_ids: set[str] = set()
-            for tc in agent_result.tool_trace:
+            # An abstained answer used nothing: what was retrieved did not answer the request.
+            answered_from = [] if agent_result.abstained else agent_result.tool_trace
+            for tc in answered_from:
                 if tc.tool in ("recall", "expand"):
                     for memory in returned_memories(tc.tool, tc.output):
                         # Only include memories that the agent declared as used (or all if none specified)
@@ -17209,7 +17236,7 @@ class MemoryEngine(MemoryEngineInterface):
                 for read_model in trace_call.output.get("mental_models", [])
                 if read_model.get("id")
             }
-            for tc in agent_result.tool_trace:
+            for tc in answered_from:
                 if tc.tool == "get_mental_model":
                     # Single model lookup (with full details)
                     if tc.output.get("found") and "model" in tc.output:
@@ -17290,6 +17317,7 @@ class MemoryEngine(MemoryEngineInterface):
             # Return response (compatible with existing API)
             result = ReflectResult(
                 text=agent_result.text,
+                abstained=agent_result.abstained,
                 document=agent_result.document,
                 based_on=based_on,
                 structured_output=agent_result.structured_output,

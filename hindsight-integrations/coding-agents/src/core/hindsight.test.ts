@@ -669,8 +669,13 @@ describe("every client-building entrypoint forwards observationScopes and apiHea
     });
   }
 
+  /** Clients that never retain: the session client only appends, and the session's own scopes
+   *  ride in its options (sessionOptions in core/session-sync.ts). */
+  const NO_RETAIN = ["core/live-entry.ts"];
+
   it("has no module that builds a client without passing cfg.observationScopes", () => {
     const dropped = sourceFiles(SRC).filter((rel) => {
+      if (NO_RETAIN.includes(rel)) return false;
       const src = readFileSync(join(SRC, rel), "utf8");
       // `makeClient({` is the hook/session-start seam: the ClientOpts are built there even though
       // the constructor call itself is the injected default further up the file.
@@ -698,8 +703,9 @@ describe("every client-building entrypoint forwards observationScopes and apiHea
   it("has no client construction without the configured apiHeaders", () => {
     const dropped = sourceFiles(SRC).filter((rel) => {
       const src = readFileSync(join(SRC, rel), "utf8");
-      // A call opens its options on the same line; the doc comments that name it write `({...})`.
-      const builds = (src.match(/(new HindsightClient|makeClient)\(\{\n/g) ?? []).length;
+      // A call's options start after whitespace (a newline, or a space on one line); the doc
+      // comments that name it write `({...})`. Matching only a newline missed a one-line call.
+      const builds = (src.match(/(new HindsightClient|makeClient)\(\{\s/g) ?? []).length;
       return builds > 0 && (src.match(/headers: cfg\.apiHeaders/g) ?? []).length < builds;
     });
     expect(dropped).toEqual([]);

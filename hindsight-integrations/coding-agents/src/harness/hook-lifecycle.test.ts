@@ -55,6 +55,17 @@ describe("HOOK_HARNESSES lifecycle contract", () => {
    * Asserted over the whole family rather than for Dcode alone: the next harness to surface this
    * field is by definition the one with no test of its own.
    */
+  it("hands Codex's Stop reply to the live session only, never to the write-back", () => {
+    const parsed = HOOK_HARNESSES.codex.retain.parse({
+      session_id: "s",
+      transcript_path: "/t",
+      cwd: "/c",
+      last_assistant_message: "done",
+    });
+    expect(parsed.lastAssistantMessage).toBeUndefined();
+    expect(parsed.reply).toBe("done");
+  });
+
   it("makes every harness that reads a Stop-event reply declare how to decode it", () => {
     const probe = {
       session_id: "s",
