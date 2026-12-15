@@ -86,6 +86,10 @@ helm install hindsight ./helm/hindsight -n hindsight --create-namespace -f value
 | `postgresql.external.port` | External PostgreSQL port | `5432` |
 | `postgresql.external.database` | Database name | `hindsight` |
 | `postgresql.external.username` | Database username | `hindsight` |
+| `postgresql.external.existingSecret` | Secret to read the database password from (api and worker) | chart Secret, or `existingSecret` |
+| `postgresql.external.existingSecretPasswordKey` | Key of the password in that Secret | `postgres-password` |
+| `api.extraEnv` | Extra env entries for the api container (Kubernetes `EnvVar` list, supports `valueFrom`) | `[]` |
+| `worker.extraEnv` | Extra env entries for the worker container (not inherited from `api.extraEnv`) | `[]` |
 | `ingress.enabled` | Enable ingress | `false` |
 | `gatewayApi.enabled` | Create a Gateway API `HTTPRoute` (needs `gatewayApi.parentRefs`) | `false` |
 | `revisionHistoryLimit` | Old revisions kept per Deployment/StatefulSet; each component (`api`, `controlPlane`, `worker`, `tei.embedding`, `tei.reranker`, `postgresql`) can override it with its own `revisionHistoryLimit` | unset (Kubernetes default `10`) |
@@ -127,6 +131,32 @@ postgresql:
     username: "hindsight"
     password: "your-password"
 ```
+
+### Credentials from separate Secrets
+
+The database password and other credentials (like the tenant API key) can come
+from different Secrets, each with its own name and key. Leave `existingSecret`
+unset so nothing else is loaded from a Secret:
+
+```yaml
+postgresql:
+  enabled: false
+  external:
+    host: "my-postgres.example.com"
+    existingSecret: hindsight-db            # Secret with the DB password
+    existingSecretPasswordKey: password     # its key (default: postgres-password)
+
+api:
+  extraEnv:
+    - name: HINDSIGHT_API_TENANT_API_KEY
+      valueFrom:
+        secretKeyRef:
+          name: hindsight-tenant-api-key
+          key: api-key
+```
+
+`extraEnv` entries are added as-is after the other env vars. The worker does
+not inherit `api.extraEnv`; set `worker.extraEnv` when it needs the same values.
 
 ### Sidecars and Init Containers
 

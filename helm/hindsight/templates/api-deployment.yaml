@@ -69,8 +69,8 @@ spec:
         - name: POSTGRES_PASSWORD
           valueFrom:
             secretKeyRef:
-              name: {{ include "hindsight.secretName" . }}
-              key: postgres-password
+              name: {{ .Values.postgresql.external.existingSecret | default (include "hindsight.secretName" .) }}
+              key: {{ .Values.postgresql.external.existingSecretPasswordKey | default "postgres-password" }}
         {{- end }}
         - name: HINDSIGHT_API_DATABASE_URL
           value: {{ include "hindsight.databaseUrl" . | quote }}
@@ -107,6 +107,9 @@ spec:
               name: {{ include "hindsight.secretName" $ }}
               key: {{ $key }}
         {{- end }}
+        {{- end }}
+        {{- with .Values.api.extraEnv }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
         {{- with .Values.api.startupProbe }}
         startupProbe:

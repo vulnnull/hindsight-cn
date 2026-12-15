@@ -1708,6 +1708,25 @@ jobs:
         done
         grep -q 'topologyKey: topology.kubernetes.io/zone' <<<"$out"
 
+    - name: Render DB password and tenant API key from separate Secrets
+      run: |
+        # Default external DB: password from the chart Secret, key postgres-password.
+        out=$(helm template rel helm/hindsight --set postgresql.enabled=false -s templates/api-deployment.yaml)
+        grep -A4 'name: POSTGRES_PASSWORD' <<<"$out" | grep -q 'key: postgres-password'
+        out=$(helm template rel helm/hindsight --set postgresql.enabled=false --set worker.enabled=true \
+          --set postgresql.external.existingSecret=db-secret --set postgresql.external.existingSecretPasswordKey=db-pass \
+          --set-json 'api.extraEnv=[{"name":"HINDSIGHT_API_TENANT_API_KEY","valueFrom":{"secretKeyRef":{"name":"tenant-secret","key":"api-key"}}}]' \
+          --set-json 'worker.extraEnv=[{"name":"WORKER_EXTRA","value":"1"}]' \
+          -s templates/api-deployment.yaml -s templates/worker-statefulset.yaml)
+        echo "$out"
+        if grep -q envFrom <<<"$out"; then exit 1; fi
+        test "$(grep -c 'name: db-secret' <<<"$out")" = 2
+        test "$(grep -c 'key: db-pass' <<<"$out")" = 2
+        # The password is defined before the URL that references it.
+        grep -A8 'name: POSTGRES_PASSWORD' <<<"$out" | grep -q 'HINDSIGHT_API_DATABASE_URL'
+        grep -A4 'name: HINDSIGHT_API_TENANT_API_KEY' <<<"$out" | grep -q 'name: tenant-secret'
+        grep -q 'name: WORKER_EXTRA' <<<"$out"
+
   test-standalone-start-script:
     needs: [detect-changes]
     if: >-
