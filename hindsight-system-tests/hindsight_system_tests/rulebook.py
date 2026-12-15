@@ -209,6 +209,14 @@ class RuleBuilder:
     def returns_text(self, text: str) -> LLMStub:
         return self._register(lambda _request: _assistant_message(text))
 
+    def answers_text_with(self, build: Callable[[ChatRequest], str]) -> LLMStub:
+        """Compute the prose reply from the request, as ``answers_with`` does for JSON.
+
+        For a story where two runs of the same step must say different things, and
+        only something about the call itself tells them apart.
+        """
+        return self._register(lambda request: _assistant_message(build(request)))
+
     def answers_with(self, build: Callable[[ChatRequest], BaseModel]) -> LLMStub:
         """Compute the reply from the request that triggered it.
 

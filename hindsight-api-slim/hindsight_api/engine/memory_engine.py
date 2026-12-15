@@ -5268,9 +5268,10 @@ class MemoryEngine(MemoryEngineInterface):
             # row except the prose error_message (#3274).
             await self._write_refresh_failure_metadata(task_dict.get("operation_id"), e)
             raise
-        except (OperationCancelledError, ProviderRateLimitResetError):
-            # Not a failed refresh: the caller went away, or the provider said when its
-            # quota reopens and the worker parks the operation until then. Neither
+        except (OperationCancelledError, ProviderRateLimitResetError, DeferOperation):
+            # Not a failed refresh: the caller went away, the provider said when its
+            # quota reopens and the worker parks the operation until then, or the page
+            # changed under the refresh and it reruns on the new content (#7454). Neither
             # records an outcome or history, exactly like the deferral above — and
             # neither may pause automatic refresh (#5394).
             raise
@@ -20220,6 +20221,9 @@ class MemoryEngine(MemoryEngineInterface):
                 the watermark are left untouched, so a retry reads the same window
                 again, and the reason is recorded on the operation and in the model's
                 history.
+            DeferOperation: The page was cleared or edited while the refresh ran
+                (#7454). Nothing was written; the worker reruns the refresh on the
+                page as it is now. Not a failure, so nothing records one.
         """
         await self._authenticate_tenant(request_context)
 
@@ -20355,6 +20359,7 @@ class MemoryEngine(MemoryEngineInterface):
                     # there is, so it counts. Left unstamped, a full_refresh_cron on a
                     # quiet scope would come due again on every scheduler tick.
                     full_refresh_completed=run.effective_mode == "full",
+                    refresh_baseline=run.current_content,
                     request_context=request_context,
                 )
 
@@ -20392,6 +20397,7 @@ class MemoryEngine(MemoryEngineInterface):
                     # and stamping the query of a run that wrote nothing makes the
                     # retry after a failed full refresh (source_query changed) run as
                     # a delta against the old query's document (#4579).
+                    refresh_baseline=run.current_content,
                     request_context=request_context,
                 )
                 # ``refresh_skipped`` above is only readable until the next refresh
@@ -20490,6 +20496,7 @@ class MemoryEngine(MemoryEngineInterface):
                 refresh_completed=True,
                 full_refresh_completed=run.effective_mode == "full",
                 structured_content=(run.final_structured.model_dump() if run.final_structured is not None else None),
+                refresh_baseline=run.current_content,
                 request_context=request_context,
             )
 
@@ -20606,6 +20613,7 @@ class MemoryEngine(MemoryEngineInterface):
         refresh_completed: bool = False,
         full_refresh_completed: bool = False,
         structured_content: dict[str, Any] | None = None,
+        refresh_baseline: str | None = None,
         conn: Any | None = None,
         request_context: "RequestContext",
     ) -> dict[str, Any] | None:
@@ -20635,6 +20643,12 @@ class MemoryEngine(MemoryEngineInterface):
             full_refresh_completed: True when that completed refresh ran in full mode;
                 also stamps ``last_full_refreshed_at``, the clock ``full_refresh_cron``
                 comes due against.
+            refresh_baseline: Set by a refresh only: the stripped content it read when
+                it started. The write goes through only if the stored content is still
+                that text. Otherwise the page was cleared or edited while the refresh
+                ran, nothing is written, and ``DeferOperation`` makes the worker rerun
+                the refresh on the new content (#7454). Manual edits leave it None and
+                always write.
             conn: Run on this connection instead of acquiring one, so the write joins
                 the caller's open transaction and rolls back with it. Used by the
                 pages patch, where the backing model and its node row have to
@@ -20712,7 +20726,21 @@ class MemoryEngine(MemoryEngineInterface):
         new_embedding_vec: list[float] | None = None
         current_row: Any = None
         document_changed = name is not None or content is not None
-        if document_changed:
+
+        # A refresh spends its LLM call on the content it read at the start. If the page
+        # was cleared or edited meanwhile, writing now would bring the old text back, or
+        # stamp its watermark or failure on the newer version (#7454). So a refresh's
+        # write is a compare-and-set on that content: on a mismatch it writes nothing and
+        # the worker reruns it from the page as it is now. Compared in Python, not in the
+        # UPDATE's WHERE, because Oracle cannot compare a CLOB there.
+        def _refuse_if_moved(row: Any) -> None:
+            if refresh_baseline is not None and (row["content"] or "").strip() != refresh_baseline:
+                raise DeferOperation(
+                    exec_date=datetime.now(UTC),
+                    reason=f"mental model {mental_model_id} changed while its refresh ran; rerunning on the new content",
+                )
+
+        if document_changed or refresh_baseline is not None:
             async with use_or_acquire(backend, conn) as read_conn:
                 current_row = await read_conn.fetchrow(
                     f"SELECT name, content FROM {fq_table('mental_models')} WHERE bank_id = $1 AND id = $2",
@@ -20721,7 +20749,13 @@ class MemoryEngine(MemoryEngineInterface):
                 )
             if current_row is None:
                 return None
+            # Refresh writes that carry no content (preserve, failure) rely on this unlocked
+            # read, which leaves a millisecond window before their UPDATE; taking the row lock
+            # for them too would close it. The content write re-checks under the row lock it
+            # already takes below.
+            _refuse_if_moved(current_row)
 
+        if document_changed:
             new_embedding_vec = await self._mental_model_embedding_vector(
                 bank_id,
                 name if name is not None else (current_row["name"] or ""),
@@ -20755,6 +20789,7 @@ class MemoryEngine(MemoryEngineInterface):
                 )
                 if locked_row is None:
                     return None
+                _refuse_if_moved(locked_row)
                 if trigger is not None:
                     trigger = self._merge_trigger(trigger, base=self._stored_trigger(locked_row["trigger"]))
                     trigger = _scope_mental_model_trigger(trigger, tag_scope)
