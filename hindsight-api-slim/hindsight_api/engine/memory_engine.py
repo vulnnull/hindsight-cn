@@ -5315,9 +5315,6 @@ class MemoryEngine(MemoryEngineInterface):
                 outcome="refresh_failed_error",
                 failure_reason="unexpected_error",
                 error_message=f"{type(e).__name__}: {e}",
-                # A provider that is down or rate-limited will answer later; only a
-                # failure that would repeat on the same prompt pauses (#5394).
-                pause_automatic=not is_transient_remote_error(e),
             )
             raise
         if refreshed is None:
@@ -5594,8 +5591,10 @@ class MemoryEngine(MemoryEngineInterface):
                     # invalid embedding dimensions, etc.) will not succeed by rerunning
                     # the same payload. Retrying just burns worker capacity.
                     logger.error(f"Not retrying task {task_type} (deterministic failure): {type(e).__name__}")
-                    if task_type == "refresh_mental_model" and operation_id:
-                        await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
+                    if task_type == "refresh_mental_model":
+                        await self._pause_automatic_refresh_after_final_failure(task_dict, e)
+                        if operation_id:
+                            await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
                     if task_type == "consolidation" and operation_id:
                         await self._fire_consolidation_webhook(
                             bank_id=task_dict.get("bank_id", ""),
@@ -5671,10 +5670,12 @@ class MemoryEngine(MemoryEngineInterface):
                             message=error_message,
                         )
                     # The last attempt: the poller fails the operation on this raise, so
-                    # a refresh reports its failure now. Earlier attempts report nothing,
-                    # since the refresh may still succeed.
-                    if task_type == "refresh_mental_model" and operation_id:
-                        await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
+                    # a refresh reports its failure, and pauses, now. Earlier attempts do
+                    # neither, since the refresh may still succeed (#7456).
+                    if task_type == "refresh_mental_model":
+                        await self._pause_automatic_refresh_after_final_failure(task_dict, e)
+                        if operation_id:
+                            await self._fire_mental_model_refresh_failed_webhook(task_dict, e, error_message, schema)
                     raise
 
     async def on_task_wall_timeout(
@@ -5703,13 +5704,16 @@ class MemoryEngine(MemoryEngineInterface):
         if task_dict.get("type") == "refresh_mental_model":
             token = _current_schema.set(schema)
             try:
+                if not stage.endswith((".backoff", ".queued")):
+                    await self._pause_automatic_refresh(
+                        task_dict.get("bank_id", ""), task_dict.get("mental_model_id", "")
+                    )
                 await self._record_mental_model_refresh_failure(
                     task_dict.get("bank_id", ""),
                     task_dict.get("mental_model_id", ""),
                     outcome="refresh_failed_error",
                     failure_reason="unexpected_error",
                     error_message=error_message,
-                    pause_automatic=not stage.endswith((".backoff", ".queued")),
                 )
             finally:
                 _current_schema.reset(token)
@@ -20300,9 +20304,6 @@ class MemoryEngine(MemoryEngineInterface):
                         outcome="refresh_failed_error",
                         failure_reason=failure_reason,
                         error_message=detail,
-                        # A reranker or embedder that timed out inside a search answers
-                        # on the next trigger; only a failure that would repeat pauses (#6582).
-                        pause_automatic=not is_transient_remote_error(exc),
                     )
                     raise MentalModelRefreshError(
                         f"Refresh failed for mental_model_id={mental_model_id}: {detail} "
@@ -21097,6 +21098,42 @@ class MemoryEngine(MemoryEngineInterface):
                 """
             await conn.execute(trim_sql, mental_model_id, bank_id, max_entries)
 
+    async def _pause_automatic_refresh_after_final_failure(self, task_dict: dict[str, Any], e: Exception) -> None:
+        """Pause a model's automatic refresh once its operation has failed for good.
+
+        Called from the worker only when no retry is left: on the last attempt, or on
+        a failure it never retries. Pausing on the attempt itself, as the refresh used
+        to, paused the page while the worker still had a retry queued — automatic
+        submits answered "paused" during the backoff, and a retry that then succeeded
+        cleared it again (#7456). A provider that is down or rate-limited will answer
+        later, so a temporary failure never pauses, even the last one (#5394, #6582).
+        """
+        if is_transient_remote_error(e):
+            return
+        await self._pause_automatic_refresh(task_dict.get("bank_id", ""), task_dict.get("mental_model_id", ""))
+
+    async def _pause_automatic_refresh(self, bank_id: str, mental_model_id: str) -> None:
+        """Stamp ``last_refresh_failed_at``, which stops the automatic triggers.
+
+        A failed refresh leaves ``last_refreshed_at`` behind, so the model still looks
+        stale and the scheduler used to queue the same doomed refresh every tick,
+        paying the LLM each time (#4532). See ``_automatic_refresh_paused``.
+
+        Best-effort, like the history row: the refresh has already failed and is about
+        to raise; losing this write must not also swallow that exception.
+        """
+        try:
+            backend = await self._get_backend()
+            async with acquire_with_retry(backend) as conn:
+                await conn.execute(
+                    f"UPDATE {fq_table('mental_models')} SET last_refresh_failed_at = now() "
+                    "WHERE bank_id = $1 AND id = $2",
+                    bank_id,
+                    mental_model_id,
+                )
+        except Exception as e:
+            logger.warning(f"Failed to pause automatic refresh for mental model {mental_model_id}: {e}")
+
     async def _record_mental_model_refresh_failure(
         self,
         bank_id: str,
@@ -21105,29 +21142,25 @@ class MemoryEngine(MemoryEngineInterface):
         outcome: "RefreshOperationOutcome",
         failure_reason: "RefreshFailureReason",
         error_message: str,
-        pause_automatic: bool = True,
     ) -> None:
-        """Record a refusal to write: stamp the model, and add a row to its history.
+        """Record a refusal to write as a row in the model's history.
 
         A failed refresh writes no content, so before this it left no trace on the
         model at all: the History tab kept rendering the last SUCCESSFUL trace as
         though it were current, and the only record of the failure was prose on an
         async-operation row that a mental-model view never reads (#2894).
 
-        ``last_refresh_failed_at`` is what stops the automatic triggers: the failure
-        leaves ``last_refreshed_at`` behind, so the model still looks stale and the
-        scheduler used to queue the same doomed refresh every tick, paying the LLM
-        each time (#4532). See ``_automatic_refresh_paused``.
-
-        ``pause_automatic=False`` writes the history row but not the stamp: a
-        transient provider failure (429, 5xx, timeout) is not the same doomed prompt,
-        and pausing on it froze pages for days after a rate limit had lifted (#5394).
+        Written for every failed attempt. Pausing the automatic triggers is decided
+        apart from this, by the worker, once no retry is left (#7456): this used to
+        stamp the pause on every attempt, including ones the worker was about to retry.
 
         Best-effort by design — the refresh has already failed and is about to
-        raise; losing either write must not also swallow that exception, and the
+        raise; losing the write must not also swallow that exception, and the
         operation still carries the same reason in its typed ``details``.
         """
         config = get_config()
+        if not config.enable_mental_model_history:
+            return
         content = json.dumps(
             {
                 "kind": _MM_HISTORY_KIND_FAILURE,
@@ -21139,25 +21172,14 @@ class MemoryEngine(MemoryEngineInterface):
         try:
             backend = await self._get_backend()
             async with acquire_with_retry(backend) as conn:
-                # Stamp first, on its own statement: it is the one that stops the
-                # automatic triggers, so it must land even if the audit row below
-                # (optional, and capped) cannot be written.
-                if pause_automatic:
-                    await conn.execute(
-                        f"UPDATE {fq_table('mental_models')} SET last_refresh_failed_at = now() "
-                        "WHERE bank_id = $1 AND id = $2",
-                        bank_id,
-                        mental_model_id,
-                    )
-                if config.enable_mental_model_history:
-                    await self._insert_mental_model_history_row(
-                        conn,
-                        bank_id,
-                        mental_model_id,
-                        content,
-                        config.mental_model_history_max_entries,
-                        is_failure=True,
-                    )
+                await self._insert_mental_model_history_row(
+                    conn,
+                    bank_id,
+                    mental_model_id,
+                    content,
+                    config.mental_model_history_max_entries,
+                    is_failure=True,
+                )
         except Exception as e:
             logger.warning(f"Failed to record refresh failure for mental model {mental_model_id}: {e}")
 
@@ -25775,7 +25797,8 @@ class MemoryEngine(MemoryEngineInterface):
         moves ``last_refreshed_at`` past ``last_refresh_failed_at``.
 
         A temporary provider failure (rate limit, 5xx, quota reset) never sets
-        ``last_refresh_failed_at``, so it does not pause anything (#5394).
+        ``last_refresh_failed_at``, so it does not pause anything (#5394). Nor does an
+        attempt the worker will retry: only the operation's final failure pauses (#7456).
         """
         backend = await self._get_backend()
         async with acquire_with_retry(backend) as conn:

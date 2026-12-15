@@ -269,7 +269,15 @@ async def test_a_rate_limited_edit_fails_as_temporary_and_does_not_pause(memory,
 
     monkeypatch.setattr(memory._mental_model_refresh_llm_config, "call", rate_limited)
     with pytest.raises(_ProviderStatusError):
-        await memory._handle_refresh_mental_model({"bank_id": page.bank_id, "mental_model_id": page.mm_id})
+        # The last attempt: only a failure that ends the operation can pause (#7456).
+        await memory.execute_task(
+            {
+                "type": "refresh_mental_model",
+                "bank_id": page.bank_id,
+                "mental_model_id": page.mm_id,
+                "_retry_count": get_config().worker_max_retries,
+            }
+        )
 
     assert await memory._automatic_refresh_paused(page.bank_id, page.mm_id) is False
     preserved = await memory.get_mental_model(
