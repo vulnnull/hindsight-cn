@@ -49,7 +49,7 @@ from ..retain.types import (
     pack_embedding,
 )
 from ..schema import fq_table
-from ..sessions.turns import index_restored_turns
+from ..sessions.turns import index_restored_turns, restore_store_turns, store_turn_store
 from .schema import (
     HISTORY_TABLES,
     SCHEMA_VERSION,
@@ -1519,19 +1519,24 @@ async def _restore_bank(
             _imported_sessions(_iter_data_rows(zf, "sessions", bank_id), document_id_map),
             bank_rows_json_encoding=bank_rows_json_encoding,
         )
-        await _restore_rows(
-            backend,
-            "session_turns",
-            _iter_data_rows(zf, "session_turns", bank_id),
-            bank_rows_json_encoding=bank_rows_json_encoding,
-        )
+        # Into wherever the bank keeps its turns: the table, or its memories store.
+        turn_store = store_turn_store(bank_id)
+        if turn_store is None:
+            await _restore_rows(
+                backend,
+                "session_turns",
+                _iter_data_rows(zf, "session_turns", bank_id),
+                bank_rows_json_encoding=bank_rows_json_encoding,
+            )
+            await index_restored_turns(backend, bank_id)
+        else:
+            await restore_store_turns(turn_store, bank_id, _iter_data_rows(zf, "session_turns", bank_id))
         await _restore_rows(
             backend,
             "session_moments",
             _iter_data_rows(zf, "session_moments", bank_id),
             bank_rows_json_encoding=bank_rows_json_encoding,
         )
-        await index_restored_turns(backend, bank_id)
 
         # Synthesized knowledge rides with the memories: the evidence remapped
         # just above points at the facts the replay has now written, so these

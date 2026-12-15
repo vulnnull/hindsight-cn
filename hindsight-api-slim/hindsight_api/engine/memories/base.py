@@ -1272,6 +1272,14 @@ class MemoriesExtension(Extension, ABC):
     #: Bank-scoped via :meth:`store_owned_for`, for a router whose banks live in different backends.
     store_owned: bool = False
 
+    def session_turn_store(self, bank_id: str) -> "TurnStore | None":
+        """The store that keeps this bank's session turns, when this store keeps them itself.
+
+        ``None`` (the default) keeps them in Postgres (``PostgresTurnStore``). A store that owns its
+        banks can keep a bank's turns beside its memories by returning its own ``TurnStore``; the
+        sessions service asks per call, so a router answers per bank."""
+        return None
+
     def store_owned_for(self, bank_id: str) -> bool:
         """Per-bank form of :attr:`store_owned`. Defaults to the class attribute, so a
         single-backend extension needs no override. A router whose banks live in different backends

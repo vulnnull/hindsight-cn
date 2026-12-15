@@ -84,7 +84,7 @@ from .models import (
     TraceStep,
     Verdict,
 )
-from .turns import PostgresTurnStore, TurnSearch, TurnStore
+from .turns import PostgresTurnStore, RoutedTurnStore, TurnSearch, TurnStore
 from .watch import RepeatReason
 
 if TYPE_CHECKING:
@@ -551,7 +551,7 @@ class SessionNotFoundError(LookupError):
 class SessionService:
     def __init__(self, engine: MemoryEngine, turns: TurnStore | None = None) -> None:
         self._engine = engine
-        self.turns = turns or PostgresTurnStore(engine._get_backend)
+        self.turns = turns or RoutedTurnStore(PostgresTurnStore(engine._get_backend))
 
     async def _defaults(self, bank_id: str, request_context: RequestContext) -> SessionSettings:
         """A new session's flags: the bank's (hierarchical) session_* config."""

@@ -13,8 +13,10 @@ Nothing is stored twice. A turn's content is in ``text`` when it is searchable, 
 
 from __future__ import annotations
 
+import itertools
 import json
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -30,7 +32,7 @@ from ..schema import fq_table
 from ..search.retrieval import tokenize_query
 from ..sql import create_sql_dialect
 from ..sql.postgresql import page_bm25_arm
-from .models import SessionSearchHit, SessionTurn
+from .models import SessionSearchHit, SessionSettings, SessionTurn
 
 _TURN = TypeAdapter(SessionTurn)
 # Words around a hit, as Hatchery's search_sessions shows them (~32 tokens).
@@ -122,28 +124,45 @@ def _search_vector_sql(text_sql: str) -> str | None:
 
 
 @dataclass
-class _TurnRow:
+class StoredTurn:
+    """A turn as every turn store keeps it: the searchable content in ``text`` (``None`` when it is not
+    to be searched), the rest of the turn as JSON in ``data``. Shared so that a store outside this
+    database lays a turn out the same way and reads it back through :func:`turn_from_stored`."""
+
     text: str | None
     data: str
 
 
-def _to_row(turn: SessionTurn, index_tool_output: bool) -> _TurnRow:
+def stored_turn(turn: SessionTurn, index_tool_output: bool) -> StoredTurn:
     """A turn as stored: its content in ``text`` when searchable, else in ``data``."""
     data = turn.model_dump(mode="json", exclude={"seq", "at", "role", "content"}, exclude_defaults=True)
     data["id"] = turn.id
     if turn.role == "tool" and not index_tool_output:
         data["content"] = turn.content
-        return _TurnRow(text=None, data=json.dumps(data))
-    return _TurnRow(text=turn.content, data=json.dumps(data))
+        return StoredTurn(text=None, data=json.dumps(data))
+    return StoredTurn(text=turn.content, data=json.dumps(data))
+
+
+def turn_from_stored(seq: int, role: str, at: datetime, text: str | None, data: dict[str, Any] | None) -> SessionTurn:
+    """The turn :func:`stored_turn` stored, from its parts (``data`` decoded)."""
+    data = dict(data or {})
+    content = text if text is not None else data.pop("content", "")
+    data.pop("content", None)
+    return _TURN.validate_python({**data, "seq": int(seq), "role": role, "at": at, "content": content})
 
 
 def _from_row(conn: Any, r: Any) -> SessionTurn:
-    data = conn.parse_json(r["data"]) or {}
-    content = r["text"] if r["text"] is not None else data.pop("content", "")
-    data.pop("content", None)
-    return _TURN.validate_python(
-        {**data, "seq": int(r["seq"]), "role": r["role"], "at": r["created_at"], "content": content}
-    )
+    return turn_from_stored(r["seq"], r["role"], r["created_at"], r["text"], conn.parse_json(r["data"]))
+
+
+def turn_snippet(text: str, query: str) -> str:
+    """The words around the query's first match in ``text``, about as many as the native search's
+    ``ts_headline`` shows, for a store whose search returns the turn rather than a headline."""
+    words = text.split()
+    tokens = [t.lower() for t in tokenize_query(query)]
+    at = next((i for i, w in enumerate(words) if any(t in w.lower() for t in tokens)), 0)
+    start = max(0, at - _SNIPPET_WORDS // 2)
+    return " ".join(words[start : start + _SNIPPET_WORDS])
 
 
 class PostgresTurnStore(TurnStore):
@@ -164,7 +183,7 @@ class PostgresTurnStore(TurnStore):
             values += f", {vector}"
         rows = []
         for t in turns:
-            row = _to_row(t, index_tool_output)
+            row = stored_turn(t, index_tool_output)
             args = (bank_id, session_id, t.seq, t.role, t.at, row.text, row.data, t.id)
             rows.append((*args, session_turns_indexed_text(row.text)) if vector else args)
         await conn.executemany(f"INSERT INTO {fq_table('session_turns')} ({columns}) VALUES ({values})", rows)
@@ -398,3 +417,118 @@ async def index_restored_turns(conn_or_backend: Any, bank_id: str) -> None:
             "WHERE bank_id = $1 AND session_id = $2 AND seq = $3",
             [(bank_id, r["session_id"], r["seq"], session_turns_indexed_text(r["text"])) for r in rows],
         )
+
+
+def store_turn_store(bank_id: str) -> TurnStore | None:
+    """The bank's memories store's own turn store, or None when its turns stay in Postgres.
+
+    Read off the store rather than called through the interface: a duck-typed memories store that
+    does not subclass ``MemoriesExtension`` has no ``session_turn_store``, and keeps its turns in
+    Postgres as before."""
+    from ..memories import get_memories
+
+    method = getattr(get_memories(), "session_turn_store", None)
+    return method(bank_id) if method is not None else None
+
+
+class RoutedTurnStore(TurnStore):
+    """Each bank's turns where its memories store keeps them: the store's own turn store when it
+    has one (``MemoriesExtension.session_turn_store``), else Postgres. Asked per call, as every
+    bank-scoped store question is, so a router whose banks live in different backends answers per
+    bank."""
+
+    def __init__(self, postgres: TurnStore) -> None:
+        self._pg = postgres
+
+    def _for(self, bank_id: str) -> TurnStore:
+        return store_turn_store(bank_id) or self._pg
+
+    async def append(
+        self, conn: Any, bank_id: str, session_id: str, turns: list[SessionTurn], *, index_tool_output: bool
+    ) -> None:
+        await self._for(bank_id).append(conn, bank_id, session_id, turns, index_tool_output=index_tool_output)
+
+    async def read(
+        self, bank_id: str, session_id: str, *, from_seq: int, to_seq: int | None, limit: int
+    ) -> list[SessionTurn]:
+        return await self._for(bank_id).read(bank_id, session_id, from_seq=from_seq, to_seq=to_seq, limit=limit)
+
+    async def search(self, bank_id: str, search: TurnSearch) -> TurnSearchResult:
+        return await self._for(bank_id).search(bank_id, search)
+
+    async def stored_ids(self, conn: Any, bank_id: str, session_id: str, message_ids: list[str]) -> set[str]:
+        return await self._for(bank_id).stored_ids(conn, bank_id, session_id, message_ids)
+
+    async def message_id_at(self, conn: Any, bank_id: str, session_id: str, seq: int) -> str | None:
+        return await self._for(bank_id).message_id_at(conn, bank_id, session_id, seq)
+
+    async def drop_up_to(self, bank_id: str, session_id: str, seq: int, *, ids_kept: int) -> None:
+        await self._for(bank_id).drop_up_to(bank_id, session_id, seq, ids_kept=ids_kept)
+
+    async def delete_session(self, conn: Any, bank_id: str, session_id: str) -> None:
+        await self._for(bank_id).delete_session(conn, bank_id, session_id)
+
+    async def bank_deleted(self, bank_id: str) -> None:
+        await self._for(bank_id).bank_deleted(bank_id)
+
+
+#: Turns per read when a bank's turns are exported through its turn store.
+_EXPORT_PAGE = 1000
+#: Turns per append when an import writes them back through it.
+_RESTORE_BATCH = 500
+
+
+def _json(v: Any) -> Any:
+    return json.loads(v) if isinstance(v, str) else v
+
+
+async def iter_store_turn_rows(store: TurnStore, conn_or_backend: Any, bank_id: str) -> AsyncIterator[list[dict]]:
+    """A bank's turns as the export writes them (the ``session_turns`` table's rows), for a bank whose
+    turns live in ``store`` rather than in that table: every session's turns read through the store,
+    in (session, seq) order. Whether a tool output was searchable comes from its session's settings,
+    which is where the store was told. The turns a save kept by id only are not read back, so an
+    import does not recognise a resend of one of them."""
+    async with as_connection(conn_or_backend) as conn:
+        sessions = await conn.fetch(
+            f"SELECT session_id, settings FROM {fq_table('sessions')} WHERE bank_id = $1 ORDER BY session_id",
+            bank_id,
+        )
+    for s in sessions:
+        index_tool_output = SessionSettings.model_validate(_json(s["settings"]) or {}).index_tool_output
+        from_seq = 1
+        while True:
+            turns = await store.read(bank_id, s["session_id"], from_seq=from_seq, to_seq=None, limit=_EXPORT_PAGE)
+            if turns:
+                rows = []
+                for t in turns:
+                    stored = stored_turn(t, index_tool_output)
+                    rows.append(
+                        {
+                            "bank_id": bank_id,
+                            "session_id": s["session_id"],
+                            "seq": t.seq,
+                            "role": t.role,
+                            "created_at": t.at,
+                            "text": stored.text,
+                            "data": stored.data,
+                            "message_id": t.id,
+                        }
+                    )
+                yield rows
+            if len(turns) < _EXPORT_PAGE:
+                break
+            from_seq = turns[-1].seq + 1
+
+
+async def restore_store_turns(store: TurnStore, bank_id: str, rows: Iterable[dict]) -> None:
+    """Write exported ``session_turns`` rows back through ``store``: what an import does for a bank
+    whose turns live there. A row with no ``text`` was a tool output kept unsearchable, and is
+    appended that way again; a row a save kept by id only has nothing left to restore."""
+    rows = (r for r in rows if r["role"] != DROPPED_ROLE)
+    for session_id, of_session in itertools.groupby(rows, key=lambda r: r["session_id"]):
+        for searchable, group in itertools.groupby(of_session, key=lambda r: r["text"] is not None):
+            batch = [turn_from_stored(r["seq"], r["role"], r["created_at"], r["text"], _json(r["data"])) for r in group]
+            for start in range(0, len(batch), _RESTORE_BATCH):
+                await store.append(
+                    None, bank_id, session_id, batch[start : start + _RESTORE_BATCH], index_tool_output=searchable
+                )
