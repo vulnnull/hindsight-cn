@@ -66,9 +66,22 @@ jobs:
         #      gate silently failed on every pre-existing PR).
         #   2. A PR must not be able to edit ai_review.py / SKILL.md to rubber-stamp
         #      itself — always running main's copy closes that self-approve hole.
+        #   3. ai_review_feedback.py runs later in this job with HINDSIGHT_API_KEY in
+        #      its env; pinning it to main stops a PR editing it to exfiltrate the key.
         # We still review the PR's *code*: the diff is origin/main...HEAD; only the
         # tooling is pinned to main.
-        run: git checkout origin/main -- .github/scripts/ai_review.py .claude/skills/code-review/SKILL.md
+        run: |
+          # ai_review.py + SKILL.md already live on main: a failure here is real, so
+          # let `bash -e` abort (a missing rubric must not silently skip the pin).
+          git checkout origin/main -- .github/scripts/ai_review.py .claude/skills/code-review/SKILL.md
+          # ai_review_feedback.py is pinned best-effort: on the PR that first introduces
+          # it, the file isn't on main yet, so git can't check it out. For that one
+          # bootstrap PR we fall back to the PR's copy (which is the code about to become
+          # main); every later PR gets main's pinned copy. `git checkout` is all-or-nothing
+          # per invocation, so this must be a SEPARATE command from the strict one above —
+          # otherwise one missing pathspec would skip pinning ai_review.py too.
+          git checkout origin/main -- .github/scripts/ai_review_feedback.py \
+            || echo "note: ai_review_feedback.py not on main yet (bootstrap PR); using the PR copy"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -92,10 +105,45 @@ jobs:
           # ANTHROPIC_MODEL: claude-opus-5-5
           JWT: ${{ steps.oidc.outputs.jwt }}
           PR_TITLE: ${{ github.event.pull_request.title }}
+          # Optional long-term memory (Hindsight). Base + bank id are non-secret repo
+          # variables; the key is a secret. If any is unset the gate runs with no memory
+          # (fail-open), so leaving them blank disables the feature cleanly.
+          HINDSIGHT_API_BASE: ${{ vars.HINDSIGHT_API_BASE }}
+          HINDSIGHT_BANK_ID: ${{ vars.HINDSIGHT_BANK_ID }}
+          HINDSIGHT_API_KEY: ${{ secrets.HINDSIGHT_API_KEY }}
         # -I (isolated): don't put the script's own dir or cwd on sys.path, so a PR
         # that adds e.g. .github/scripts/json.py can't shadow a stdlib import and run
         # with the JWT in the environment. The script is stdlib-only, so -I is safe.
         run: python -I .github/scripts/ai_review.py
+
+      - name: Capture the gate's prior verdict on this PR (for fix-reapprove learning)
+        id: prior
+        # Must run BEFORE submitting this run's review, so "prior" is the previous push's
+        # verdict, not the one we're about to post. Best-effort: never fail the job here.
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          # --paginate emits one JSON array per page; merge them into a single array with
+          # `jq -s add` before filtering, so a PR with >30 reviews (the gate reviews every
+          # push) doesn't produce multi-line jq output that corrupts $GITHUB_OUTPUT.
+          reviews="$(gh api "repos/$REPO/pulls/$PR_NUMBER/reviews" --paginate 2>/dev/null | jq -s 'add' 2>/dev/null || echo '[]')"
+          # The gate posts reviews as github-actions[bot], stamped with this marker; take
+          # the most recent such review's state + body.
+          sel='[.[] | select(.user.login=="github-actions[bot]") | select(.body|contains("Automated code-review gate"))] | last'
+          prior="$(echo "$reviews" | jq -r "$sel | .state // \"NONE\"" 2>/dev/null || echo NONE)"
+          body="$(echo "$reviews" | jq -r "$sel | .body // \"\"" 2>/dev/null || echo "")"
+          echo "verdict=$prior" >> "$GITHUB_OUTPUT"
+          # Random heredoc delimiter: the body is LLM output over an attacker-controlled
+          # diff, so a fixed sentinel line inside it could forge further step outputs.
+          delim="PRIOR_BODY_$(openssl rand -hex 16)"
+          {
+            echo "body<<$delim"
+            echo "$body"
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Submit the PR review
         # always() && !cancelled(): even if the gate step errored, it pre-seeds
@@ -132,3 +180,25 @@ jobs:
           else
             gh pr review "$PR_NUMBER" --request-changes --body-file review-final.md
           fi
+
+      - name: Learn from a fix-and-reapprove (confirmed finding)
+        # Only when the previous verdict on this PR was a block and this run flips to
+        # APPROVE: the author fixed what the gate flagged. The script re-checks the
+        # transition and is strictly fail-open, so a learning miss never affects the gate.
+        if: always() && !cancelled() && steps.prior.outputs.verdict == 'CHANGES_REQUESTED'
+        env:
+          HINDSIGHT_API_BASE: ${{ vars.HINDSIGHT_API_BASE }}
+          HINDSIGHT_BANK_ID: ${{ vars.HINDSIGHT_BANK_ID }}
+          HINDSIGHT_API_KEY: ${{ secrets.HINDSIGHT_API_KEY }}
+          SIGNAL: reapprove
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PRIOR_VERDICT: ${{ steps.prior.outputs.verdict }}
+          PRIOR_FINDINGS: ${{ steps.prior.outputs.body }}
+        run: |
+          CURRENT_VERDICT="$(tr -d '[:space:]' < verdict.txt 2>/dev/null || echo REQUEST_CHANGES)"
+          export CURRENT_VERDICT
+          CHANGED_FILES="$(git diff --name-only origin/main...HEAD 2>/dev/null | head -40 | paste -sd, - || true)"
+          export CHANGED_FILES
+          python -I .github/scripts/ai_review_feedback.py

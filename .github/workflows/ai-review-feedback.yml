@@ -1,0 +1,90 @@
+name: AI Review Feedback
+
+# Teaches the AI code-review gate from how a PR resolves at merge time.
+#
+# WHY: the gate (ai-code-review.yml) recalls this repo's prior review context from a
+# Hindsight memory bank. This closes the loop with the OVERRIDE-MERGE signal: when a PR is
+# merged while the gate's last verdict was still REQUEST_CHANGES, the block was overridden
+# rather than fixed — evidence that the gate's findings were likely a false positive or an
+# already-accepted pattern. We retain that (as evidence, not auto-suppression) in the same
+# bank. (The complementary FIX-REAPPROVE signal — findings that were fixed — is learned
+# inside the gate job itself.)
+#
+# This job NEVER fails the PR: the learner is strictly fail-open and always exits 0. If
+# memory isn't configured (the HINDSIGHT_* vars/secret are unset), it does nothing.
+#
+# On the `pull_request` event, fork PRs receive NO repo secrets, so for a merged fork PR the
+# learner just no-ops (HINDSIGHT_API_KEY is empty -> fail-open). Only same-repo PRs get the
+# key — which is exactly why the script run below is pinned to main (a same-repo PR, incl.
+# Sweep/Dependabot branches, must not be able to edit it to exfiltrate the key).
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  pull-requests: read      # to read the gate's prior review state and the changed files
+
+jobs:
+  learn:
+    runs-on: ubuntu-latest
+    # Only merged PRs carry the override signal (a closed-unmerged PR tells us nothing).
+    if: github.event.pull_request.merged == true
+    steps:
+      - name: Checkout (for the learner script)
+        uses: actions/checkout@v4
+
+      - name: Pin the learner script to main
+        # The learner runs with HINDSIGHT_API_KEY in its env. Running main's copy (never
+        # the merged PR's) stops a same-repo PR editing ai_review_feedback.py to exfiltrate
+        # the key — the same defense the gate applies to ai_review.py.
+        run: |
+          git fetch --no-tags origin main
+          git checkout origin/main -- .github/scripts/ai_review_feedback.py
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Gather the gate's last verdict + changed files
+        id: gather
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Best-effort; never fail the job on a lookup. --paginate emits one JSON array
+          # per page; `jq -s add` merges them so a PR with >30 reviews doesn't yield
+          # multi-line output that corrupts $GITHUB_OUTPUT.
+          reviews="$(gh api "repos/$REPO/pulls/$PR_NUMBER/reviews" --paginate 2>/dev/null | jq -s 'add' 2>/dev/null || echo '[]')"
+          sel='[.[] | select(.user.login=="github-actions[bot]") | select(.body|contains("Automated code-review gate"))] | last'
+          prior="$(echo "$reviews" | jq -r "$sel | .state // \"NONE\"" 2>/dev/null || echo NONE)"
+          body="$(echo "$reviews" | jq -r "$sel | .body // \"\"" 2>/dev/null || echo "")"
+          files="$(gh pr diff "$PR_NUMBER" -R "$REPO" --name-only 2>/dev/null | head -40 | paste -sd, - || true)"
+          echo "verdict=$prior" >> "$GITHUB_OUTPUT"
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          # Random heredoc delimiter: the body is LLM output over an attacker-controlled
+          # diff, so a fixed sentinel line inside it could forge further step outputs.
+          delim="PRIOR_BODY_$(openssl rand -hex 16)"
+          {
+            echo "body<<$delim"
+            echo "$body"
+            echo "$delim"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Retain an override-merge as review feedback
+        env:
+          HINDSIGHT_API_BASE: ${{ vars.HINDSIGHT_API_BASE }}
+          HINDSIGHT_BANK_ID: ${{ vars.HINDSIGHT_BANK_ID }}
+          HINDSIGHT_API_KEY: ${{ secrets.HINDSIGHT_API_KEY }}
+          SIGNAL: override
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          MERGED: "true"
+          PRIOR_VERDICT: ${{ steps.gather.outputs.verdict }}
+          PRIOR_FINDINGS: ${{ steps.gather.outputs.body }}
+          CHANGED_FILES: ${{ steps.gather.outputs.files }}
+        run: python -I .github/scripts/ai_review_feedback.py
