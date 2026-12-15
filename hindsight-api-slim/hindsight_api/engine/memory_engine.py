@@ -1394,17 +1394,28 @@ class ScreenedDocumentBody:
     content_hash: str
 
 
-def _screen_document_body(body: str, config: HindsightConfig) -> ScreenedDocumentBody:
+def _screen_document_body(
+    body: str, config: HindsightConfig, *, append_base: str | None = None
+) -> ScreenedDocumentBody:
     """Memory Defense screen one document body and hash what screening produced.
 
     The hash is of the REDACTED text, because that is what gets written — a hash taken
     before redaction would describe a document that was never stored, and every ownership
-    check against it would miss. Callers cache by body; this does no caching of its own.
+    check against it would miss. Callers cache by (base, body); this does no caching of its own.
+
+    For an append, ``body`` is only the new tail and ``append_base`` the stored document it
+    extends. Only the tail is redacted, then joined onto the base. Redacting the joined body
+    also rewrote the stored part whenever it held something the policy matches (stored before
+    the policy was on, say), so the result no longer extended the stored document, the append
+    guard refused it, and the new content was lost (#7269). The stored part is left alone, as
+    an unsplit append leaves it.
     """
     from .retain.fact_extraction import _sanitize_text
-    from .retain.orchestrator import redact_document_body
+    from .retain.orchestrator import append_document_body, redact_document_body
 
     redacted = redact_document_body(body, config)
+    if append_base:
+        redacted = append_document_body(append_base, redacted)
     sanitized = _sanitize_text(redacted) or ""
     return ScreenedDocumentBody(text=redacted, content_hash=_sha256_windowed(sanitized))
 
@@ -1440,11 +1451,14 @@ class _RawSubBatch:
 
     contents: list[RetainContentDict]
     origins: list[int]
-    # The COMPLETE document this slice belongs to — not the slice, and for an append not the
-    # incoming tail either, but the body the retain will produce (stored base + tail). It is
-    # what lands in `documents.original_text`; anything smaller truncates it (#3989).
-    full_document_body: str | None
+    # The whole item this slice was cut from — not the slice. For an append it is only the
+    # incoming tail; the body that lands in `documents.original_text` is `append_base` with
+    # that tail on it, joined after screening (see `_screen_document_body`). Reporting the
+    # tail alone as the document truncated it (#3989).
+    item_body: str | None
     chunk_count: int
+    # The stored document an append extends, or None when the item is the whole document.
+    append_base: str | None = None
 
 
 def _iter_raw_sub_batches(
@@ -1471,7 +1485,6 @@ def _iter_raw_sub_batches(
     already passed.
     """
     from .retain import fact_extraction
-    from .retain.orchestrator import append_document_body
 
     def _chunks_of(text: str) -> Iterator[str]:
         return fact_extraction.iter_chunks(
@@ -1493,7 +1506,7 @@ def _iter_raw_sub_batches(
         flushed = _RawSubBatch(
             contents=current_batch,
             origins=current_batch_origins,
-            full_document_body=None,
+            item_body=None,
             chunk_count=current_batch_chunks,
         )
         current_batch = []
@@ -1530,19 +1543,17 @@ def _iter_raw_sub_batches(
             # cannot advance), so retrying costs a full scan per run. One miss settles it; the
             # rejoin is what handles those shapes anyway.
             span_locatable = True
-            # What every slice of this item reports as the document's body — it is what lands in
+            # Every slice of this item reports the document's body, and that body lands in
             # `documents.original_text`. For a replace the item IS the document. For an APPEND it
             # is only the new tail, and the body the retain actually produces is the stored
             # document with that tail on it (orchestrator.retain_batch prepends it). Reporting the
             # tail alone truncated the document to it: every earlier turn vanished from
             # `original_text`, and the NEXT append then diffed against the truncated body and
-            # tombstoned the facts of the content it no longer contained (#3989).
+            # tombstoned the facts of the content it no longer contained (#3989). The base rides
+            # along separately so screening can redact the tail alone before joining (#7269).
             _append_base = (append_base_text or {}).get(str(item.get("document_id") or ""))
-            full_document_body = (
-                append_document_body(_append_base, content_str)
-                if _append_base and item.get("update_mode") == "append"
-                else content_str
-            )
+            if item.get("update_mode") != "append":
+                _append_base = None
             for run in _pack_native_chunks(_chunks_of(content_str), tokens_per_batch):
                 # Prefer the ORIGINAL span over a guessed rejoin: it carries whatever separators
                 # the document actually used, so it reconstructs runs the guessing cannot. Verified
@@ -1571,8 +1582,9 @@ def _iter_raw_sub_batches(
                     yield _RawSubBatch(
                         contents=[chunk_item],
                         origins=[original_idx],
-                        full_document_body=full_document_body,
+                        item_body=content_str,
                         chunk_count=slice_chunk_count,
+                        append_base=_append_base,
                     )
             continue
 
@@ -1606,14 +1618,15 @@ def iter_sub_batches(
     document body (cached, so an oversized item's identical body is screened once however
     many slices it produced — issue #3282), and ``is_last``, from a one-item lookahead.
     """
-    screened: dict[str, ScreenedDocumentBody] = {}
+    screened: dict[tuple[str | None, str], ScreenedDocumentBody] = {}
 
-    def _screen(body: str | None) -> ScreenedDocumentBody | None:
-        if body is None:
+    def _screen(raw: _RawSubBatch) -> ScreenedDocumentBody | None:
+        if raw.item_body is None:
             return None
-        if body not in screened:
-            screened[body] = _screen_document_body(body, config)
-        return screened[body]
+        key = (raw.append_base, raw.item_body)
+        if key not in screened:
+            screened[key] = _screen_document_body(raw.item_body, config, append_base=raw.append_base)
+        return screened[key]
 
     index = 0
     held: _RawSubBatch | None = None
@@ -1630,7 +1643,7 @@ def iter_sub_batches(
             yield _SubBatch(
                 contents=held.contents,
                 origins=held.origins,
-                document_body=_screen(held.full_document_body),
+                document_body=_screen(held),
                 chunk_count=held.chunk_count,
                 index=index,
                 is_last=False,
@@ -1641,7 +1654,7 @@ def iter_sub_batches(
         yield _SubBatch(
             contents=held.contents,
             origins=held.origins,
-            document_body=_screen(held.full_document_body),
+            document_body=_screen(held),
             chunk_count=held.chunk_count,
             index=index,
             is_last=True,
