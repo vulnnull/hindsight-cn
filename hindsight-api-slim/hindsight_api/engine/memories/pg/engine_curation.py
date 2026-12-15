@@ -17,6 +17,7 @@ from typing import Any
 
 from ...search.tags import TagsMatch, build_tag_filter_clause, tag_filter_active
 from ..base import BankContentCounts, MemoryLocation, StoredMemory, TypedMemoryScope
+from . import writes
 from .curation import visible_entity_mentions_sql, visible_entity_stats_sql
 from .graph import _ops_for
 
@@ -50,8 +51,10 @@ async def locate_memories(*, conn, fq_table: Callable[[str], str], unit_ids: lis
 
 async def delete_memory(*, conn, ops, fq_table: Callable[[str], str], bank_id: str | None, unit_id: str) -> str | None:
     """Delete one memory (its links first, in lock order); the deleted id, or None."""
-    # Links in lock order before the cascade reaches them (see delete_unit_links).
+    # The row, then its links in lock order, before the cascade reaches them (see
+    # lock_memory_ids_for_delete and delete_unit_links).
     if bank_id:
+        await writes.lock_memory_ids_for_delete(conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=[unit_id])
         await ops.delete_unit_links(conn, fq_table("memory_links"), bank_id, [unit_id])
     deleted = await conn.fetchval(f"DELETE FROM {fq_table('memory_units')} WHERE id = $1 RETURNING id", unit_id)
     return str(deleted) if deleted is not None else None
@@ -59,7 +62,9 @@ async def delete_memory(*, conn, ops, fq_table: Callable[[str], str], bank_id: s
 
 async def delete_memories(*, conn, ops, fq_table: Callable[[str], str], bank_id: str, unit_ids: list[str]) -> int:
     """Delete one bank's ``unit_ids`` (links first, then chunked); how many rows went."""
-    # Links in lock order before the cascade reaches them (see delete_unit_links).
+    # The rows, then their links in lock order, before the cascade reaches them (see
+    # lock_memory_ids_for_delete and delete_unit_links).
+    await writes.lock_memory_ids_for_delete(conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=unit_ids)
     await ops.delete_unit_links(conn, fq_table("memory_links"), bank_id, unit_ids)
 
     # Chunked delete. Cascade handles unit_entities / memory_links / observation history via FK.
@@ -104,7 +109,11 @@ async def delete_bank_memories_of_type(
     *, conn, ops, fq_table: Callable[[str], str], bank_id: str, fact_type: str, unit_ids: list[str]
 ) -> None:
     """Delete a bank's live and archived memories of one fact_type (links first)."""
-    # Links in lock order before the cascade reaches them (see delete_unit_links).
+    # The rows, then their links in lock order, before the cascade reaches them (see
+    # lock_memory_ids_for_delete and delete_unit_links).
+    await writes.lock_memories_for_delete(
+        conn=conn, fq_table=fq_table, bank_id=bank_id, where="fact_type = $2", arg=fact_type
+    )
     await ops.delete_unit_links(conn, fq_table("memory_links"), bank_id, unit_ids)
     await conn.execute(
         f"DELETE FROM {fq_table('memory_units')} WHERE bank_id = $1 AND fact_type = $2",

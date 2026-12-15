@@ -1,4 +1,5 @@
-"""Retain's writers take shared rows in ascending id order, so two retains cannot deadlock.
+"""Retain's writers, and the paths that remove memories, take shared rows in a fixed order,
+so they cannot deadlock against each other or against graph maintenance.
 
 The database tests hold one row the way a concurrent writer does, let the code under test
 block on it, then ask for a second row. If the code under test took that second row out of
@@ -7,6 +8,7 @@ order, Postgres reports a deadlock; in order, it is free.
 
 import asyncio
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -35,9 +37,21 @@ async def _race(pool, table: str, lock: str, first: uuid.UUID, second: uuid.UUID
 
     Raises DeadlockDetectedError if ``writer`` took ``second`` before ``first``.
     """
+
+    async def take(conn, row_id: uuid.UUID) -> None:
+        await conn.execute(f"SELECT id FROM {table} WHERE id = $1 FOR {lock}", row_id)
+
+    await _race_steps(pool, lambda c: take(c, first), writer, lambda c: take(c, second))
+
+
+async def _race_steps(pool, hold: Callable, writer: Callable, then: Callable) -> None:
+    """Run ``hold`` in a transaction, run ``writer`` until it blocks on it, then run ``then``.
+
+    Raises DeadlockDetectedError if ``writer`` already holds something ``then`` needs.
+    """
     async with pool.acquire() as holder:
         async with holder.transaction():
-            await holder.execute(f"SELECT id FROM {table} WHERE id = $1 FOR {lock}", first)
+            await hold(holder)
             writing = asyncio.create_task(writer())
             holder_pid = await holder.fetchval("SELECT pg_backend_pid()")
             for _ in range(100):
@@ -55,7 +69,7 @@ async def _race(pool, table: str, lock: str, first: uuid.UUID, second: uuid.UUID
             else:
                 writing.cancel()
                 raise AssertionError("the writer under test never blocked")
-            await holder.execute(f"SELECT id FROM {table} WHERE id = $1 FOR {lock}", second)
+            await then(holder)
         await writing
 
 
@@ -218,3 +232,68 @@ async def test_retain_writes_all_its_links_in_one_insert(monkeypatch):
     assert len(inserts) == 1
     assert {link[2] for link in inserts[0]} == {"temporal", "semantic", "caused_by"}
     assert (counts.temporal, counts.semantic, counts.causal) == (1, 1, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["invalidate", "delete_one", "delete_many", "delete_document", "delete_type"])
+async def test_removing_a_memory_does_not_deadlock_against_relink(
+    memory: MemoryEngine, request_context: RequestContext, path: str, caplog: pytest.LogCaptureFixture
+):
+    """#7388: a memory's removal deleted its links before locking its row.
+
+    The relinker locks the memories it links (FOR KEY SHARE), then inserts the link. If the
+    removal has already deleted that same link, the insert waits for the removal, and the
+    removal's final DELETE of the memory waits for the relinker's lock: a deadlock.
+    """
+    bank_id, pool = await _bank(memory, request_context, "test-remove-vs-relink")
+    victim, gone = uuid.uuid4(), uuid.uuid4()
+    doc = f"doc-{uuid.uuid4().hex[:8]}"
+    async with pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO documents (id, bank_id, original_text, content_hash) VALUES ($1, $2, 'x', 'h')", doc, bank_id
+        )
+        await _insert_units(conn, bank_id, [victim])
+        await _insert_units(conn, bank_id, [gone], document_id=doc)
+        await conn.execute(
+            "INSERT INTO memory_links (from_unit_id, to_unit_id, link_type, weight, bank_id) "
+            "VALUES ($1, $2, 'semantic', 0.9, $3)",
+            victim,
+            gone,
+            bank_id,
+        )
+
+    async def remove() -> None:
+        if path == "invalidate":
+            await memory.update_memory_unit(bank_id, str(gone), state="invalidated", request_context=request_context)
+        elif path == "delete_one":
+            await memory.delete_memory_unit(str(gone), bank_id=bank_id, request_context=request_context)
+        elif path == "delete_many":
+            await memory.delete_memory_units([str(gone)], bank_id=bank_id, request_context=request_context)
+        elif path == "delete_document":
+            await memory.delete_document(doc, bank_id, request_context=request_context)
+        else:
+            await memory.delete_bank(
+                bank_id, fact_type="experience", delete_bank_profile=False, request_context=request_context
+            )
+
+    async def hold_endpoints(conn) -> None:
+        # The FK guard a relinking link insert takes on both ends first.
+        await conn.execute(
+            "SELECT id FROM memory_units WHERE id = ANY($1::uuid[]) ORDER BY id FOR KEY SHARE", [victim, gone]
+        )
+
+    async def relink(conn) -> None:
+        await PostgreSQLOps().bulk_insert_links(
+            conn,
+            fq_store_table("memory_links"),
+            [(victim, gone, "semantic", 0.9, None)],
+            bank_id,
+            pg_links._NIL_ENTITY_UUID,
+        )
+
+    await _race_steps(pool, hold_endpoints, remove, relink)
+
+    # Document delete retries a deadlock as a whole transaction, which would hide it.
+    assert "Deadlock detected" not in caplog.text
+    units = (await memory.list_memory_units(bank_id, request_context=request_context))["items"]
+    assert str(gone) not in {unit["id"] for unit in units}

@@ -327,13 +327,13 @@ async def delete_document_rows(
         bank_id,
     )
 
-    # Drop the facts' links in lock order before the cascade reaches them (#4251).
-    await ops.delete_unit_links(conn, fq_table("memory_links"), bank_id, unit_ids)
-    # And lock the facts themselves in id order: the document delete cascades to them in
-    # whatever order it meets them.
+    # Lock the facts in id order: the document delete cascades to them in whatever order it
+    # meets them. Before their links, so a relinker never waits on a link this holds (#7388).
     await writes.lock_memories_for_delete(
         conn=conn, fq_table=fq_table, bank_id=bank_id, where="document_id = $2", arg=document_id
     )
+    # Then drop the facts' links in lock order before the cascade reaches them (#4251).
+    await ops.delete_unit_links(conn, fq_table("memory_links"), bank_id, unit_ids)
 
     # Delete document first (cascades to memory_units and all their links).
     # Running the stale-observation sweep AFTER the delete ensures we also
