@@ -1862,7 +1862,7 @@ DECISION_MODEL_PROVIDERS = ("none", *DECISION_MODEL_PROVIDER_DEFAULTS)
 # The providers reflect's decision-orchestrated mode and the delta page gate run on
 # (MemoryEngine._reflect_decision_model): the ones measured there. Every provider speaks the same
 # questions through DecisionModel, so this is a list of what was checked, not of what can work.
-REFLECT_DECISION_MODEL_PROVIDERS = frozenset({"hindsight", "typesafe", "gemini"})
+REFLECT_DECISION_MODEL_PROVIDERS = frozenset({"hindsight", "typesafe", "cloudflare", "gemini", "openai"})
 DEFAULT_DECISION_MODEL_PROVIDER = "none"
 DEFAULT_DECISION_MODEL_TIMEOUT = 60.0
 DEFAULT_DECISION_MODEL_MAX_CONCURRENT = 24
