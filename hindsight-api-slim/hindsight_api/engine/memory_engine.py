@@ -2188,6 +2188,23 @@ class _DeltaGate:
         return sum(len(v) for k, v in self.kept.items() if k != "directives")
 
 
+def _cap_below_open_writes(newest_seen: datetime, open_writes_floor: datetime | None) -> datetime:
+    """The watermark to save: the newest memory seen, kept strictly below ``open_writes_floor``.
+
+    Saving the newest row seen (#2878) still drops a write that started before it but
+    committed after the refresh read: its ``updated_at`` is older than the saved
+    watermark, and the next delta only reads rows newer than that (#7477). Keeping the
+    watermark below the start of the oldest still-open write means it is always read
+    next time. A fixed margin off the clock was rejected in #2878 because it keeps
+    re-reading the newest facts on every tick; this one only holds back while a write
+    is actually open. One microsecond is Postgres' timestamp resolution, so the write
+    stamped at the floor stays strictly newer than the watermark.
+    """
+    if open_writes_floor is None or open_writes_floor > newest_seen:
+        return newest_seen
+    return open_writes_floor - timedelta(microseconds=1)
+
+
 @dataclass(frozen=True)
 class _MentalModelScopeWatermark:
     """What one ``MAX(updated_at)`` over a mental model's scope tells a refresh.
@@ -19007,7 +19024,9 @@ class MemoryEngine(MemoryEngineInterface):
         refresh has stamped since the migration backfill). A still-uncommitted straddling
         row is excluded from the max, so when it commits it stays newer than the watermark
         and is caught next time; ``None`` leaves the column untouched, so an in-flight
-        first row is not skipped.
+        first row is not skipped. On Postgres the watermark is also kept below the start
+        of the oldest still-open write (``_cap_below_open_writes``), so a write that
+        started before the newest row seen but commits after it is not skipped (#7477).
 
         ``newest_in_scope`` is the same reading *unclamped*, bounded below by the delta
         window's ``created_after``, and is what the refresh's emptiness check (#3875)
@@ -19033,6 +19052,9 @@ class MemoryEngine(MemoryEngineInterface):
                 bank_id,
                 mental_model_id,
             )
+            # Taken before the max, not after: see open_writes_floor for why that order
+            # covers every write the max cannot see.
+            open_writes_floor = await get_memories().open_writes_floor(conn=conn)
             newest_in_scope = await get_memories().newest_memory_updated_at(
                 conn=conn,
                 fq_table=fq_table,
@@ -19046,11 +19068,10 @@ class MemoryEngine(MemoryEngineInterface):
             )
         if newest_in_scope is None:
             return _MentalModelScopeWatermark(newest_in_scope=None, watermark=None)
+        watermark = _cap_below_open_writes(newest_in_scope, open_writes_floor)
         if current_memory_seen_at is not None:
-            return _MentalModelScopeWatermark(
-                newest_in_scope=newest_in_scope, watermark=max(newest_in_scope, current_memory_seen_at)
-            )
-        return _MentalModelScopeWatermark(newest_in_scope=newest_in_scope, watermark=newest_in_scope)
+            watermark = max(watermark, current_memory_seen_at)
+        return _MentalModelScopeWatermark(newest_in_scope=newest_in_scope, watermark=watermark)
 
     async def _gate_delta_refresh(
         self,

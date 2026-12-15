@@ -2443,6 +2443,16 @@ class MemoriesExtension(Extension, ABC):
         """
         return None
 
+    async def open_writes_floor(self, *, conn) -> datetime | None:
+        """A time every not-yet-visible memory write is stamped at or after, or None.
+
+        Read before :meth:`newest_memory_updated_at`, it lets a refresh keep its
+        watermark below a write that started earlier but commits later than the
+        newest row it saw (#7477). None — the default, for a store that cannot tell —
+        keeps the watermark at the newest row seen.
+        """
+        return None
+
     async def latest_memory_write_at(self, *, conn, fq_table, bank_id: str) -> datetime | None:
         """The newest ``updated_at`` across the bank's memories, or None if it has none.
 

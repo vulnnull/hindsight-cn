@@ -29,6 +29,7 @@ eventually-complete browsing rather than a consistent iterator. ``skip`` is appl
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -44,6 +45,8 @@ from ...search.tags import (
     tag_clause_is_index_only,
 )
 from ..base import MemoryScopeWatermark, ScanPage, StoredMemory
+
+logger = logging.getLogger(__name__)
 
 # The `memory_units` projection every read here shares. Superset of the by-id
 # SELECT the recall source-facts path used (text/fact_type/context/timestamps/
@@ -695,6 +698,52 @@ async def newest_memory_updated_at(
         f"SELECT MAX(updated_at) FROM {fq_table('memory_units')} WHERE {scope.sql}",
         *scope.params,
     )
+
+
+_open_writes_warned = False
+
+
+async def open_writes_floor(*, conn) -> datetime | None:
+    """A time every write this refresh cannot see yet is stamped at or after, or None.
+
+    ``updated_at`` is the writing transaction's start (``now()``), but a row only
+    becomes visible at COMMIT. Two writers can commit out of order: A starts, B
+    starts and commits, a refresh sees B and saves B's time as its watermark, then
+    A commits with an *older* time and sits below the watermark forever (#7477).
+
+    Read before the scope's ``MAX(updated_at)``, this answers the smallest of this
+    statement's start and the start of every transaction in this database that is
+    still open and has written something (``backend_xid``). A write the max misses
+    was either open here — so it started at or after the oldest open one — or
+    started after this statement. A watermark kept strictly below the answer never
+    skips it.
+
+    PostgreSQL only; Oracle has no ``pg_stat_activity`` and keeps the plain
+    newest-seen watermark. Anything wrong with ``pg_stat_activity`` (no access,
+    a proxy that blocks it, hidden columns for other roles' sessions) must not fail
+    the refresh: an error answers None, which is the old behaviour, and a hidden
+    session simply does not lower the floor. Run it outside a transaction, so an
+    error here cannot abort the caller's.
+    """
+    global _open_writes_warned
+    if getattr(conn, "backend_type", "postgresql") != "postgresql":
+        return None
+    try:
+        # LEAST ignores the NULL MIN of "no open writer". Our own session is left out:
+        # its own uncommitted writes, if any, are visible to the max anyway.
+        return await conn.fetchval(
+            "SELECT LEAST(statement_timestamp(), ("
+            "SELECT MIN(xact_start) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND backend_xid IS NOT NULL AND pid <> pg_backend_pid()))"
+        )
+    except Exception as e:
+        # Warn once per process: a server that refuses this refuses it every refresh.
+        if not _open_writes_warned:
+            _open_writes_warned = True
+            logger.warning(f"Cannot read pg_stat_activity, refresh watermark is not held back for open writes: {e}")
+        else:
+            logger.debug(f"pg_stat_activity read failed: {e}")
+        return None
 
 
 async def memories_updated_between(
