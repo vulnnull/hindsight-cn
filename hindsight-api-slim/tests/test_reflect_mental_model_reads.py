@@ -106,10 +106,8 @@ class TestSearchPacksWholePagesUnderABudget:
         conn.fetch = AsyncMock(return_value=rows)
         engine = MagicMock()
         engine.compute_mental_models_are_stale = AsyncMock(return_value={str(r["id"]): False for r in rows})
-        store = MagicMock()
-        store.store_owned_for = MagicMock(return_value=False)
-        with patch("hindsight_api.engine.memories.get_memories", return_value=store):
-            return await tool_search_mental_models(engine, conn, "bank", "q", [0.1], **kwargs)
+        engine._rank_mental_models = AsyncMock(return_value=[{"id": r["id"], "score": r["relevance"]} for r in rows])
+        return await tool_search_mental_models(engine, conn, "bank", "q", [0.1], **kwargs)
 
     @staticmethod
     def _row(page_id: str, content: str, relevance: float):

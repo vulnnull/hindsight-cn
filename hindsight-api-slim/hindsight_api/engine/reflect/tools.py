@@ -140,9 +140,10 @@ async def tool_search_mental_models(
     tag_groups: "list | None" = None,
     exclude_ids: list[str] | None = None,
     last_memory_write_at: datetime | None = None,
+    enable_text_search: bool = True,
 ) -> dict[str, Any]:
     """
-    Search user-curated mental models by semantic similarity.
+    Search user-curated mental models by keyword and semantic similarity.
 
     Mental models are high-quality, manually created summaries about specific topics.
     They should be searched FIRST as they represent the most reliable synthesized knowledge.
@@ -161,95 +162,48 @@ async def tool_search_mental_models(
         exclude_ids: Optional list of mental model IDs to exclude (e.g., when refreshing a mental model)
         last_memory_write_at: The bank's newest memory write, resolved once per reflect. Skips the
             per-model staleness query for any model refreshed at or after it.
+        enable_text_search: The bank's keyword-search switch; off leaves a vector-only ranking.
 
     Returns:
         Dict with matching mental models including content and freshness info
     """
-    from ..memory_engine import _mental_model_stale_scope_from_row, _page_snippet
-    from ..search.tags import build_tag_groups_where_clause, build_tags_where_clause
+    from ..memory_engine import PageTagFilter, _mental_model_stale_scope_from_row, _page_snippet
 
-    # Build filters dynamically
-    filters = ""
-    params: list[Any] = [bank_id, str(query_embedding), max_results]
-    next_param = 4
-
-    # Exact matching treats absent or empty tags as the global scope. Do not
-    # skip the filter, or mental models would see every scope while the other
-    # reflect retrieval tools correctly see only untagged data.
-    if tags or tags_match == "exact":
-        built = build_tags_where_clause(tags, param_offset=next_param, match=tags_match)
-        tag_clause = built.sql
-        tag_params = built.params
-        next_param = built.next_param_offset
-        filters += f" {tag_clause}"
-        params.extend(tag_params)
-
-    if tag_groups:
-        built = build_tag_groups_where_clause(tag_groups, next_param)
-        groups_clause = built.sql
-        groups_params = built.params
-        next_param = built.next_param_offset
-        filters += f" {groups_clause}"
-        params.extend(groups_params)
-
-    if exclude_ids:
-        filters += f" AND id != ALL(${next_param}::text[])"
-        params.append(exclude_ids)
-        next_param += 1
-
-    # Search mental models by embedding similarity.
-    #
-    # A store that indexes pages answers the ranking and the relevance; Postgres still hydrates the
-    # rows, because the store holds only the searchable half. The tag scope and `exclude_ids` are
-    # pushed down rather than applied afterwards: a hit that gets discarded here has already taken a
-    # top-k slot from a page that would have qualified.
-    from ..memories import get_memories
-
-    store = get_memories()
-    if store.store_owned_for(bank_id):
-        matches = await store.search_pages_semantic(
-            bank_id,
-            embedding=list(query_embedding),
-            limit=max_results,
-            tags=tags,
-            tags_match=tags_match,
-            tag_groups=tag_groups,
-            exclude_ids=exclude_ids,
-        )
-        relevance_by_id = {m.page_id: m.score for m in matches}
-        rows = (
-            await conn.fetch(
-                f"""
-                SELECT
-                    id, name, content,
-                    tags, created_at, last_refreshed_at, last_memory_seen_at, trigger
-                FROM {fq_table("mental_models")}
-                WHERE bank_id = $1 AND id = ANY($2::text[])
-                """,
-                bank_id,
-                list(relevance_by_id),
-            )
-            if relevance_by_id
-            else []
-        )
-        # The store ranked them; the SELECT did not preserve that, so restore it here rather than
-        # returning whatever order the planner produced.
-        rows = sorted(rows, key=lambda r: -relevance_by_id.get(str(r["id"]), 0.0))
-    else:
-        relevance_by_id = None
-        rows = await conn.fetch(
+    # The same ranking the page search API uses: BM25 over the whole page text fused with the
+    # page vector. The vector alone only sees roughly the first 512 tokens of a page, so a page
+    # whose answer sits further down used to rank below one whose opening merely sounds closer
+    # (#6010). The tag scope and `exclude_ids` are pushed into each arm rather than applied
+    # afterwards: a hit discarded here would already have taken a top-k slot.
+    ranked = await memory_engine._rank_mental_models(
+        bank_id,
+        query,
+        list(query_embedding) if query_embedding else None,
+        # The model picks max_results; hold it to the page search API's range.
+        limit=max(1, min(max_results, 50)),
+        tag_filter=PageTagFilter(tags=tags, tags_match=tags_match, tag_groups=tag_groups),
+        pages_only=False,
+        enable_text_search=enable_text_search,
+        exclude_ids=exclude_ids,
+        conn=conn,
+    )
+    relevance_by_id = {str(r["id"]): float(r["score"]) for r in ranked}
+    rows = (
+        await conn.fetch(
             f"""
             SELECT
                 id, name, content,
-                tags, created_at, last_refreshed_at, last_memory_seen_at, trigger,
-                1 - (embedding <=> $2::vector) as relevance
+                tags, created_at, last_refreshed_at, last_memory_seen_at, trigger
             FROM {fq_table("mental_models")}
-            WHERE bank_id = $1 AND embedding IS NOT NULL {filters}
-            ORDER BY embedding <=> $2::vector
-            LIMIT $3
+            WHERE bank_id = $1 AND id = ANY($2::text[])
             """,
-            *params,
+            bank_id,
+            list(relevance_by_id),
         )
+        if relevance_by_id
+        else []
+    )
+    # The SELECT does not preserve the ranking, so restore it.
+    rows = sorted(rows, key=lambda r: -relevance_by_id[str(r["id"])])
 
     # Per-MM staleness: new in-scope memories since last refresh (includes pending).
     # Every model gets the exact, scoped answer — the agent trusts a model without a
@@ -306,12 +260,9 @@ async def tool_search_mental_models(
                     }
                 ),
                 "tags": row["tags"] or [],
-                # The store path carries relevance beside the rows (its SELECT hydrates only what
-                # the store does not hold); the SQL path has it as a computed column.
-                "relevance": round(
-                    relevance_by_id[str(row["id"])] if relevance_by_id is not None else row["relevance"],
-                    4,
-                ),
+                # The fused rank score, 0..1: 1.0 is first on both the keyword and the vector
+                # arm. It says where a page placed for this query, not how well it matched.
+                "relevance": round(relevance_by_id[str(row["id"])], 4),
                 "updated_at": last_refreshed_at.isoformat() if last_refreshed_at else None,
                 "is_stale": is_stale,
                 "staleness_reason": staleness_reason,

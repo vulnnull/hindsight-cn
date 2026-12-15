@@ -1487,7 +1487,11 @@ class MemoriesExtension(Extension, ABC):
         tag_groups: list | None = None,
         exclude_ids: list[str] | None = None,
     ) -> list["PageMatch"]:
-        """Pure vector search over the bank's pages, for the reflect tool.
+        """Pure vector search over the bank's pages.
+
+        **No longer called by the engine**: reflect ranks pages with :meth:`search_pages` since
+        #6010, because a page vector alone only sees the start of the page. Kept for
+        extension-API compatibility. Remove in 2.x.
 
         Separate from :meth:`search_pages` because the two want different answers, not
         different tunings of one: this one reports ``score`` as a **similarity in [0, 1]**, which

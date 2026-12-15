@@ -1881,6 +1881,49 @@ class TestMentalModelStaleness:
 
         await memory.delete_bank(bank_id, request_context=request_context)
 
+    async def test_tool_search_mental_models_finds_an_answer_deep_in_a_long_page(
+        self, memory: MemoryEngine, request_context
+    ):
+        """#6010: the page vector only sees a page's opening (~512 tokens), so reflect's page
+        search must also rank by keyword over the whole text, as the page search API does."""
+        from hindsight_api.engine.reflect.tools import tool_search_mental_models
+
+        bank_id = f"test-mm-deep-answer-{uuid.uuid4().hex[:8]}"
+        await memory.ensure_bank_profile(bank_id, request_context=request_context)
+        filler = "The team met weekly to review progress on the roadmap and staffing. " * 150
+        # Its opening is about shipping code, so the page vector alone favours it.
+        await memory.create_mental_model(
+            bank_id=bank_id,
+            name="Release tooling",
+            source_query="q",
+            content="Overview of the CI/CD release tooling and how builds get shipped. " * 5 + filler,
+            request_context=request_context,
+        )
+        # The answer is past the first 512 tokens, where the page vector never looked.
+        deep = await memory.create_mental_model(
+            bank_id=bank_id,
+            name="Team notes",
+            source_query="q",
+            content=filler + "Production deploys run through the zephyrgate pipeline.",
+            request_context=request_context,
+        )
+
+        query = "zephyrgate pipeline"
+        pool = await memory._get_pool()
+        async with pool.acquire() as conn:
+            embedding = (
+                await embedding_utils.generate_embeddings_batch(memory.embeddings, [query], input_type="query")
+            )[0]
+            result = await tool_search_mental_models(memory, conn, bank_id, query, embedding, max_results=1)
+            assert [m["id"] for m in result["mental_models"]] == [deep["id"]]
+            # `exclude_ids` reaches the ranking: a refresh never finds the page it rebuilds.
+            result = await tool_search_mental_models(
+                memory, conn, bank_id, query, embedding, max_results=5, exclude_ids=[deep["id"]]
+            )
+        assert deep["id"] not in [m["id"] for m in result["mental_models"]]
+
+        await memory.delete_bank(bank_id, request_context=request_context)
+
     @pytest.mark.memory_backend_incompatible
     @pytest.mark.parametrize(
         "tags_match,expected_before,expected_after",
