@@ -1380,6 +1380,10 @@ You will be given:
 3. SUPPORTING FACTS — observations and facts recorded since the last refresh.
    Recorded since, not necessarily new to the document: a fact is often
    recorded again, in other words, after the document already states it.
+   Each fact shows its dates in parentheses: ``occurred`` is when the event
+   happened, ``mentioned`` is when it was said. A fact's date is the date
+   its text states; failing that its ``occurred`` date, then its ``mentioned``
+   date.
 
 Your task: output a JSON object ``{"operations": [...]}``. Applied to CURRENT
 DOCUMENT, the operations must produce a document that best answers the TOPIC
@@ -1466,7 +1470,8 @@ RULES
   overwrite existing text when a SUPPORTING FACT explicitly refutes or corrects
   that exact detail, OR is a later-DATED statement about the same facet (a
   status, count, owner or location that has since changed). "Later" is about
-  the dates the texts give, never about arrival: facts reach you out of date
+  dates (the ones a text states and the ones each fact line shows), never
+  about arrival or the order facts are listed in: facts reach you out of date
   order, and a fact dated before the state the document records is backfilled
   history — it belongs in the history, not in place of the current state.
   Compare the dates before touching a current state:
@@ -1515,6 +1520,8 @@ ALLOWED OPERATIONS (each line shows the JSON shape)
   at the end). ``new_id`` is always ``null``: the new section's id is made from its
   heading. A section this reply adds has no id yet: to place a new section after
   it, use its heading exactly as you wrote it, never an id you made up from it.
+  Several new sections sent with the same ``after_section_id`` land in the order
+  you send them.
   ❌ ``"after_section_id": "q3-goals"`` for a "Q3 Goals" section this reply adds
   ✅ ``"after_section_id": "Q3 Goals"``
 
@@ -1686,6 +1693,43 @@ def build_mental_model_refresh_context(name: str, *, delta: bool) -> str:
     )
 
 
+def _short_date(value: Any, tz: tzinfo = timezone.utc) -> str | None:
+    """A date as a model reads it: the day, plus ``HH:MM`` unless the time is a day's edge.
+
+    In the bank's zone, like everything else reflect shows (#6441).
+
+    A full ISO timestamp costs ~19 tokens; when the rank's finals cut every candidate to a few
+    dozen, a dated fact kept little but its dates and lost to undated ones (#6659).
+    """
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return str(value)
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(tz)
+    day = moment.date().isoformat()
+    edge = (moment.hour, moment.minute) in ((0, 0), (23, 59))
+    return day if edge else f"{day} {moment:%H:%M}"
+
+
+def fact_dates(item: dict[str, Any], tz: tzinfo = timezone.utc) -> str:
+    """A fact's dates as a model reads them, e.g. ``occurred 2025-06-01; mentioned 2025-06-03``, or "".
+
+    Both kinds of date: when it happened and when it was said. "Yesterday" in a chunk is
+    read against the second, and a question about an event against the first. The delta
+    edit's rules decide by the later date, so its fact lines need them too (#7303).
+    """
+    start, end, said = (_short_date(item.get(key), tz) for key in ("occurred_start", "occurred_end", "mentioned_at"))
+    dates: list[str] = []
+    if start:
+        dates.append(f"occurred {start}" + (f" to {end}" if end and end != start else ""))
+    if said:
+        dates.append(f"mentioned {said}")
+    return "; ".join(dates)
+
+
 def build_structured_delta_prompt(
     *,
     current_document_json: str,
@@ -1695,6 +1739,7 @@ def build_structured_delta_prompt(
     max_input_tokens: int | None = None,
     document_tokens: int | None = None,
     document_budget: int | None = None,
+    tz: tzinfo = timezone.utc,
 ) -> str:
     """Build the user prompt for a structured-delta mental model refresh.
 
@@ -1720,7 +1765,8 @@ def build_structured_delta_prompt(
         fid = f.get("id", "")
         text = (f.get("text") or "").strip().replace("\n", " ")
         ftype = f.get("type", "")
-        fact_lines.append(f"- [{ftype}:{fid}] {text}")
+        dates = fact_dates(f, tz)
+        fact_lines.append(f"- [{ftype}:{fid}] ({dates}) {text}" if dates else f"- [{ftype}:{fid}] {text}")
     facts_block = "\n".join(fact_lines) if fact_lines else "(no supporting facts retrieved)"
 
     budget_hint = ""
@@ -1774,8 +1820,8 @@ def build_structured_delta_prompt(
         "Output a JSON object matching the operations schema. Integrate the new "
         "supporting facts into CURRENT DOCUMENT. Add, update, or remove content "
         "as needed. Preserve unchanged sections and blocks by not mentioning them.\n"
-        "Then re-read CURRENT DOCUMENT from its FIRST block to its last — the untitled "
-        "opening summary (section id 'preamble'), every 'Sources' / 'Dated changes' / "
+        "Then re-read CURRENT DOCUMENT from its FIRST block to its last — the opening "
+        "summary (section 'preamble' if there is one, else the first section), every 'Sources' / 'Dated changes' / "
         "'Information gaps' block, and every table. The opening summary restates the "
         "page's key values, so it is almost always affected when a value changes. For "
         "each block that still presents an old value as current (or as the only value), "

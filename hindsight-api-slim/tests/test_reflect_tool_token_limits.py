@@ -48,6 +48,7 @@ def _with_bank_config(engine, **overrides):
                 llm_gemini_safety_settings=None,
                 reflect_use_decision_model=True,
                 mental_model_refresh_use_decision_model=True,
+                enable_text_search=True,
             )
         ),
         get_bank_config=AsyncMock(return_value=dict(overrides)),

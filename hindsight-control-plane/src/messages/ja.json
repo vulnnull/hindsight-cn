@@ -721,7 +721,8 @@
       "exportBank": "バンクのエクスポート",
       "importBank": "バンクのインポート",
       "cloneBank": "バンクの複製",
-      "knowledgeIngest": "ナレッジの取り込み"
+      "knowledgeIngest": "ナレッジの取り込み",
+      "deleteDocuments": "ドキュメントの一括削除"
     },
     "table": {
       "id": "操作 ID",
@@ -1481,6 +1482,7 @@
     "actionUpdateMemory": "メモリを更新",
     "actionUpdateDocument": "ドキュメントを更新",
     "actionDeleteDocument": "ドキュメントを削除",
+    "actionDeleteDocuments": "ドキュメントを一括削除",
     "actionReprocessDocument": "ドキュメントを再処理",
     "actionImportDocuments": "ドキュメントをインポート",
     "actionExportDocuments": "ドキュメントをエクスポート",
@@ -2206,7 +2208,8 @@
       },
       "llmRequests": {
         "list": "LLMリクエストの一覧取得に失敗しました",
-        "stats": "LLMリクエスト統計の取得に失敗しました"
+        "stats": "LLMリクエスト統計の取得に失敗しました",
+        "get": "LLMリクエストの取得に失敗しました"
       },
       "tags": {
         "list": "タグの一覧取得に失敗しました"

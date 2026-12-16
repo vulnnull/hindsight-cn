@@ -96,6 +96,8 @@ import type {
   MentalModelDryRunRefreshResult,
   UpdateDocumentRequest,
   UpdateDocumentResponse,
+  DeleteDocumentsRequest,
+  DeleteDocumentsResponse,
   VersionResponse,
 } from "../generated/types.gen";
 
@@ -2344,6 +2346,40 @@ export class HindsightClient {
   }
 
   /**
+   * Delete every document matching a filter (`documentIds`, `idPrefix`, `tags`, `metadata`;
+   * all given must match, at least one is required). With `dryRun` nothing changes and the
+   * response carries the counts; otherwise it carries the `operation_id` of the background delete.
+   */
+  async deleteDocuments(
+    bankId: string,
+    options: {
+      documentIds?: string[];
+      idPrefix?: string;
+      tags?: string[];
+      tagsMatch?: DeleteDocumentsRequest["tags_match"];
+      metadata?: Record<string, string>;
+      dryRun?: boolean;
+      signal?: AbortSignal;
+    }
+  ): Promise<DeleteDocumentsResponse> {
+    const response = await sdk.deleteDocuments({
+      client: this.client,
+      path: { bank_id: bankId },
+      body: {
+        document_ids: options.documentIds,
+        id_prefix: options.idPrefix,
+        tags: options.tags,
+        tags_match: options.tagsMatch,
+        metadata: options.metadata,
+        dry_run: options.dryRun,
+      },
+      signal: options.signal,
+    });
+
+    return this.validateResponse(response, "deleteDocuments");
+  }
+
+  /**
    * Update a document's mutable fields. `tags` replaces the whole set; `addTags` /
    * `removeTags` change only the tags they name (removals first) and can't be combined with it.
    */
@@ -2731,6 +2767,7 @@ export type {
   MentalModelTriggerInput,
   MentalModelDryRunRefreshResult,
   UpdateDocumentResponse,
+  DeleteDocumentsResponse,
   VersionResponse,
 };
 

@@ -111,6 +111,11 @@ def key_serialization_sql(table: str, alias: str) -> str:
     stops a single claim batch from taking several peers at once, which
     excluding busy keys alone would not prevent.
 
+    An older peer holds the line even while it waits out a retry or deferral
+    (``next_retry_at`` in the future). It used to step aside, so a turn that hit
+    an error landed after every turn sent behind it; now the key waits for it
+    instead, until it runs, fails for good, or is cancelled (#7449).
+
     Rows with a NULL ``serialization_key`` — multi-document batches, and every
     operation whose runs are independent — are unaffected, and keys are
     independent of one another, so this costs no parallelism across a busy bank:
@@ -142,7 +147,6 @@ def key_serialization_sql(table: str, alias: str) -> str:
                   doc_peer.status = 'processing'
                   OR (doc_peer.status = 'pending'
                       AND doc_peer.task_payload IS NOT NULL
-                      AND (doc_peer.next_retry_at IS NULL OR doc_peer.next_retry_at <= NOW())
                       AND (doc_peer.created_at < {alias}.created_at
                            OR (doc_peer.created_at = {alias}.created_at
                                AND doc_peer.operation_id < {alias}.operation_id)))
@@ -1058,8 +1062,11 @@ class DataAccessOps(ABC):
         ``SKIP LOCKED`` matters here for liveness, not just speed: a peer some
         other worker is already looking at must never stall this claim.
 
-        Returns rows with operation_id, task_payload and retry_count, ordered by
+        Returns rows with operation_id, task_payload, retry_count and ``ready``
+        (1 when the row is not waiting out a retry or deferral), ordered by
         ``(created_at, operation_id)`` — the order the fold planner requires.
+        Rows that are not ready are returned too, so the caller can stop the fold
+        at the first one instead of folding later turns past it.
         """
         ...
 

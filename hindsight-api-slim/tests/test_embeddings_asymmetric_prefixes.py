@@ -171,7 +171,7 @@ def test_openai_codex_provider_receives_configured_prefixes(tmp_path, monkeypatc
 
 def test_local_provider_ignores_the_prefixes():
     """`local` applies the model's own prompts, so a client-side prefix would double up."""
-    from hindsight_api.engine.embeddings import LocalSTEmbeddings, create_embeddings_from_env
+    from hindsight_api.engine.embeddings import create_embeddings_from_env
 
     os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
     os.environ["HINDSIGHT_API_EMBEDDINGS_PROVIDER"] = "local"
@@ -179,7 +179,8 @@ def test_local_provider_ignores_the_prefixes():
     os.environ["HINDSIGHT_API_EMBEDDINGS_PASSAGE_PREFIX"] = "passage: "
 
     embeddings = create_embeddings_from_env()
-    assert isinstance(embeddings, LocalSTEmbeddings)
+    # In-process or via the shared model server (engine/shared_models.py), it is `local`.
+    assert embeddings.provider_name == "local"
     assert embeddings.query_prefix == ""
     assert embeddings.passage_prefix == ""
 

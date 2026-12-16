@@ -43,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, TypeVar
 
 from opentelemetry import trace as otel_trace
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..schema_context import get_current_bank_id
 from ..tracing import get_span_recorder
@@ -625,8 +625,18 @@ class LLMRequestEntry(BaseModel):
     total_tokens: int | None
     # Arbitrary JSON (message list, string, or object) — open `Any` so the
     # OpenAPI schema stays a plain open type the Go SDK generator can model.
-    input: Any = None
-    output: Any = None
+    input: Any = Field(
+        default=None,
+        description="What was sent to the model (messages, texts or documents). In the list endpoint this is "
+        "only a preview: a value longer than 2000 bytes of JSON comes back as "
+        '`{"_truncated": true, "_original_bytes": N, "preview": "<first 2000 bytes>"}`. '
+        "GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value.",
+    )
+    output: Any = Field(
+        default=None,
+        description="What the model returned. In the list endpoint this is only a preview, cut the same way as "
+        "`input`. GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value.",
+    )
     error: str | None
     llm_info: dict[str, Any]
     metadata: dict[str, Any]

@@ -2629,12 +2629,18 @@ def _create_embeddings(config: "ConfigLike") -> Embeddings:
             config,
         )
     elif provider == "local":
-        return LocalSTEmbeddings(
+        local = LocalSTEmbeddings(
             model_name=config.embeddings_local_model,
             force_cpu=config.embeddings_local_force_cpu,
             trust_remote_code=config.embeddings_local_trust_remote_code,
             max_concurrent=config.embeddings_local_max_concurrent,
         )
+        if not config.local_models_shared:
+            return local
+        # Imported here: shared_models imports this module.
+        from .shared_models import SharedLocalEmbeddings
+
+        return SharedLocalEmbeddings(local)
     elif provider == "onnx":
         return OnnxEmbeddings(
             model_id=config.embeddings_onnx_model_id,

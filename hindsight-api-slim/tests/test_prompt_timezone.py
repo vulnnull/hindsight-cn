@@ -14,8 +14,8 @@ from hindsight_api.engine.consolidation.consolidator import _build_observations_
 from hindsight_api.engine.consolidation.prompts import build_consolidation_input
 from hindsight_api.engine.observation_tree import TreeObservation, build_observation_tree, iter_files
 from hindsight_api.engine.reflect import prompts as reflect_prompts
-from hindsight_api.engine.reflect.agent import _short_date
 from hindsight_api.engine.reflect.presentation import ToolResultPresenter, compact_timestamp
+from hindsight_api.engine.reflect.prompts import _short_date
 from hindsight_api.engine.response_models import MemoryFact
 from hindsight_api.engine.stored_dates import bank_timezone
 

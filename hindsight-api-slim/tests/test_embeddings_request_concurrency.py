@@ -405,7 +405,9 @@ def test_coalescer_and_backend_together_land_on_the_backends_bound() -> None:
 # Backends that run the model in-process. They have no round trip to overlap, batch
 # internally (SentenceTransformers' own batching / a bounded ONNX forward pass), and must
 # keep the sequential default — an exemption, not an oversight.
-_IN_PROCESS_BACKENDS = {"LocalSTEmbeddings", "OnnxEmbeddings"}
+# SharedLocalEmbeddings is the local model run in a shared server process: one HTTP call
+# per encode(), batched by that server's LocalSTEmbeddings, so it keeps the sequential default.
+_IN_PROCESS_BACKENDS = {"LocalSTEmbeddings", "OnnxEmbeddings", "SharedLocalEmbeddings"}
 
 
 def _embeddings_module_ast() -> ast.Module:

@@ -157,6 +157,143 @@ func (a *DocumentsAPIService) DeleteDocumentExecute(r ApiDeleteDocumentRequest) 
 	return localVarReturnValue, localVarHTTPResponse, nil
 }
 
+type ApiDeleteDocumentsRequest struct {
+	ctx context.Context
+	ApiService *DocumentsAPIService
+	bankId string
+	deleteDocumentsRequest *DeleteDocumentsRequest
+	authorization *string
+}
+
+func (r ApiDeleteDocumentsRequest) DeleteDocumentsRequest(deleteDocumentsRequest DeleteDocumentsRequest) ApiDeleteDocumentsRequest {
+	r.deleteDocumentsRequest = &deleteDocumentsRequest
+	return r
+}
+
+func (r ApiDeleteDocumentsRequest) Authorization(authorization string) ApiDeleteDocumentsRequest {
+	r.authorization = &authorization
+	return r
+}
+
+func (r ApiDeleteDocumentsRequest) Execute() (*DeleteDocumentsResponse, *http.Response, error) {
+	return r.ApiService.DeleteDocumentsExecute(r)
+}
+
+/*
+DeleteDocuments Delete documents in bulk
+
+Delete every document that matches a filter — `document_ids`, `id_prefix`, `tags` and/or `metadata` (all given filters must match; at least one is required) — with the same cascade as deleting one document: its memory units, their links, and the observations built on them.
+
+With `dry_run: true` nothing changes and the response carries the counts the delete would remove: documents, memory units, observations, and surviving facts from other documents that go back to consolidation. Counts are over the whole selection, so an observation built on two selected documents counts once.
+
+Otherwise the delete runs as one background operation: it returns an `operation_id` to poll at GET /v1/default/banks/{bank_id}/operations/{operation_id}, whose result_metadata carries the same counts as batches complete. It works through the documents in batches and queues one graph maintenance at the end, instead of one per document. Re-sending the request is safe: documents already gone are skipped. This operation cannot be undone.
+
+ @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
+ @param bankId
+ @return ApiDeleteDocumentsRequest
+*/
+func (a *DocumentsAPIService) DeleteDocuments(ctx context.Context, bankId string) ApiDeleteDocumentsRequest {
+	return ApiDeleteDocumentsRequest{
+		ApiService: a,
+		ctx: ctx,
+		bankId: bankId,
+	}
+}
+
+// Execute executes the request
+//  @return DeleteDocumentsResponse
+func (a *DocumentsAPIService) DeleteDocumentsExecute(r ApiDeleteDocumentsRequest) (*DeleteDocumentsResponse, *http.Response, error) {
+	var (
+		localVarHTTPMethod   = http.MethodPost
+		localVarPostBody     interface{}
+		formFiles            []formFile
+		localVarReturnValue  *DeleteDocumentsResponse
+	)
+
+	localBasePath, err := a.client.cfg.ServerURLWithContext(r.ctx, "DocumentsAPIService.DeleteDocuments")
+	if err != nil {
+		return localVarReturnValue, nil, &GenericOpenAPIError{error: err.Error()}
+	}
+
+	localVarPath := localBasePath + "/v1/default/banks/{bank_id}/documents/delete"
+	localVarPath = strings.Replace(localVarPath, "{"+"bank_id"+"}", url.PathEscape(parameterValueToString(r.bankId, "bankId")), -1)
+
+	localVarHeaderParams := make(map[string]string)
+	localVarQueryParams := url.Values{}
+	localVarFormParams := url.Values{}
+	if r.deleteDocumentsRequest == nil {
+		return localVarReturnValue, nil, reportError("deleteDocumentsRequest is required and must be specified")
+	}
+
+	// to determine the Content-Type header
+	localVarHTTPContentTypes := []string{"application/json"}
+
+	// set Content-Type header
+	localVarHTTPContentType := selectHeaderContentType(localVarHTTPContentTypes)
+	if localVarHTTPContentType != "" {
+		localVarHeaderParams["Content-Type"] = localVarHTTPContentType
+	}
+
+	// to determine the Accept header
+	localVarHTTPHeaderAccepts := []string{"application/json"}
+
+	// set Accept header
+	localVarHTTPHeaderAccept := selectHeaderAccept(localVarHTTPHeaderAccepts)
+	if localVarHTTPHeaderAccept != "" {
+		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
+	}
+	if r.authorization != nil {
+		parameterAddToHeaderOrQuery(localVarHeaderParams, "authorization", r.authorization, "simple", "")
+	}
+	// body params
+	localVarPostBody = r.deleteDocumentsRequest
+	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
+	if err != nil {
+		return localVarReturnValue, nil, err
+	}
+
+	localVarHTTPResponse, err := a.client.callAPI(req)
+	if err != nil || localVarHTTPResponse == nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	localVarBody, err := io.ReadAll(localVarHTTPResponse.Body)
+	localVarHTTPResponse.Body.Close()
+	localVarHTTPResponse.Body = io.NopCloser(bytes.NewBuffer(localVarBody))
+	if err != nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	if localVarHTTPResponse.StatusCode >= 300 {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 422 {
+			var v HTTPValidationError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	err = a.client.decode(&localVarReturnValue, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+	if err != nil {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: err.Error(),
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	return localVarReturnValue, localVarHTTPResponse, nil
+}
+
 type ApiGetChunkRequest struct {
 	ctx context.Context
 	ApiService *DocumentsAPIService

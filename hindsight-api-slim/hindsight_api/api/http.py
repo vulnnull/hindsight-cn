@@ -46,7 +46,13 @@ from hindsight_api.engine.audit import (
     AuditLogStatsResponse,
 )
 from hindsight_api.engine.document_history import DocumentHistoryResponse
-from hindsight_api.engine.llm_trace import LLMCallType, LLMRequestListResponse, LLMRequestStatsResponse, LLMStatsSplit
+from hindsight_api.engine.llm_trace import (
+    LLMCallType,
+    LLMRequestEntry,
+    LLMRequestListResponse,
+    LLMRequestStatsResponse,
+    LLMStatsSplit,
+)
 from hindsight_api.engine.observation_tree import TreeFolder
 from hindsight_api.engine.sessions import SessionNotFoundError
 from hindsight_api.engine.sessions.models import (
@@ -214,7 +220,7 @@ from hindsight_api.engine.bank_templates import (
 )
 from hindsight_api.engine.embeddings import is_embedding_model_mismatch
 from hindsight_api.engine.llm_interface import ProviderContentPolicyError
-from hindsight_api.engine.memories.base import StoreWriteUnavailable
+from hindsight_api.engine.memories.base import DocumentSelector, StoreWriteUnavailable
 from hindsight_api.engine.memory_engine import (
     KEEP_PARENT,
     PageTagFilter,
@@ -234,6 +240,7 @@ from hindsight_api.engine.response_models import (
     Budget,
     ConsolidationStrategiesPreview,
     ConsolidationStrategySpec,
+    DocumentDeleteCounts,
     DryRunExtractionResult,
     FieldWithDefault,
     MemoryFact,
@@ -3239,6 +3246,41 @@ class DeleteDocumentResponse(BaseModel):
     message: str
     document_id: str
     memory_units_deleted: int
+
+
+class DeleteDocumentsRequest(BaseModel):
+    """Selects the documents a bulk delete removes. Every filter given must match (AND); at least
+    one is required."""
+
+    model_config = ConfigDict(
+        json_schema_extra={"example": {"id_prefix": "git:", "metadata": {"source": "git-diff"}, "dry_run": True}}
+    )
+
+    document_ids: list[str] | None = Field(default=None, description="Delete only these document ids.")
+    id_prefix: str | None = Field(
+        default=None, min_length=1, description="Delete documents whose id starts with this (case-sensitive)."
+    )
+    tags: list[str] | None = Field(default=None, description="Delete documents matching these tags.")
+    tags_match: TagsMatch = Field(
+        default="any_strict", description="How to match tags: 'any', 'all', 'any_strict', 'all_strict', 'exact'."
+    )
+    metadata: dict[str, str] | None = Field(
+        default=None, description="Delete documents whose retain metadata has every one of these key/value pairs."
+    )
+    dry_run: bool = Field(default=False, description="Only count what would be deleted; change nothing.")
+
+
+class DeleteDocumentsResponse(BaseModel):
+    """A bulk delete's dry-run counts, or the operation that runs it."""
+
+    dry_run: bool
+    counts: DocumentDeleteCounts | None = Field(
+        default=None, description="What the delete would remove (dry run only)."
+    )
+    operation_id: str | None = Field(
+        default=None,
+        description="The queued delete (not on a dry run). Its result_metadata carries the same counts as it runs.",
+    )
 
 
 class ChunkResponse(BaseModel):
@@ -8525,6 +8567,59 @@ def _register_routes(app: FastAPI):
         except Exception as e:
             raise _internal_error(e, f"PATCH /v1/default/banks/{bank_id}/documents/{document_id}")
 
+    @app.post(
+        "/v1/default/banks/{bank_id}/documents/delete",
+        response_model=DeleteDocumentsResponse,
+        summary="Delete documents in bulk",
+        description="Delete every document that matches a filter — `document_ids`, `id_prefix`, `tags` and/or "
+        "`metadata` (all given filters must match; at least one is required) — with the same cascade as "
+        "deleting one document: its memory units, their links, and the observations built on them.\n\n"
+        "With `dry_run: true` nothing changes and the response carries the counts the delete would remove: "
+        "documents, memory units, observations, and surviving facts from other documents that go back to "
+        "consolidation. Counts are over the whole selection, so an observation built on two selected documents "
+        "counts once.\n\n"
+        "Otherwise the delete runs as one background operation: it returns an `operation_id` to poll at "
+        "GET /v1/default/banks/{bank_id}/operations/{operation_id}, whose result_metadata carries the same counts "
+        "as batches complete. It works through the documents in batches and queues one graph maintenance at "
+        "the end, instead of one per document. Re-sending the request is safe: documents already gone are "
+        "skipped. This operation cannot be undone.",
+        operation_id="delete_documents",
+        tags=["Documents"],
+        responses=_BANK_NOT_FOUND_RESPONSES,
+    )
+    @audited("delete_documents", request_param="body")
+    async def api_delete_documents(
+        bank_id: str,
+        body: DeleteDocumentsRequest,
+        request_context: RequestContext = Depends(get_request_context),
+    ):
+        """Preview or queue a bulk document delete."""
+        selector = DocumentSelector(
+            document_ids=body.document_ids,
+            id_prefix=body.id_prefix,
+            tags=body.tags,
+            tags_match=body.tags_match,
+            metadata=body.metadata,
+        )
+        if selector.is_empty():
+            raise HTTPException(status_code=422, detail="Select documents by document_ids, id_prefix, tags or metadata")
+        try:
+            if body.dry_run:
+                counts = await app.state.memory.preview_delete_documents(
+                    bank_id, selector, request_context=request_context
+                )
+                return DeleteDocumentsResponse(dry_run=True, counts=counts)
+            submission = await app.state.memory.submit_delete_documents_async(
+                bank_id, selector, request_context=request_context
+            )
+            return DeleteDocumentsResponse(dry_run=False, operation_id=submission["operation_id"])
+        except OperationValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.reason)
+        except (AuthenticationError, HTTPException):
+            raise
+        except Exception as e:
+            raise _internal_error(e, f"POST /v1/default/banks/{bank_id}/documents/delete")
+
     @app.delete(
         "/v1/default/banks/{bank_id}/documents/{document_id:path}",
         response_model=DeleteDocumentResponse,
@@ -11071,6 +11166,10 @@ def _register_routes(app: FastAPI):
         summary="List LLM request traces",
         description="List traced LLM requests for a bank, ordered by most recent first. "
         "Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). "
+        "Each item's `input` and `output` are only a short preview, never the full text: a value longer than "
+        "2000 bytes of JSON is replaced by "
+        '`{"_truncated": true, "_original_bytes": N, "preview": "<first 2000 bytes>"}`. '
+        "Use GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request in full. "
         "Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` "
         "in the response says how many days are kept (null = forever).",
         operation_id="list_llm_requests",
@@ -11189,3 +11288,31 @@ def _register_routes(app: FastAPI):
             raise
         except Exception as e:
             raise _internal_error(e, f"GET /v1/default/banks/{bank_id}/llm-requests/stats")
+
+    @app.get(
+        "/v1/default/banks/{bank_id}/llm-requests/{request_id}",
+        summary="Get LLM request trace",
+        description="Get one traced LLM request with its full `input` and `output` (the list endpoint returns "
+        "only a preview of them). Same fields as an item of the list.",
+        operation_id="get_llm_request",
+        tags=["LLM Traces"],
+        response_model=LLMRequestEntry,
+        responses={404: {"description": "Bank or LLM request not found"}},
+    )
+    async def api_get_llm_request(
+        bank_id: str,
+        request_id: str,
+        request_context: RequestContext = Depends(get_request_context),
+    ):
+        """Get one traced LLM request with its full input and output."""
+        try:
+            result = await app.state.memory.get_llm_request(bank_id, request_id, request_context=request_context)
+            if result is None:
+                raise HTTPException(status_code=404, detail=f"LLM request '{request_id}' not found")
+            return result
+        except OperationValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.reason)
+        except (AuthenticationError, HTTPException):
+            raise
+        except Exception as e:
+            raise _internal_error(e, f"GET /v1/default/banks/{bank_id}/llm-requests/{request_id}")

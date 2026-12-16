@@ -845,28 +845,6 @@ class InMemoryMemories(MemoriesExtension):
         ]
         return [PageMatch(page_id=e.page_id, score=1.0) for e in hits][:limit]
 
-    async def search_pages_semantic(
-        self,
-        bank_id,
-        *,
-        embedding,
-        limit,
-        tags=None,
-        tags_match="any",
-        tag_groups=None,
-        exclude_ids=None,
-    ):
-        self.calls.append("search_pages_semantic")
-        from hindsight_api.engine.memories.base import PageMatch
-
-        excluded = set(exclude_ids or ())
-        hits = [
-            e
-            for e in self._pages(bank_id).values()
-            if e.page_id not in excluded and (not tags or set(tags) & set(e.tags))
-        ]
-        return [PageMatch(page_id=e.page_id, score=0.9) for e in hits][:limit]
-
     async def list_pages(self, bank_id):
         self.calls.append("list_pages")
         from hindsight_api.engine.memories.base import PageRef

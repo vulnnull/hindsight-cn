@@ -16,8 +16,10 @@ That is the whole reason this is tractable:
   submit time) races the worker reading that row and reintroduces exactly the
   lost-update bug this is meant to fix.
 * Operation identity survives. Each submission keeps its own ``operation_id``,
-  status, and post-retain hook, so nothing downstream of the queue — polling,
-  webhooks, cancellation, metering — has to learn about folding.
+  status, and post-retain hook, so polling, webhooks and metering need not learn
+  about folding. Cancellation is the exception: the execution checks every
+  member, and when one is cancelled it requeues the fold rather than finish, so
+  the cancelled member stays cancelled and the rest run again without it (#7449).
 
 Because of that, folding is a pure optimization: delete it and the system is
 still correct, only slower. A bug here can cost latency or LLM spend; it cannot

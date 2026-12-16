@@ -25,7 +25,8 @@ TOOL_SEARCH_MENTAL_MODELS = {
             "existing mental model. Returns the best-matching pages IN FULL (`content`) as far as a token budget "
             "allows, and only a SNIPPET (`snippet`, the page opening) of each other hit with its size and last "
             "refresh time — call read_mental_models to read in full any of those that look like they answer "
-            "the question."
+            "the question. Hits come best first; `relevance` is where a page ranked, not how well it "
+            "matches, so judge a page by its text."
         ),
         "parameters": {
             "type": "object",

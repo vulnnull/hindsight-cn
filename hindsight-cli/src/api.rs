@@ -1943,6 +1943,22 @@ impl ApiClient {
         })
     }
 
+    /// Bulk document delete: a dry-run preview (counts) or a queued background operation.
+    pub fn delete_documents(
+        &self,
+        bank_id: &str,
+        request: &types::DeleteDocumentsRequest,
+    ) -> Result<types::DeleteDocumentsResponse> {
+        self.runtime.block_on(async {
+            let response = self
+                .client
+                .delete_documents(bank_id, None, request)
+                .humanized()
+                .await?;
+            Ok(response.into_inner())
+        })
+    }
+
     // --- Memory Observation Methods ---
 
     pub fn get_observation_history(

@@ -720,7 +720,7 @@ from .embeddings import (
 )
 from .interface import BankConfigState, BankTemplateImportWrite, MemoryEngineInterface
 from .memories import sql_memories
-from .memories.base import StatsSummaryAggregates
+from .memories.base import DocumentSelector, DocumentsSourceUnits, StatsSummaryAggregates
 from .memories.base import watermark_may_postdate as _may_need_refresh
 from .page_markdown import EMPTY_PAGE_NOTICE
 from .schema import _is_oracle, fq_table
@@ -808,6 +808,7 @@ from .response_models import (
     VALID_RECALL_FACT_TYPES,
     Budget,
     ConsolidationStrategiesPreview,
+    DocumentDeleteCounts,
     DryRunExtractionResult,
     EntityState,
     KnowledgeDocumentHit,
@@ -1831,8 +1832,56 @@ _TASKS_BOUND_TO_BANK = frozenset(
         "consolidation",
         "graph_maintenance",
         "refresh_mental_model",
+        "delete_documents",
     }
 )
+
+#: Documents per transaction in a bulk document delete. Large enough that the per-transaction
+#: cost (bank lock, sweep, links delete) is shared by many documents, small enough that one
+#: transaction holds its locks for about a second on a bank whose documents carry thousands of
+#: links each (#6979 measured ~1.7k links per document), so retains into the bank keep moving.
+BULK_DOCUMENT_DELETE_BATCH = 100
+
+
+@dataclass
+class _DocumentDeleteTally:
+    """A bulk document delete's counts across every batch. Distinct ids, not per-batch sums:
+    an observation fed by two selected documents counts once however the batches split them,
+    and a fact that a removed observation leaves behind counts as requeued only if it is not
+    itself being deleted — even when an earlier batch reset it before a later one deleted it."""
+
+    documents: int = 0
+    memory_units: int = 0
+    observation_ids: set[str] = field(default_factory=set)
+    deleted_sources: set[str] = field(default_factory=set)
+    co_sources: set[str] = field(default_factory=set)
+
+    def add(self, *, documents: int, units: DocumentsSourceUnits, observations: "list[StoredMemory]") -> None:
+        self.documents += documents
+        self.memory_units += units.units_count
+        self.deleted_sources.update(units.unit_ids)
+        for obs in observations:
+            self.observation_ids.add(obs.unit_id)
+            self.co_sources.update(str(s) for s in obs.source_memory_ids)
+
+    def counts(self) -> DocumentDeleteCounts:
+        return DocumentDeleteCounts(
+            documents=self.documents,
+            memory_units=self.memory_units,
+            observations=len(self.observation_ids),
+            sources_requeued=len(self.co_sources - self.deleted_sources),
+        )
+
+
+@dataclass
+class _DeletedDocumentBatch:
+    """What one batch of a bulk document delete removed, read inside its transaction."""
+
+    deleted_ids: list[str]
+    units: DocumentsSourceUnits
+    observations: "list[StoredMemory]"
+    invalidated_observations: int
+    orphaned_files: list[str]
 
 
 def _is_non_retryable_task_error(e: Exception) -> bool:
@@ -3208,6 +3257,7 @@ class MemoryEngine(MemoryEngineInterface):
         self._pg0_port = _parsed_pg0.port
         self._pg0_username = _parsed_pg0.username
         self._pg0_password = _parsed_pg0.password
+        self._pg0_data_dir = _parsed_pg0.data_dir
         self._pg0_config = _parsed_pg0.config
         if self._use_pg0:
             self.db_url = None
@@ -4740,12 +4790,13 @@ class MemoryEngine(MemoryEngineInterface):
             newer = await self._supersede_by_newer_retain_of_same_document(operation_id)
             if newer:
                 # A replace carries the whole document, so one SENT later and already finished holds
-                # a newer version. This one can only reach here after it by being retried: the claim
-                # predicate runs a document's retains in submission order, but a peer waiting out
-                # its retry delay does not hold the line. Running it would roll the document back
-                # and re-extract the older body (#6763). The orchestrator's own stale check cannot
-                # see this: it compares against when this run STARTED, which is after the newer
-                # version committed. Checked before `retain_batch_async` on purpose: nothing runs,
+                # a newer version. The claim predicate runs a document's queued retains in
+                # submission order, and since #7449 a peer waiting out its retry delay holds the
+                # line too (before that, the retried older version reached here after the newer one,
+                # #6763). A synchronous replace still skips the queue, so a newer one can land while
+                # this one waits. Running it would roll the document back and re-extract the older
+                # body. The orchestrator's own stale check cannot see this: it compares against when
+                # this run STARTED, which is after the newer version committed. Checked before `retain_batch_async` on purpose: nothing runs,
                 # so the retain's validator hooks and its retain.completed event (written only with
                 # stored memories, like the orchestrator's stale skip) have nothing to report.
                 logger.info(
@@ -5419,13 +5470,17 @@ class MemoryEngine(MemoryEngineInterface):
                         f"SELECT status FROM {fq_table('async_operations')} WHERE operation_id = $1",
                         uuid.UUID(operation_id),
                     )
-                    if not result or result["status"] == "cancelled":
-                        # Operation was cancelled, skip processing
-                        logger.info(f"Skipping cancelled operation: {operation_id}")
-                        return
+                cancelled = not result or result["status"] == "cancelled"
             except Exception as e:
                 logger.error(f"Failed to check operation status {operation_id}: {e}")
-                # Continue with processing if we can't check status
+                cancelled = False  # Continue with processing if we can't check status
+            if cancelled:
+                logger.info(f"Skipping cancelled operation: {operation_id}")
+                if len(task_dict.get("_fold_members") or []) > 1:
+                    # The folded peers are live and nothing ran: requeue them rather than let
+                    # this skip get them marked completed with their turns never stored (#7449).
+                    raise DeferOperation(exec_date=datetime.now(UTC), reason="a folded retain was cancelled")
+                return
 
         from .llm_trace import background_operation
 
@@ -5477,6 +5532,8 @@ class MemoryEngine(MemoryEngineInterface):
                     await self._handle_import_bank(task_dict)
                 elif task_type == "clone_bank":
                     await self._handle_clone_bank(task_dict)
+                elif task_type == "delete_documents":
+                    await self._handle_delete_documents(task_dict)
                 elif task_type == "consolidation":
                     consolidation_result = await self._handle_consolidation(task_dict)
                 elif task_type == "graph_maintenance":
@@ -6722,6 +6779,8 @@ class MemoryEngine(MemoryEngineInterface):
                     kwargs["password"] = self._pg0_password
                 if self._pg0_config is not None:
                     kwargs["config"] = self._pg0_config
+                if self._pg0_data_dir is not None:
+                    kwargs["data_dir"] = self._pg0_data_dir
                 pg0 = EmbeddedPostgres(**kwargs)
                 # Check if pg0 is already running before we start it
                 was_already_running = await pg0.is_running()
@@ -7666,12 +7725,17 @@ class MemoryEngine(MemoryEngineInterface):
             total_usage = TokenUsage()
             total_processed_content_tokens = 0
             cancelled = False
+            # A fold runs several submitted operations as one; any of them may be cancelled.
+            live_ids = (
+                [m.operation_id for m in fold_members] if fold_members else [operation_id] if operation_id else []
+            )
             for group_idx, group in enumerate(groups):
                 # Checkpoint: abort if the operation was cancelled or deleted (bank
                 # deleted) between documents, mirroring the sub-batch loop's checkpoint.
-                if operation_id and not await self._check_op_alive(operation_id):
+                if live_ids and not all([await self._check_op_alive(op_id) for op_id in live_ids]):
                     logger.info(
-                        f"[BATCH_RETAIN] bank={bank_id} operation {operation_id} cancelled, "
+                        f"[BATCH_RETAIN] bank={bank_id} operation {operation_id} (or an operation folded into it) "
+                        "cancelled, "
                         f"stopping after {group_idx}/{len(groups)} documents"
                     )
                     cancelled = True
@@ -7747,6 +7811,12 @@ class MemoryEngine(MemoryEngineInterface):
         # A cancelled run (bank deleted mid-flight) skips the completion side
         # effects, mirroring the pre-grouping early return from the sub-batch loop.
         if cancelled:
+            if fold_members and len(fold_members) > 1:
+                # A fold is one document, and its checkpoints all sit before that document is
+                # written, so nothing was stored. Returning would get every member still
+                # 'processing' marked completed with its turn never stored (#7449). Requeue the
+                # fold instead: the cancelled members stay cancelled, the rest run again without them.
+                raise DeferOperation(exec_date=datetime.now(UTC), reason="a folded retain was cancelled")
             if return_usage:
                 return result, total_usage
             return result
@@ -12260,6 +12330,291 @@ class MemoryEngine(MemoryEngineInterface):
 
         return result
 
+    async def _authorize_bulk_document_delete(self, bank_id: str, request_context: "RequestContext") -> None:
+        """The checks a bulk document delete (and its dry run) passes before touching the bank."""
+        await self._authenticate_tenant(request_context)
+        if self._operation_validator:
+            ctx = BankWriteContext(
+                bank_id=bank_id, operation=BankWriteOperation.DELETE_DOCUMENT, request_context=request_context
+            )
+            await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
+        # The selection is a bank-wide query (a prefix, a tag, a metadata value), so a caller
+        # confined to a tag scope could reach documents outside it: refuse, as export does.
+        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "bulk delete documents")
+
+    async def _select_documents_for_delete(self, bank_id: str, selector: DocumentSelector) -> list[str]:
+        """The sorted ids of the documents a bulk delete takes, read once up front."""
+        if selector.is_empty():
+            # An empty selector would mean "every document": that is DELETE /banks/{bank_id}'s job.
+            raise ValueError("Select documents by document_ids, id_prefix, tags or metadata")
+        from .memories import get_memories
+
+        async with acquire_with_retry(await self._get_backend()) as conn:
+            return await get_memories().select_document_ids(
+                conn=conn, fq_table=fq_table, bank_id=bank_id, selector=selector
+            )
+
+    async def preview_delete_documents(
+        self, bank_id: str, selector: DocumentSelector, *, request_context: "RequestContext"
+    ) -> DocumentDeleteCounts:
+        """What :meth:`delete_documents` would remove for ``selector``, without writing anything.
+
+        Read in the same batches the delete runs in, on a connection per batch, and counted
+        across the whole selection (see :class:`_DocumentDeleteTally`)."""
+        await self._authorize_bulk_document_delete(bank_id, request_context)
+        from .memories import get_memories
+
+        store = get_memories()
+        backend = await self._get_backend()
+        document_ids = await self._select_documents_for_delete(bank_id, selector)
+        tally = _DocumentDeleteTally()
+        for start in range(0, len(document_ids), BULK_DOCUMENT_DELETE_BATCH):
+            batch = document_ids[start : start + BULK_DOCUMENT_DELETE_BATCH]
+            async with acquire_with_retry(backend) as conn:
+                units = await store.documents_source_units(
+                    conn=conn, fq_table=fq_table, bank_id=bank_id, document_ids=batch
+                )
+                observations = (
+                    await store.observations_for_sources(
+                        conn=conn, ops=self._backend.ops, fq_table=fq_table, bank_id=bank_id, unit_ids=units.unit_ids
+                    )
+                    if units.unit_ids
+                    else []
+                )
+            tally.add(documents=len(batch), units=units, observations=observations)
+        return tally.counts()
+
+    async def submit_delete_documents_async(
+        self, bank_id: str, selector: DocumentSelector, *, request_context: "RequestContext"
+    ) -> dict[str, Any]:
+        """Queue a bulk document delete and return its ``operation_id``.
+
+        The selection is resolved when the worker runs it, not here: a document retained in
+        between and matching the filter goes too, and one already gone is simply not found, so
+        re-sending the same request is safe."""
+        await self._authorize_bulk_document_delete(bank_id, request_context)
+        if selector.is_empty():
+            raise ValueError("Select documents by document_ids, id_prefix, tags or metadata")
+        task_payload: dict[str, Any] = {
+            "selector": {
+                "document_ids": selector.document_ids,
+                "id_prefix": selector.id_prefix,
+                "tags": selector.tags,
+                "tags_match": selector.tags_match,
+                "metadata": selector.metadata,
+            }
+        }
+        if request_context.tenant_id:
+            task_payload["_tenant_id"] = request_context.tenant_id
+        if request_context.api_key_id:
+            task_payload["_api_key_id"] = request_context.api_key_id
+        return await self._submit_async_operation(
+            bank_id, operation_type="delete_documents", task_type="delete_documents", task_payload=task_payload
+        )
+
+    async def _handle_delete_documents(self, task_dict: dict[str, Any]) -> None:
+        """Worker handler for :meth:`submit_delete_documents_async`."""
+        from hindsight_api.models import RequestContext
+
+        bank_id = task_dict.get("bank_id")
+        if not bank_id:
+            raise ValueError("bank_id is required for delete_documents task")
+        # One id, read from one key: _submit_async_operation writes "operation_id" into every
+        # payload, while the worker poller's "_operation_id" copy is absent under an in-process
+        # task backend. The two always hold the same value when both are set.
+        operation_id = task_dict.get("operation_id")
+        context = RequestContext(
+            internal=True,
+            user_initiated=True,
+            tenant_id=task_dict.get("_tenant_id"),
+            api_key_id=task_dict.get("_api_key_id"),
+            retry_count=task_dict.get("_retry_count", 0),
+            operation_id=operation_id,
+        )
+        await self.delete_documents(
+            bank_id,
+            DocumentSelector(**task_dict["selector"]),
+            request_context=context,
+            operation_id=operation_id,
+        )
+
+    async def delete_documents(
+        self,
+        bank_id: str,
+        selector: DocumentSelector,
+        *,
+        request_context: "RequestContext",
+        operation_id: str | None = None,
+    ) -> DocumentDeleteCounts:
+        """Delete every document ``selector`` matches, with :meth:`delete_document`'s cascade (#6979).
+
+        One document per request used to cost a transaction, a bank-lock wait and a queued
+        graph_maintenance each, so a client deleting 7k documents spent hours polling. Here the
+        set is read once, then deleted ``BULK_DOCUMENT_DELETE_BATCH`` documents per transaction:
+        each batch takes the bank row once, locks its documents in id order, and runs every step
+        set-based through the store (one read of the batch's memories, one stale-observation
+        sweep before and after, one links delete, one `documents` DELETE). A connection is held
+        per batch, not for the whole run, and the bank's follow-up work (stats cache, one
+        consolidation, one graph_maintenance, page refreshes) is queued once at the end.
+
+        Batches are separate transactions on purpose: one transaction over thousands of
+        documents would hold the bank row and millions of row locks for minutes, blocking every
+        retain into the bank. A failure therefore leaves the batches before it deleted; the
+        operation fails and re-sending it finishes the rest.
+
+        ``operation_id``, when set, receives the running counts in its ``result_metadata``
+        after each batch, so the operation shows progress."""
+        await self._authenticate_tenant(request_context)
+        from .llm_trace import _llm_requests_persistable  # noqa: PLC0415
+        from .memories import get_memories
+
+        store = get_memories()
+        await self._get_backend()
+        # Opt-in (#6098), as in delete_document: the traces quoting these documents go with them.
+        delete_traces = get_config().llm_trace_delete_with_document and _llm_requests_persistable()
+        if delete_traces:
+            await self._llm_recorder.flush()
+
+        document_ids = await self._select_documents_for_delete(bank_id, selector)
+        tally = _DocumentDeleteTally()
+        invalidated_obs = 0
+        any_deleted = False
+        any_units = False
+        for start in range(0, len(document_ids), BULK_DOCUMENT_DELETE_BATCH):
+            batch = document_ids[start : start + BULK_DOCUMENT_DELETE_BATCH]
+            done = await retry_with_backoff(
+                lambda batch=batch: self._delete_document_batch(store, bank_id, batch, delete_traces=delete_traces)
+            )
+            await self._delete_files_quietly(done.orphaned_files)
+            tally.add(documents=len(done.deleted_ids), units=done.units, observations=done.observations)
+            invalidated_obs += done.invalidated_observations
+            any_deleted = any_deleted or bool(done.deleted_ids)
+            any_units = any_units or bool(done.units.unit_ids)
+            if operation_id:
+                await self._record_bulk_delete_progress(operation_id, tally.counts(), len(document_ids))
+
+        if any_deleted:
+            try:
+                await self._bank_stats_cache.invalidate(get_current_schema(), bank_id)
+            except Exception as e:
+                logger.warning(f"Failed to invalidate bank stats cache after bulk document deletion for {bank_id}: {e}")
+        if invalidated_obs > 0:
+            config = await self._config_resolver.resolve_full_config(bank_id, request_context)
+            if config.enable_auto_consolidation:
+                try:
+                    await self.submit_async_consolidation(bank_id=bank_id, request_context=request_context)
+                except Exception as e:
+                    logger.warning(f"Failed to submit consolidation after bulk document deletion for {bank_id}: {e}")
+        if any_deleted:
+            await self._submit_refreshes_for_retracted_grounding(bank_id, request_context=request_context)
+        # ONE graph_maintenance for the whole set: its relink and prune read the queues every
+        # batch filled, so a run per document (as the per-document loop paid) is pure overhead.
+        if any_units:
+            try:
+                await self.submit_async_graph_maintenance(
+                    bank_id=bank_id, request_context=request_context, force_sweep=True
+                )
+            except Exception as e:
+                logger.warning(f"Failed to submit graph maintenance after bulk document deletion for {bank_id}: {e}")
+            await self._submit_vector_index_maintenance_quietly(
+                bank_id, request_context, after="bulk document deletion", grew=False
+            )
+        return tally.counts()
+
+    async def _delete_document_batch(
+        self, store: "MemoriesExtension", bank_id: str, document_ids: list[str], *, delete_traces: bool
+    ) -> "_DeletedDocumentBatch":
+        """One transaction of :meth:`delete_documents`: the steps and lock order of
+        :meth:`delete_document`, each run once for the batch."""
+        async with acquire_with_retry(self._backend) as conn:
+            async with conn.transaction():
+                # Bank row first, as every bank-scoped delete takes it (see delete_document).
+                await conn.fetchrow(
+                    f"SELECT bank_id FROM {fq_table('banks')} WHERE bank_id = $1 FOR NO KEY UPDATE",
+                    bank_id,
+                )
+                # The documents before their memories, in id order (#5433).
+                await store.lock_document_rows(conn=conn, fq_table=fq_table, bank_id=bank_id, document_ids=document_ids)
+                units = await store.documents_source_units(
+                    conn=conn, fq_table=fq_table, bank_id=bank_id, document_ids=document_ids
+                )
+                unit_ids = units.unit_ids
+                observations: list[StoredMemory] = []
+                invalidated = 0
+                if unit_ids:
+                    # Read for the counts only; the sweep below re-reads under its locks.
+                    observations = await store.observations_for_sources(
+                        conn=conn, ops=self._backend.ops, fq_table=fq_table, bank_id=bank_id, unit_ids=unit_ids
+                    )
+                    # Sweep before the cascade, in the sweep's lock order (see delete_document).
+                    invalidated = await self._delete_stale_observations_for_memories(conn, bank_id, unit_ids)
+                    from .graph_maintenance import enqueue_entity_prune_candidates, enqueue_relink_victims
+
+                    await enqueue_relink_victims(conn, bank_id, unit_ids)
+                    await enqueue_entity_prune_candidates(conn, bank_id, unit_ids)
+
+                deleted = await store.delete_documents_rows(
+                    conn=conn,
+                    ops=self._backend.ops,
+                    fq_table=fq_table,
+                    bank_id=bank_id,
+                    document_ids=document_ids,
+                    unit_ids=unit_ids,
+                )
+
+                if deleted.deleted_ids and delete_traces:
+                    from .llm_trace import llm_requests_locked_in_id_order  # noqa: PLC0415
+
+                    _llm_table = fq_table("llm_requests")
+                    _traced = llm_requests_locked_in_id_order(
+                        _llm_table,
+                        "bank_id = $1 AND (metadata->>'document_id' = ANY($2::text[])"
+                        " OR metadata->'memory_ids' ?| $3::text[]"
+                        " OR metadata->'source_memory_ids' ?| $3::text[])",
+                    )
+                    await conn.execute(
+                        f"{_traced} DELETE FROM {_llm_table} t USING target WHERE t.id = target.id",
+                        bank_id,
+                        deleted.deleted_ids,
+                        unit_ids,
+                    )
+
+                if unit_ids:
+                    # And after, for observations consolidation committed in between.
+                    invalidated += await self._delete_stale_observations_for_memories(conn, bank_id, unit_ids)
+
+                orphaned_files = list(deleted.file_storage_keys)
+                for document_id in deleted.deleted_ids:
+                    orphaned_files.extend(await self._drop_orphaned_attachments(conn, bank_id, document_id))
+
+        return _DeletedDocumentBatch(
+            deleted_ids=deleted.deleted_ids,
+            units=units,
+            observations=observations,
+            invalidated_observations=invalidated,
+            orphaned_files=orphaned_files,
+        )
+
+    async def _record_bulk_delete_progress(
+        self, operation_id: str, counts: DocumentDeleteCounts, documents_selected: int
+    ) -> None:
+        """Merge a bulk delete's running counts into its operation's ``result_metadata``
+        (best-effort: a missed update only delays what the progress shows)."""
+        import json
+
+        progress = {**counts.model_dump(), "documents_selected": documents_selected}
+        try:
+            async with acquire_with_retry(await self._get_backend()) as conn:
+                await conn.execute(
+                    f"UPDATE {fq_table('async_operations')} "
+                    f"SET result_metadata = COALESCE(result_metadata, '{{}}'::jsonb) || $1::jsonb "
+                    f"WHERE operation_id = $2",
+                    json.dumps(progress),
+                    uuid.UUID(operation_id),
+                )
+        except Exception as e:
+            logger.warning(f"Failed to record progress on operation {operation_id}: {e}")
+
     async def update_document(
         self,
         document_id: str,
@@ -13784,6 +14139,17 @@ class MemoryEngine(MemoryEngineInterface):
             with track_observation_changes() as edit_changes:
                 async with acquire_with_retry(backend) as conn:
                     async with conn.transaction():
+                        if do_invalidate:
+                            # Bank row first, as document delete takes it (#6979). Without it an
+                            # invalidate locked the memory, its observations and co-sources while
+                            # a document delete holding the bank row reached for the same rows in
+                            # its own order, and the two deadlocked (DeadlockDetectedError on the
+                            # invalidate's DELETE). Same FOR NO KEY UPDATE every bank-scoped
+                            # delete takes; FK inserts into the bank (retain) are not blocked by it.
+                            await conn.fetchrow(
+                                f"SELECT bank_id FROM {fq_table('banks')} WHERE bank_id = $1 FOR NO KEY UPDATE",
+                                bank_id,
+                            )
                         # Re-read under the write transaction: moving the embed out widened the read→write
                         # window, so re-validate existence and skip cleanly if the row was concurrently
                         # moved or deleted between the phases.
@@ -15091,17 +15457,61 @@ class MemoryEngine(MemoryEngineInterface):
 
     # ==================== LLM request tracing read methods ====================
 
-    # Column list shared by the flat and grouped llm_requests queries.
-    _LLM_REQUEST_COLUMNS = (
+    # Every llm_requests column the read API returns, except input and output.
+    _LLM_REQUEST_META_COLUMNS = (
         "id, bank_id, operation, scope, trace_id, span_id, parent_span_id, "
         "provider, model, status, started_at, ended_at, duration_ms, "
         "input_tokens, output_tokens, cached_tokens, thoughts_tokens, total_tokens, "
-        "input, output, error, llm_info, metadata"
+        "error, llm_info, metadata"
     )
+    # How much of a call's input and output the list returns. A page can hold
+    # hundreds of calls, each with a prompt of tens of KB (#7433); the full
+    # payload is served one call at a time by get_llm_request.
+    _LLM_REQUEST_PREVIEW_BYTES = 2000
+
+    @classmethod
+    def _llm_request_preview_columns(cls) -> str:
+        """Columns for the list: input/output cut to a preview inside Postgres.
+
+        A payload up to the preview size comes back whole in ``<col>``; a longer one
+        only as its first bytes in ``<col>_head`` plus its size in ``<col>_bytes``,
+        so the full text never leaves the database. The cut is on raw bytes
+        (``convert_to`` → bytea) rather than ``left()``/``length()`` on text: on a
+        SQL_ASCII database those count bytes and can split a character, which fails
+        the query (#5986). Python decodes the head and drops a split last character.
+        """
+        n = cls._LLM_REQUEST_PREVIEW_BYTES
+
+        def preview(col: str) -> str:
+            size = f"octet_length({col}::text)"
+            return (
+                f"CASE WHEN {size} <= {n} THEN {col} END AS {col}, "
+                f"CASE WHEN {size} > {n} THEN substring(convert_to({col}::text, 'UTF8') FROM 1 FOR {n}) "
+                f"END AS {col}_head, {size} AS {col}_bytes"
+            )
+
+        return f"{cls._LLM_REQUEST_META_COLUMNS}, {preview('input')}, {preview('output')}"
 
     @staticmethod
-    def _llm_request_entry(conn: Any, row: Any) -> LLMRequestEntry:
-        """Map a llm_requests row (selected via _LLM_REQUEST_COLUMNS) to the model."""
+    def _llm_payload(conn: Any, row: Any, col: str, preview: bool) -> Any:
+        """The input or output of a llm_requests row: whole, or the preview marker."""
+        if preview and row[f"{col}_head"] is not None:
+            # Shaped like the marker the recorder stores for an oversized payload
+            # (llm_trace._safe_json), but sized in bytes: the cut above is by byte.
+            return {
+                "_truncated": True,
+                "_original_bytes": row[f"{col}_bytes"],
+                "preview": bytes(row[f"{col}_head"]).decode("utf-8", "ignore"),
+            }
+        return conn.parse_json(row[col]) if row[col] is not None else None
+
+    @classmethod
+    def _llm_request_entry(cls, conn: Any, row: Any, *, preview: bool) -> LLMRequestEntry:
+        """Map a llm_requests row to the model.
+
+        ``preview`` rows were selected with ``_llm_request_preview_columns``; the
+        others with plain ``input, output``.
+        """
         return LLMRequestEntry(
             id=str(row["id"]),
             bank_id=row["bank_id"],
@@ -15121,8 +15531,8 @@ class MemoryEngine(MemoryEngineInterface):
             cached_tokens=row["cached_tokens"],
             thoughts_tokens=row["thoughts_tokens"],
             total_tokens=row["total_tokens"],
-            input=conn.parse_json(row["input"]) if row["input"] is not None else None,
-            output=conn.parse_json(row["output"]) if row["output"] is not None else None,
+            input=cls._llm_payload(conn, row, "input", preview),
+            output=cls._llm_payload(conn, row, "output", preview),
             error=row["error"],
             llm_info=conn.parse_json(row["llm_info"]) if row["llm_info"] is not None else {},
             metadata=conn.parse_json(row["metadata"]) if row["metadata"] is not None else {},
@@ -15257,7 +15667,7 @@ class MemoryEngine(MemoryEngineInterface):
 
         where_sql = " AND ".join(where_clauses)
         table = fq_table("llm_requests")
-        cols = self._LLM_REQUEST_COLUMNS
+        cols = self._llm_request_preview_columns()
 
         backend = await self._get_backend()
         async with acquire_with_retry(backend) as conn:
@@ -15309,7 +15719,7 @@ class MemoryEngine(MemoryEngineInterface):
                     offset,
                 )
 
-            items = [self._llm_request_entry(conn, row) for row in rows]
+            items = [self._llm_request_entry(conn, row, preview=True) for row in rows]
 
         return LLMRequestListResponse(
             bank_id=bank_id,
@@ -15319,6 +15729,39 @@ class MemoryEngine(MemoryEngineInterface):
             items=items,
             retention_days=self._llm_trace_retention_days(),
         )
+
+    async def get_llm_request(
+        self,
+        bank_id: str,
+        request_id: str,
+        *,
+        request_context: "RequestContext",
+    ) -> LLMRequestEntry | None:
+        """One traced LLM request with its full input and output.
+
+        Returns None when the bank does not exist, or the request does not
+        exist in this bank.
+        """
+        try:
+            request_uuid = uuid.UUID(request_id)
+        except ValueError:
+            return None
+        if await self.get_bank_profile(bank_id, request_context=request_context) is None:
+            return None
+        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "read the bank's LLM requests")
+        if _is_oracle():
+            # llm_requests is PostgreSQL-only; see list_llm_requests.
+            return None
+
+        backend = await self._get_backend()
+        async with acquire_with_retry(backend) as conn:
+            row = await conn.fetchrow(
+                f"SELECT {self._LLM_REQUEST_META_COLUMNS}, input, output "
+                f"FROM {fq_table('llm_requests')} WHERE id = $1 AND bank_id = $2",
+                request_uuid,
+                bank_id,
+            )
+            return self._llm_request_entry(conn, row, preview=False) if row is not None else None
 
     async def llm_request_stats(
         self,
@@ -16930,6 +17373,7 @@ class MemoryEngine(MemoryEngineInterface):
                     tag_groups=tag_groups,
                     exclude_ids=exclude_mental_model_ids,
                     last_memory_write_at=last_memory_write_at,
+                    enable_text_search=resolved_reflect_config.enable_text_search,
                 )
 
         async def read_mental_models_fn(page_ids: list[str], max_tokens: int) -> dict[str, Any]:
@@ -19170,7 +19614,15 @@ class MemoryEngine(MemoryEngineInterface):
             listed[memory.fact_type] = listed.get(memory.fact_type, 0) + 1
             if could_change:
                 kept.setdefault(memory.fact_type, []).append(
-                    MemoryFact(id=memory.unit_id, text=memory.text, fact_type=memory.fact_type, context=memory.context)
+                    MemoryFact(
+                        id=memory.unit_id,
+                        text=memory.text,
+                        fact_type=memory.fact_type,
+                        context=memory.context,
+                        occurred_start=memory.occurred_start.isoformat() if memory.occurred_start else None,
+                        occurred_end=memory.occurred_end.isoformat() if memory.occurred_end else None,
+                        mentioned_at=memory.mentioned_at.isoformat() if memory.mentioned_at else None,
+                    )
                 )
         if kept:
             # Reflect hands the delta edit the bank's directives too, scoped like the
@@ -19623,13 +20075,17 @@ class MemoryEngine(MemoryEngineInterface):
                         }
                     )
                 else:
-                    # MemoryFact object with .id, .text, .context attributes
+                    # MemoryFact object. The dates go along so the delta edit can tell
+                    # which of two facts is later (#7303).
                     serialized_facts.append(
                         {
                             "id": str(fact.id),
                             "text": fact.text,
                             "type": fact_type,
                             "context": fact.context,
+                            "occurred_start": fact.occurred_start,
+                            "occurred_end": fact.occurred_end,
+                            "mentioned_at": fact.mentioned_at,
                         }
                     )
             based_on_serialized_payload[fact_type] = serialized_facts
@@ -19938,6 +20394,8 @@ class MemoryEngine(MemoryEngineInterface):
                     max_output_tokens=delta_max_tokens,
                     document_tokens=document_tokens,
                     document_budget=doc_max_tokens,
+                    # Fact dates in the bank's zone, like every other prompt (#6441).
+                    tz=bank_timezone(await self._config_resolver.resolve_full_config(bank_id, request_context)),
                 )
                 # Trace the delta call. Unlike the synthesis, this runs on the raw
                 # ``_reflect_llm_config`` outside ``reflect_async``'s trace context,
@@ -21905,15 +22363,58 @@ class MemoryEngine(MemoryEngineInterface):
         query = (query or "").strip()
         if not query:
             return []
-        limit = max(1, min(limit, 50))
-        # Over-fetch each arm so RRF has room to reorder before the final cut.
-        fetch = min(max(limit * 4, 40), 200)
 
         from .retain import embedding_utils
 
         # Embed with the query input type (asymmetric models prefix queries).
         emb = await embedding_utils.generate_embeddings_batch(self.embeddings, [query], input_type="query")
-        emb_str = str(emb[0]) if emb and emb[0] else None
+        # enable_text_search is per bank, so it is resolved rather than read off the
+        # global config: a bank that switched the keyword arm off in recall must not
+        # keep hitting a text index here. Costs one config round trip, the same one
+        # recall already pays.
+        bank_config = await self._config_resolver.get_bank_config(bank_id, request_context)
+        return await self._rank_mental_models(
+            bank_id,
+            query,
+            list(emb[0]) if emb and emb[0] else None,
+            limit=max(1, min(limit, 50)),
+            tag_filter=tag_filter,
+            pages_only=pages_only,
+            enable_text_search=bool(bank_config.get("enable_text_search", True)),
+        )
+
+    async def _rank_mental_models(
+        self,
+        bank_id: str,
+        query: str,
+        embedding: list[float] | None,
+        *,
+        limit: int,
+        tag_filter: PageTagFilter,
+        pages_only: bool,
+        enable_text_search: bool,
+        exclude_ids: list[str] | None = None,
+        conn: DatabaseConnection | None = None,
+    ) -> list[dict[str, Any]]:
+        """The ranking half of :meth:`_hybrid_search_mental_models`: BM25 over the whole page text
+        fused with the page vector, for a caller that has already authorized the read and scoped
+        ``tag_filter``. Reflect's page search calls it directly, so it ranks pages the same way the
+        page search API does — the BM25 arm is what sees past the ~512 tokens the page vector
+        covers (#6010). ``exclude_ids`` drops mental models (a refresh must not find itself).
+        ``conn`` reuses a connection the caller already holds instead of taking a second one."""
+        # Over-fetch each arm so RRF has room to reorder before the final cut.
+        fetch = min(max(limit * 4, 40), 200)
+        emb_str = str(embedding) if embedding else None
+
+        def filters(param_offset: int) -> TagClause:
+            clause = tag_filter.clause(param_offset)
+            if not exclude_ids:
+                return clause
+            return TagClause(
+                f"{clause.sql} AND mm.id != ALL(${clause.next_param_offset}::text[])",
+                [*clause.params, list(exclude_ids)],
+                clause.next_param_offset + 1,
+            )
 
         kp = fq_table("knowledge_pages")
         mm = fq_table("mental_models")
@@ -21950,21 +22451,23 @@ class MemoryEngine(MemoryEngineInterface):
 
         store = get_memories()
         if store.store_owned_for(bank_id):
+            # The tag scope goes to the store so out-of-scope pages never take a ranked slot;
+            # `exclude_ids` (a handful at most) is dropped at hydration, inside the over-fetch.
             matches = await store.search_pages(
                 bank_id,
-                embedding=list(emb[0]) if emb and emb[0] else None,
+                embedding=embedding,
                 text=query,
                 limit=fetch,
+                tags=tag_filter.tags,
+                tags_match=tag_filter.tags_match,
+                tag_groups=tag_filter.tag_groups,
             )
             if not matches:
                 return []
             order = {m.page_id: i for i, m in enumerate(matches)}
-            # ponytail: the store ranks the whole page set, so a filter applied at hydration can
-            # leave fewer than `limit` hits; push the filter into the store protocol if that bites.
-            store_tags = tag_filter.clause(3)
-            backend = await self._get_backend()
-            async with acquire_with_retry(backend) as conn:
-                rows = await conn.fetch(
+            store_tags = filters(3)
+            async with nullcontext(conn) if conn is not None else acquire_with_retry(await self._get_backend()) as db:
+                rows = await db.fetch(
                     f"""
                     SELECT {cols},
                            mm.content, mm.source_query, mm.last_refreshed_at AS updated_at
@@ -22002,13 +22505,8 @@ class MemoryEngine(MemoryEngineInterface):
         cfg = get_config()
         text_search_extension = cfg.text_search_extension
         pg_search_function_schema = cfg.text_search_extension_pg_search_function_schema
-        # enable_text_search is per bank, so it is resolved rather than read off the
-        # global config: a bank that switched the keyword arm off in recall must not
-        # keep hitting a text index here. Costs one config round trip, the same one
-        # recall already pays. With no embedding either there is no arm left to run,
-        # so the search has no answer to give rather than a degraded one.
-        bank_config = await self._config_resolver.get_bank_config(bank_id, request_context)
-        enable_text_search = bool(bank_config.get("enable_text_search", True))
+        # With no embedding and no keyword arm there is no arm left to run, so the search has
+        # no answer to give rather than a degraded one.
 
         from .search.retrieval import tokenize_query
 
@@ -22021,10 +22519,9 @@ class MemoryEngine(MemoryEngineInterface):
         if not include_bm25 and emb_str is None:
             return []
 
-        backend = await self._get_backend()
-        async with acquire_with_retry(backend) as conn:
+        async with nullcontext(conn) if conn is not None else acquire_with_retry(await self._get_backend()) as db:
             # Two binds precede the filter on the vector-only and BM25-only paths, three on the fused one.
-            tags_clause = tag_filter.clause(4 if emb_str is not None and include_bm25 else 3)
+            tags_clause = filters(4 if emb_str is not None and include_bm25 else 3)
             if emb_str is not None and not include_bm25:
                 # Vector-only: no BM25 arm to fuse with, so rank straight off the ANN scan.
                 sql = f"""
@@ -22037,7 +22534,7 @@ class MemoryEngine(MemoryEngineInterface):
                     ORDER BY mm.embedding <=> $1::vector
                     LIMIT {limit}
                 """
-                rows = await conn.fetch(sql, emb_str, bank_id, *tags_clause.params)
+                rows = await db.fetch(sql, emb_str, bank_id, *tags_clause.params)
             else:
                 # Same builder the memory-recall BM25 arm uses, so the two paths cannot
                 # drift apart on query shape again — page search used to bind the
@@ -22048,9 +22545,9 @@ class MemoryEngine(MemoryEngineInterface):
                 # config (see migrations), so its stats are read with 'english' too.
                 from .search.bm25_term_selection import build_bm25_query_text
 
-                backend_type = getattr(conn, "backend_type", "postgresql")
+                backend_type = getattr(db, "backend_type", "postgresql")
                 bm25_text = await build_bm25_query_text(
-                    conn,
+                    db,
                     create_sql_dialect(backend_type),
                     tokens=tokens,
                     query_text=query,
@@ -22104,7 +22601,7 @@ class MemoryEngine(MemoryEngineInterface):
                         ORDER BY f.score DESC
                         LIMIT {limit}
                     """
-                    rows = await conn.fetch(sql, emb_str, bank_id, bm25_text, *tags_clause.params)
+                    rows = await db.fetch(sql, emb_str, bank_id, bm25_text, *tags_clause.params)
                 else:
                     # Embedding unavailable → BM25-only fallback (still useful).
                     bm25 = page_bm25_arm(
@@ -22131,7 +22628,7 @@ class MemoryEngine(MemoryEngineInterface):
                         ORDER BY {bm25.order_by}
                         LIMIT {limit}
                     """
-                    rows = await conn.fetch(sql, bank_id, bm25_text, *tags_clause.params)
+                    rows = await db.fetch(sql, bank_id, bm25_text, *tags_clause.params)
 
         return [
             {

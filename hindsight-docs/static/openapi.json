@@ -8096,6 +8096,78 @@
         }
       }
     },
+    "/v1/default/banks/{bank_id}/documents/delete": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Delete documents in bulk",
+        "description": "Delete every document that matches a filter \u2014 `document_ids`, `id_prefix`, `tags` and/or `metadata` (all given filters must match; at least one is required) \u2014 with the same cascade as deleting one document: its memory units, their links, and the observations built on them.\n\nWith `dry_run: true` nothing changes and the response carries the counts the delete would remove: documents, memory units, observations, and surviving facts from other documents that go back to consolidation. Counts are over the whole selection, so an observation built on two selected documents counts once.\n\nOtherwise the delete runs as one background operation: it returns an `operation_id` to poll at GET /v1/default/banks/{bank_id}/operations/{operation_id}, whose result_metadata carries the same counts as batches complete. It works through the documents in batches and queues one graph maintenance at the end, instead of one per document. Re-sending the request is safe: documents already gone are skipped. This operation cannot be undone.",
+        "operationId": "delete_documents",
+        "parameters": [
+          {
+            "name": "bank_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Bank Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteDocumentsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteDocumentsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The bank does not exist."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/default/banks/{bank_id}/operations": {
       "get": {
         "tags": [
@@ -11653,7 +11725,7 @@
           "LLM Traces"
         ],
         "summary": "List LLM request traces",
-        "description": "List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).",
+        "description": "List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Each item's `input` and `output` are only a short preview, never the full text: a value longer than 2000 bytes of JSON is replaced by `{\"_truncated\": true, \"_original_bytes\": N, \"preview\": \"<first 2000 bytes>\"}`. Use GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request in full. Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).",
         "operationId": "list_llm_requests",
         "parameters": [
           {
@@ -12093,6 +12165,77 @@
           },
           "404": {
             "description": "The bank does not exist."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/default/banks/{bank_id}/llm-requests/{request_id}": {
+      "get": {
+        "tags": [
+          "LLM Traces"
+        ],
+        "summary": "Get LLM request trace",
+        "description": "Get one traced LLM request with its full `input` and `output` (the list endpoint returns only a preview of them). Same fields as an item of the list.",
+        "operationId": "get_llm_request",
+        "parameters": [
+          {
+            "name": "bank_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Bank Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMRequestEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Bank or LLM request not found"
           },
           "422": {
             "description": "Validation Error",
@@ -15552,6 +15695,134 @@
           "success": true
         }
       },
+      "DeleteDocumentsRequest": {
+        "properties": {
+          "document_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Ids",
+            "description": "Delete only these document ids."
+          },
+          "id_prefix": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Prefix",
+            "description": "Delete documents whose id starts with this (case-sensitive)."
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags",
+            "description": "Delete documents matching these tags."
+          },
+          "tags_match": {
+            "type": "string",
+            "enum": [
+              "any",
+              "all",
+              "any_strict",
+              "all_strict",
+              "exact"
+            ],
+            "title": "Tags Match",
+            "description": "How to match tags: 'any', 'all', 'any_strict', 'all_strict', 'exact'.",
+            "default": "any_strict"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata",
+            "description": "Delete documents whose retain metadata has every one of these key/value pairs."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "description": "Only count what would be deleted; change nothing.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "DeleteDocumentsRequest",
+        "description": "Selects the documents a bulk delete removes. Every filter given must match (AND); at least\none is required.",
+        "example": {
+          "dry_run": true,
+          "id_prefix": "git:",
+          "metadata": {
+            "source": "git-diff"
+          }
+        }
+      },
+      "DeleteDocumentsResponse": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DocumentDeleteCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the delete would remove (dry run only)."
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "The queued delete (not on a dry run). Its result_metadata carries the same counts as it runs."
+          }
+        },
+        "type": "object",
+        "required": [
+          "dry_run"
+        ],
+        "title": "DeleteDocumentsResponse",
+        "description": "A bulk delete's dry-run counts, or the operation that runs it."
+      },
       "DeleteOperationResponse": {
         "properties": {
           "success": {
@@ -15763,6 +16034,37 @@
           "literalism": 3,
           "skepticism": 3
         }
+      },
+      "DocumentDeleteCounts": {
+        "properties": {
+          "documents": {
+            "type": "integer",
+            "title": "Documents",
+            "description": "Documents deleted.",
+            "default": 0
+          },
+          "memory_units": {
+            "type": "integer",
+            "title": "Memory Units",
+            "description": "Memory units extracted from those documents.",
+            "default": 0
+          },
+          "observations": {
+            "type": "integer",
+            "title": "Observations",
+            "description": "Distinct observations removed because one of their sources is deleted.",
+            "default": 0
+          },
+          "sources_requeued": {
+            "type": "integer",
+            "title": "Sources Requeued",
+            "description": "Distinct surviving facts (from other documents) reset for re-consolidation because an observation they fed was removed.",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "DocumentDeleteCounts",
+        "description": "What a bulk document delete removes, counted across the whole selection: an observation\nbuilt on several selected documents counts once, and a surviving source shared by several\nremoved observations is requeued once."
       },
       "DocumentEvent": {
         "properties": {
@@ -19270,10 +19572,12 @@
             "title": "Total Tokens"
           },
           "input": {
-            "title": "Input"
+            "title": "Input",
+            "description": "What was sent to the model (messages, texts or documents). In the list endpoint this is only a preview: a value longer than 2000 bytes of JSON comes back as `{\"_truncated\": true, \"_original_bytes\": N, \"preview\": \"<first 2000 bytes>\"}`. GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value."
           },
           "output": {
-            "title": "Output"
+            "title": "Output",
+            "description": "What the model returned. In the list endpoint this is only a preview, cut the same way as `input`. GET /v1/default/banks/{bank_id}/llm-requests/{request_id} returns the full value."
           },
           "error": {
             "anyOf": [

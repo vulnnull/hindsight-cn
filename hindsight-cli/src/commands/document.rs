@@ -1,7 +1,7 @@
 use crate::api::{ApiClient, PageTagFilter, TagChange};
 use crate::output::{self, OutputFormat};
 use crate::ui;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{Duration as ChronoDuration, NaiveDate, Utc};
 use std::collections::BTreeMap;
 
@@ -335,6 +335,78 @@ pub fn delete(
     }
 }
 
+/// The selector flags of `document delete-many`.
+pub struct DeleteManyArgs {
+    pub document_ids: Vec<String>,
+    pub id_prefix: Option<String>,
+    pub tags: Vec<String>,
+    pub tags_match: Option<String>,
+    pub metadata: Vec<String>,
+    pub dry_run: bool,
+}
+
+/// Build the bulk-delete request body from the flags. Empty repeatable flags are left out,
+/// so they do not filter (an empty `document_ids` list would select nothing).
+fn delete_many_request(args: DeleteManyArgs) -> Result<serde_json::Value> {
+    let mut metadata = serde_json::Map::new();
+    for pair in &args.metadata {
+        let (key, value) = pair
+            .split_once('=')
+            .with_context(|| format!("--metadata '{pair}' is not KEY=VALUE"))?;
+        metadata.insert(
+            key.to_string(),
+            serde_json::Value::String(value.to_string()),
+        );
+    }
+    let mut body = serde_json::json!({ "dry_run": args.dry_run });
+    if !args.document_ids.is_empty() {
+        body["document_ids"] = serde_json::json!(args.document_ids);
+    }
+    if let Some(prefix) = args.id_prefix {
+        body["id_prefix"] = serde_json::json!(prefix);
+    }
+    if !args.tags.is_empty() {
+        body["tags"] = serde_json::json!(args.tags);
+    }
+    if let Some(mode) = args.tags_match {
+        body["tags_match"] = serde_json::json!(mode);
+    }
+    if !metadata.is_empty() {
+        body["metadata"] = serde_json::Value::Object(metadata);
+    }
+    if body.as_object().map_or(0, |o| o.len()) == 1 {
+        anyhow::bail!("Select documents with --document-id, --id-prefix, --tag or --metadata");
+    }
+    Ok(body)
+}
+
+pub fn delete_many(
+    client: &ApiClient,
+    bank_id: &str,
+    args: DeleteManyArgs,
+    output_format: OutputFormat,
+) -> Result<()> {
+    // Through serde so the CLI does not depend on the generated types' field wrappers.
+    let request: crate::api::types::DeleteDocumentsRequest =
+        serde_json::from_value(delete_many_request(args)?)?;
+    let response = client.delete_documents(bank_id, &request)?;
+    if output_format != OutputFormat::Pretty {
+        return output::print_output(&response, output_format);
+    }
+    if let Some(counts) = &response.counts {
+        println!(
+            "Would delete {} documents, {} memory units and {} observations; {} facts from other documents would be re-consolidated.",
+            counts.documents, counts.memory_units, counts.observations, counts.sources_requeued
+        );
+    }
+    if let Some(operation_id) = &response.operation_id {
+        ui::print_success(&format!(
+            "Delete queued as operation {operation_id} (follow it with `hindsight operation get {bank_id} {operation_id}`)"
+        ));
+    }
+    Ok(())
+}
+
 /// Parse `--observation-scopes`: a mode name, or a JSON list of tag lists.
 fn parse_observation_scopes(raw: &str) -> Result<serde_json::Value> {
     match raw {
@@ -408,7 +480,54 @@ pub fn update(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_observation_scopes;
+    use super::{delete_many_request, parse_observation_scopes, DeleteManyArgs};
+
+    fn args() -> DeleteManyArgs {
+        DeleteManyArgs {
+            document_ids: vec![],
+            id_prefix: None,
+            tags: vec![],
+            tags_match: None,
+            metadata: vec![],
+            dry_run: false,
+        }
+    }
+
+    #[test]
+    fn delete_many_maps_every_flag_into_the_body() {
+        let body = delete_many_request(DeleteManyArgs {
+            document_ids: vec!["a".into()],
+            id_prefix: Some("git:".into()),
+            tags: vec!["repo".into()],
+            tags_match: Some("all".into()),
+            metadata: vec!["source=git-diff".into()],
+            dry_run: true,
+        })
+        .unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "document_ids": ["a"],
+                "id_prefix": "git:",
+                "tags": ["repo"],
+                "tags_match": "all",
+                "metadata": {"source": "git-diff"},
+                "dry_run": true,
+            })
+        );
+        // The body parses as the generated request type.
+        let _: crate::api::types::DeleteDocumentsRequest = serde_json::from_value(body).unwrap();
+    }
+
+    #[test]
+    fn delete_many_refuses_no_filter_and_bad_metadata() {
+        assert!(delete_many_request(args()).is_err());
+        assert!(delete_many_request(DeleteManyArgs {
+            metadata: vec!["novalue".into()],
+            ..args()
+        })
+        .is_err());
+    }
 
     #[test]
     fn parses_modes_and_scope_lists() {

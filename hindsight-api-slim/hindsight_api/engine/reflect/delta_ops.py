@@ -172,7 +172,11 @@ class RemoveBlockOp(_OpBase):
 
 
 class AddSectionOp(_OpBase):
-    """Add a new section with its blocks, after after_section_id (an existing section's id) or at the end when null."""
+    """Add a new section with its blocks, after after_section_id or at the end when null.
+
+    after_section_id is a section's id, or the heading of a section added earlier in this
+    reply. Sections sent with the same after_section_id keep the order they were sent in.
+    """
 
     # ``new_id``, when omitted, is the heading slugified and disambiguated
     # against the ids already in use.
@@ -839,7 +843,14 @@ def apply_operations(
                 if idx is None:
                     skip(op, f"unknown after_section_id: {op.after_section_id}")
                     continue
-                new_doc.sections.insert(idx + 1, new_section)
+                # Step past the sections this batch already put after the anchor, so new
+                # sections sharing an anchor keep the order they were sent in. Inserting
+                # right after the anchor reversed them, and models guessed both ways (#7303).
+                added_here = set(added_section_ids.values())
+                idx += 1
+                while idx < len(new_doc.sections) and new_doc.sections[idx].id in added_here:
+                    idx += 1
+                new_doc.sections.insert(idx, new_section)
             entry = _op_summary(op)
             entry["assigned_id"] = section_id
             applied.append(entry)

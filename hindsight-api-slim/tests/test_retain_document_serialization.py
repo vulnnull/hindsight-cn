@@ -521,6 +521,45 @@ async def test_claim_waits_for_a_processing_peer(backend, bank):
     assert _own(rows, bank) == [], "a document with a retain in flight must yield nothing"
 
 
+async def _wait_out_a_retry(backend, operation_id: str) -> None:
+    """Put a pending retain into its retry delay, as _schedule_retry would."""
+    async with backend.acquire() as conn:
+        await conn.execute(
+            "UPDATE async_operations SET next_retry_at = now() + interval '1 hour', retry_count = 1 "
+            "WHERE operation_id = $1",
+            uuid.UUID(operation_id),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_retain_waiting_out_a_retry_holds_the_line(backend, bank):
+    """A newer turn must not run while an older one waits to be retried (#7449).
+
+    It used to step aside, so the turn that hit an error landed after every turn
+    sent behind it: the document stopped matching the order things were sent in.
+    """
+    first = await _insert_retain_op(backend, bank, "doc-a", contents=[{"content": "one"}])
+    await _insert_retain_op(backend, bank, "doc-a", contents=[{"content": "two"}])
+    await _wait_out_a_retry(backend, first)
+
+    rows = await _claiming(backend, lambda conn: _claim_rows(backend, conn, "w-retry"))
+
+    assert _own(rows, bank) == [], "the newer turn must wait for the older one's retry"
+
+
+@pytest.mark.asyncio
+async def test_fold_stops_at_a_peer_waiting_out_a_retry(backend, bank):
+    """Folding must not reach past a waiting turn to take the ready ones behind it (#7449)."""
+    first = await _insert_retain_op(backend, bank, "doc-a", contents=[{"content": "one"}])
+    second = await _insert_retain_op(backend, bank, "doc-a", contents=[{"content": "two"}])
+    await _insert_retain_op(backend, bank, "doc-a", contents=[{"content": "three"}])
+    await _wait_out_a_retry(backend, second)
+
+    claimed = await _claim_own(backend, bank, "w-fold-retry")
+
+    assert [(t.operation_id, t.folded_operation_ids) for t in claimed.tasks] == [(first, [])]
+
+
 async def _insert_refresh_op(pool, bank_id: str, mental_model_id: str) -> str:
     """Queue a pending refresh, as submit_async_refresh_mental_model would.
 

@@ -46,6 +46,7 @@ function getActionOptions(t: TranslateFn) {
     { value: "clear_memories", label: t("actionClearMemories") },
     { value: "update_document", label: t("actionUpdateDocument") },
     { value: "delete_document", label: t("actionDeleteDocument") },
+    { value: "delete_documents", label: t("actionDeleteDocuments") },
     { value: "reprocess_document", label: t("actionReprocessDocument") },
     { value: "import_documents", label: t("actionImportDocuments") },
     { value: "export_documents", label: t("actionExportDocuments") },

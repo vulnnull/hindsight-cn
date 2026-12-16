@@ -2464,7 +2464,7 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
             max_concurrent=member.tei_max_concurrent,
         )
     elif provider == "local":
-        return LocalSTCrossEncoder(
+        local = LocalSTCrossEncoder(
             model_name=member.local_model,
             max_concurrent=member.local_max_concurrent,
             force_cpu=member.local_force_cpu,
@@ -2474,6 +2474,14 @@ def _create_cross_encoder_backend(member: RerankerMemberConfig) -> CrossEncoderM
             batch_size=member.local_batch_size,
             timeout=member.local_timeout,
         )
+        from ..config import get_config
+
+        if not get_config().local_models_shared:
+            return local
+        # Imported here: shared_models imports this module.
+        from .shared_models import SharedLocalCrossEncoder
+
+        return SharedLocalCrossEncoder(local)
     elif provider == "cohere":
         api_key = member.cohere_api_key
         if not api_key:

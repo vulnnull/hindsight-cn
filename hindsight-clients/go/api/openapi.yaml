@@ -5621,6 +5621,56 @@ paths:
       summary: Get chunk details
       tags:
       - Documents
+  /v1/default/banks/{bank_id}/documents/delete:
+    post:
+      description: |-
+        Delete every document that matches a filter — `document_ids`, `id_prefix`, `tags` and/or `metadata` (all given filters must match; at least one is required) — with the same cascade as deleting one document: its memory units, their links, and the observations built on them.
+
+        With `dry_run: true` nothing changes and the response carries the counts the delete would remove: documents, memory units, observations, and surviving facts from other documents that go back to consolidation. Counts are over the whole selection, so an observation built on two selected documents counts once.
+
+        Otherwise the delete runs as one background operation: it returns an `operation_id` to poll at GET /v1/default/banks/{bank_id}/operations/{operation_id}, whose result_metadata carries the same counts as batches complete. It works through the documents in batches and queues one graph maintenance at the end, instead of one per document. Re-sending the request is safe: documents already gone are skipped. This operation cannot be undone.
+      operationId: delete_documents
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteDocumentsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteDocumentsResponse'
+          description: Successful Response
+        "404":
+          description: The bank does not exist.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Delete documents in bulk
+      tags:
+      - Documents
   /v1/default/banks/{bank_id}/operations:
     get:
       description: "Get a list of async operations for a specific agent, with optional\
@@ -8139,8 +8189,13 @@ paths:
     get:
       description: "List traced LLM requests for a bank, ordered by most recent first.\
         \ Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED).\
-        \ Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted;\
-        \ `retention_days` in the response says how many days are kept (null = forever)."
+        \ Each item's `input` and `output` are only a short preview, never the full\
+        \ text: a value longer than 2000 bytes of JSON is replaced by `{\"_truncated\"\
+        : true, \"_original_bytes\": N, \"preview\": \"<first 2000 bytes>\"}`. Use\
+        \ GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request\
+        \ in full. Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are\
+        \ deleted; `retention_days` in the response says how many days are kept (null\
+        \ = forever)."
       operationId: list_llm_requests
       parameters:
       - explode: false
@@ -8421,6 +8476,55 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
           description: Validation Error
       summary: LLM request statistics
+      tags:
+      - LLM Traces
+  /v1/default/banks/{bank_id}/llm-requests/{request_id}:
+    get:
+      description: Get one traced LLM request with its full `input` and `output` (the
+        list endpoint returns only a preview of them). Same fields as an item of the
+        list.
+      operationId: get_llm_request
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - explode: false
+        in: path
+        name: request_id
+        required: true
+        schema:
+          title: Request Id
+          type: string
+        style: simple
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LLMRequestEntry'
+          description: Successful Response
+        "404":
+          description: Bank or LLM request not found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Get LLM request trace
       tags:
       - LLM Traces
 components:
@@ -10505,6 +10609,74 @@ components:
       - message
       - success
       title: DeleteDocumentResponse
+    DeleteDocumentsRequest:
+      description: |-
+        Selects the documents a bulk delete removes. Every filter given must match (AND); at least
+        one is required.
+      example:
+        dry_run: true
+        id_prefix: 'git:'
+        metadata:
+          source: git-diff
+      properties:
+        document_ids:
+          items:
+            type: string
+          nullable: true
+          type: array
+        id_prefix:
+          minLength: 1
+          nullable: true
+          type: string
+        tags:
+          items:
+            type: string
+          nullable: true
+          type: array
+        tags_match:
+          default: any_strict
+          description: "How to match tags: 'any', 'all', 'any_strict', 'all_strict',\
+            \ 'exact'."
+          enum:
+          - any
+          - all
+          - any_strict
+          - all_strict
+          - exact
+          title: Tags Match
+          type: string
+        metadata:
+          additionalProperties:
+            type: string
+          nullable: true
+        dry_run:
+          default: false
+          description: Only count what would be deleted; change nothing.
+          title: Dry Run
+          type: boolean
+      title: DeleteDocumentsRequest
+    DeleteDocumentsResponse:
+      description: "A bulk delete's dry-run counts, or the operation that runs it."
+      example:
+        counts:
+          sources_requeued: 5
+          documents: 0
+          memory_units: 6
+          observations: 1
+        dry_run: true
+        operation_id: operation_id
+      properties:
+        dry_run:
+          title: Dry Run
+          type: boolean
+        counts:
+          $ref: '#/components/schemas/DocumentDeleteCounts'
+        operation_id:
+          nullable: true
+          type: string
+      required:
+      - dry_run
+      title: DeleteDocumentsResponse
     DeleteOperationResponse:
       description: Response model for delete operation endpoint.
       example:
@@ -10680,6 +10852,40 @@ components:
       - literalism
       - skepticism
       title: DispositionTraits
+    DocumentDeleteCounts:
+      description: |-
+        What a bulk document delete removes, counted across the whole selection: an observation
+        built on several selected documents counts once, and a surviving source shared by several
+        removed observations is requeued once.
+      example:
+        sources_requeued: 5
+        documents: 0
+        memory_units: 6
+        observations: 1
+      properties:
+        documents:
+          default: 0
+          description: Documents deleted.
+          title: Documents
+          type: integer
+        memory_units:
+          default: 0
+          description: Memory units extracted from those documents.
+          title: Memory Units
+          type: integer
+        observations:
+          default: 0
+          description: Distinct observations removed because one of their sources
+            is deleted.
+          title: Observations
+          type: integer
+        sources_requeued:
+          default: 0
+          description: Distinct surviving facts (from other documents) reset for re-consolidation
+            because an observation they fed was removed.
+          title: Sources Requeued
+          type: integer
+      title: DocumentDeleteCounts
     DocumentEvent:
       description: "One change to a document, and its effect on the facts and observations\
         \ built from it."

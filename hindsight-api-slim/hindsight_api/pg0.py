@@ -27,6 +27,7 @@ class EmbeddedPostgres:
         database: str = DEFAULT_DATABASE,
         name: str = "hindsight",
         config: dict[str, str] | None = None,
+        data_dir: str | None = None,
         **kwargs,
     ):
         self.port = port  # None means pg0 will auto-assign
@@ -39,6 +40,8 @@ class EmbeddedPostgres:
         # the same pg0 instance — the postgres default of 100 max_connections is
         # easy to exhaust under that fan-out.
         self.config = config
+        # Where the data lives; None means pg0's own ~/.pg0/instances/<name>/data.
+        self.data_dir = data_dir
         self._pg0: Pg0 | None = None
 
     def _get_pg0(self) -> Pg0:
@@ -64,6 +67,8 @@ class EmbeddedPostgres:
                 kwargs["port"] = self.port
             if self.config is not None:
                 kwargs["config"] = self.config
+            if self.data_dir is not None:
+                kwargs["data_dir"] = self.data_dir
             self._pg0 = Pg0(**kwargs)
         return self._pg0
 
@@ -189,6 +194,8 @@ class Pg0Url:
     password: str | None = None
     # postgresql.conf settings from the query string, e.g. ?max_connections=300
     config: dict[str, str] | None = None
+    # ?data_dir=/path: keep the data there instead of under ~/.pg0
+    data_dir: str | None = None
 
 
 def parse_pg0_url(db_url: str) -> Pg0Url:
@@ -203,6 +210,7 @@ def parse_pg0_url(db_url: str) -> Pg0Url:
       (``user`` or ``user:pwd``; either half may be present)
     - "...?max_connections=300&shared_buffers=256MB" -> postgresql.conf settings
       for any of the forms above
+    - "...?data_dir=/path" -> keep the instance's data in that folder
     - Any other URL (e.g., postgresql://) -> not a pg0 URL
 
     Args:
@@ -212,8 +220,9 @@ def parse_pg0_url(db_url: str) -> Pg0Url:
         A :class:`Pg0Url`. When ``is_pg0`` is False the remaining fields are None.
     """
     if db_url == "pg0" or db_url.startswith("pg0?"):
-        config = dict(parse_qsl(db_url[4:])) or None
-        return Pg0Url(is_pg0=True, instance_name="hindsight", config=config)
+        config = dict(parse_qsl(db_url[4:]))
+        data_dir = config.pop("data_dir", None)
+        return Pg0Url(is_pg0=True, instance_name="hindsight", config=config or None, data_dir=data_dir)
 
     if not db_url.startswith("pg0://"):
         return Pg0Url(is_pg0=False)
@@ -232,7 +241,8 @@ def parse_pg0_url(db_url: str) -> Pg0Url:
 
     # Query string after the host so a "?" inside the password is left alone.
     url_part, _, query = url_part.partition("?")
-    config = dict(parse_qsl(query)) or None
+    config = dict(parse_qsl(query))
+    data_dir = config.pop("data_dir", None)
 
     if ":" in url_part:
         instance_name, port_str = url_part.rsplit(":", 1)
@@ -246,7 +256,8 @@ def parse_pg0_url(db_url: str) -> Pg0Url:
         port=port,
         username=username,
         password=password,
-        config=config,
+        config=config or None,
+        data_dir=data_dir,
     )
 
 
@@ -268,7 +279,12 @@ async def resolve_database_url(db_url: str) -> str:
         # A kwargs BAG, assembled conditionally below. Inferred, its value type is the union of
         # everything in it, so the `**` unpack is checked as if every key could be every type --
         # one diagnostic per parameter of the callee, none of them real.
-        kwargs: dict[str, Any] = {"name": parsed.instance_name, "port": parsed.port, "config": parsed.config}
+        kwargs: dict[str, Any] = {
+            "name": parsed.instance_name,
+            "port": parsed.port,
+            "config": parsed.config,
+            "data_dir": parsed.data_dir,
+        }
         if parsed.username is not None:
             kwargs["username"] = parsed.username
         if parsed.password is not None:

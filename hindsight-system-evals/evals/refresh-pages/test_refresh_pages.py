@@ -8,7 +8,7 @@ Each case has a ``category`` and its test id is ``<category>/<case id>``, so
   ``hq-numeric-outage``);
 * update — a later wave changes what the page says, and the page follows it
   (``hq-owner-latest``, ``du-oncall-departed``, ``du-renamed-service``,
-  ``du-backup-correction``);
+  ``du-backup-correction``, ``du-later-dated-owner``);
 * aggregation — a list or count grows or loses a member (``hq-count-billing``,
   ``du-enterprise-plan``, ``du-launch-risk``, ``du-chained-sections``);
 * no_overreach — the bank does not say it, or says it only for one scope

@@ -295,6 +295,56 @@ class DeletedDocument:
 
 
 @dataclass
+class DocumentSelector:
+    """Which of a bank's documents a bulk delete takes. Every given filter must hold (AND); one
+    that is ``None`` does not filter. ``metadata`` is exact string equality on every key of the
+    document metadata a retain recorded."""
+
+    document_ids: list[str] | None = None
+    id_prefix: str | None = None
+    tags: list[str] | None = None
+    tags_match: TagsMatch = "any_strict"
+    metadata: dict[str, str] | None = None
+    _id_set: frozenset[str] | None = field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.document_ids is not None:
+            self._id_set = frozenset(self.document_ids)
+
+    def is_empty(self) -> bool:
+        """True when no filter is given — which would select every document."""
+        return self.document_ids is None and self.id_prefix is None and not self.tags and not self.metadata
+
+    def matches(self, document_id: str, metadata: Mapping[str, Any] | None) -> bool:
+        """Whether one document passes the id and metadata filters, in Python. The tag filter is
+        left to the query that listed it, which already speaks every ``tags_match`` mode."""
+        if self._id_set is not None and document_id not in self._id_set:
+            return False
+        if self.id_prefix is not None and not document_id.startswith(self.id_prefix):
+            return False
+        have = metadata or {}
+        return all(k in have and str(have[k]) == v for k, v in (self.metadata or {}).items())
+
+
+@dataclass
+class DocumentsSourceUnits:
+    """A batch of documents' experience/world memory ids and their total memory count, read
+    before a bulk delete. :class:`DocumentSourceUnits` for many documents."""
+
+    unit_ids: list[str]
+    units_count: int
+
+
+@dataclass
+class DeletedDocuments:
+    """What deleting a batch of documents found: the ids that existed, and their uploaded files'
+    storage keys."""
+
+    deleted_ids: list[str]
+    file_storage_keys: list[str]
+
+
+@dataclass
 class DocumentTags:
     """A document's current tags. ``tags`` is ``None`` when they could not be read — the
     document is absent, or its record does not carry them — which is never "no tags"."""
@@ -1437,7 +1487,11 @@ class MemoriesExtension(Extension, ABC):
         tag_groups: list | None = None,
         exclude_ids: list[str] | None = None,
     ) -> list["PageMatch"]:
-        """Pure vector search over the bank's pages, for the reflect tool.
+        """Pure vector search over the bank's pages.
+
+        **No longer called by the engine**: reflect ranks pages with :meth:`search_pages` since
+        #6010, because a page vector alone only sees the start of the page. Kept for
+        extension-API compatibility. Remove in 2.x.
 
         Separate from :meth:`search_pages` because the two want different answers, not
         different tunings of one: this one reports ``score`` as a **similarity in [0, 1]**, which
@@ -3369,6 +3423,73 @@ class MemoriesExtension(Extension, ABC):
         # facts-delete above.
         await self.delete_document_record(bank_id=bank_id, document_id=document_id)
         return DeletedDocument(deleted=_record is not None, file_storage_key=file_storage_key)
+
+    async def select_document_ids(self, *, conn, fq_table, bank_id: str, selector: DocumentSelector) -> list[str]:
+        """The ids of the bank's documents ``selector`` matches, sorted — a bulk delete's set.
+
+        Default: pages :meth:`list_documents` (the store's own registry, tag-filtered there) and
+        applies the rest of the selector in Python. Postgres selects from `documents`."""
+        found: list[str] = []
+        offset = 0
+        while True:
+            page = await self.list_documents(
+                bank_id=bank_id,
+                **_tag_filter_kwargs(selector.tags, selector.tags_match, None),
+                limit=1000,
+                offset=offset,
+            )
+            items = page["items"]
+            for item in items:
+                if selector.matches(item["id"], item.get("document_metadata")):
+                    found.append(item["id"])
+            offset += len(items)
+            if len(items) < 1000:
+                return sorted(found)
+
+    async def lock_document_rows(self, *, conn, fq_table, bank_id: str, document_ids: list[str]) -> None:
+        """Row-lock a batch of documents in id order before touching their memories — the bulk
+        form of :meth:`lock_document_row`. Default: :meth:`lock_document_row` per id, in order."""
+        for document_id in sorted(document_ids):
+            await self.lock_document_row(conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id)
+
+    async def documents_source_units(
+        self, *, conn, fq_table, bank_id: str, document_ids: list[str]
+    ) -> DocumentsSourceUnits:
+        """:meth:`document_source_units` for a batch of documents.
+
+        Default: one :meth:`document_source_units` per document. A store whose reads are round
+        trips should override it to read the batch at once; Postgres reads `memory_units` once."""
+        unit_ids: list[str] = []
+        units_count = 0
+        for document_id in document_ids:
+            one = await self.document_source_units(
+                conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id
+            )
+            unit_ids.extend(one.unit_ids)
+            units_count += one.units_count
+        return DocumentsSourceUnits(unit_ids=unit_ids, units_count=units_count)
+
+    async def delete_documents_rows(
+        self, *, conn, ops, fq_table, bank_id: str, document_ids: list[str], unit_ids: list[str]
+    ) -> DeletedDocuments:
+        """Delete a batch of documents and their memories — the bulk document delete's write.
+
+        ``unit_ids`` are the batch's memories from :meth:`documents_source_units`. Default: one
+        :meth:`delete_document_rows` per document, each handed the batch's ids (the default
+        ignores them). A store whose writes are round trips should override it to delete the
+        batch in one write; Postgres drops the batch's links, then its `documents` rows in one
+        statement, whose FK cascade takes the memories."""
+        deleted_ids: list[str] = []
+        file_storage_keys: list[str] = []
+        for document_id in document_ids:
+            one = await self.delete_document_rows(
+                conn=conn, ops=ops, fq_table=fq_table, bank_id=bank_id, document_id=document_id, unit_ids=unit_ids
+            )
+            if one.deleted:
+                deleted_ids.append(document_id)
+                if one.file_storage_key:
+                    file_storage_keys.append(one.file_storage_key)
+        return DeletedDocuments(deleted_ids=deleted_ids, file_storage_keys=file_storage_keys)
 
     async def current_document_tags(
         self, *, conn, fq_table, bank_id: str, document_id: str, for_update: bool = False

@@ -159,3 +159,29 @@ async def test_the_model_can_read_a_page_it_only_saw_as_a_snippet(client, llm, b
     cited = [m for m in (response.based_on.mental_models or []) if snippet_page["id"] in (m.id or "")]
     assert cited, f"the page the answer was read from must be cited: {response.based_on.mental_models}"
     assert tail in cited[0].text, "the citation shows the page's full text, not the snippet"
+
+
+async def test_reflect_ranks_pages_like_the_page_search_does(client, llm, bank_with_two_pages):
+    """Reflect's page search and the mental-model search API rank pages the same way (#6010).
+
+    Reflect used to rank by the page vector alone, which only covers a page's opening, so a
+    word near the END of a page could not lift it. The query is built to split the two arms:
+    "2027" closes the housing page and appears nowhere else, so only the keyword arm finds it,
+    while "where was she in" are stopwords to the keyword arm but fill the travel page, so the
+    stub's word-overlap vector prefers travel. Vector-only ranking put travel first; fused
+    ranking puts housing first, as the search API does.
+    """
+    query = "where was she in 2027"
+    llm.reset()
+    reflect_loop(llm, answer="The lease runs to 2027.", query=query)
+
+    response = await client.areflect(
+        bank_id=bank_with_two_pages, query="When does Alice's lease end?", include_tool_calls=True
+    )
+
+    (search,) = _tool_calls(response, "search_mental_models")
+    reflect_order = [p["id"] for p in search.output["mental_models"]]
+    found = await client.mental_models.search_mental_models(bank_with_two_pages, q=query)
+    assert reflect_order == [r.id for r in found.results], "reflect and the search API rank pages alike"
+    top = await client.mental_models.get_mental_model(bank_with_two_pages, reflect_order[0], detail="full")
+    assert top.content.strip().endswith("The lease runs to 2027."), "the page whose tail matches comes first"

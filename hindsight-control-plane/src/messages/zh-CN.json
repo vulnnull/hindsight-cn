@@ -762,7 +762,8 @@
       "exportBank": "导出记忆库",
       "importBank": "导入记忆库",
       "cloneBank": "克隆记忆库",
-      "knowledgeIngest": "知识导入"
+      "knowledgeIngest": "知识导入",
+      "deleteDocuments": "批量删除文档"
     },
     "table": {
       "id": "操作 ID",
@@ -1611,7 +1612,8 @@
     "actionCreateKnowledgeBank": "创建知识库",
     "actionDeleteKnowledgeBank": "删除知识库",
     "actionIngestKnowledgeText": "导入知识文本",
-    "actionDeleteKnowledgeDocument": "删除知识文档"
+    "actionDeleteKnowledgeDocument": "删除知识文档",
+    "actionDeleteDocuments": "批量删除文档"
   },
   "llmRequestsView": {
     "callVolume": "调用量",
@@ -2283,7 +2285,8 @@
       },
       "llmRequests": {
         "list": "列出 LLM 请求失败",
-        "stats": "获取 LLM 请求统计失败"
+        "stats": "获取 LLM 请求统计失败",
+        "get": "获取 LLM 请求失败"
       },
       "tags": {
         "list": "列出标签失败"

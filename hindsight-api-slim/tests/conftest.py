@@ -3,9 +3,11 @@ Pytest configuration and shared fixtures.
 """
 
 import asyncio
+import hashlib
 import importlib.util
 import inspect
 import os
+import re
 from pathlib import Path
 
 import filelock
@@ -57,8 +59,10 @@ except ImportError:
     pass
 
 from hindsight_api import LLMConfig, LocalSTEmbeddings, MemoryEngine, RequestContext
+from hindsight_api.config import get_config
 from hindsight_api.engine.cross_encoder import LocalSTCrossEncoder
 from hindsight_api.engine.query_analyzer import DateparserQueryAnalyzer, Text2DateQueryAnalyzer
+from hindsight_api.engine.shared_models import SharedLocalCrossEncoder, SharedLocalEmbeddings
 from hindsight_api.engine.task_backend import SyncTaskBackend
 from hindsight_api.pg0 import EmbeddedPostgres
 from hindsight_api.tracing import unregister_span_recorder
@@ -190,9 +194,18 @@ def _restore_global_metrics_collector():
     metrics_module.reset_metrics_collector(before)
 
 
-# Default pg0 instance configuration for tests
-DEFAULT_PG0_INSTANCE_NAME = "hindsight-test"
-DEFAULT_PG0_PORT = int(os.environ.get("HINDSIGHT_TEST_PG_PORT", "5556"))
+# Each checkout (git worktree) gets a test Postgres of its own: its own instance, a free port,
+# and its data inside the checkout. A run in another worktree used to share one instance and
+# wipe this run's banks at its start (_cleanup_stale_test_data). Removing the checkout removes
+# the database too: Postgres shuts itself down once its data folder is gone.
+_CHECKOUT = Path(__file__).resolve().parents[2]
+DEFAULT_PG0_INSTANCE_NAME = "hindsight-test-{}-{}".format(
+    re.sub(r"[^A-Za-z0-9-]", "-", _CHECKOUT.name)[:30],
+    hashlib.sha256(str(_CHECKOUT).encode()).hexdigest()[:6],
+)
+DEFAULT_PG0_DATA_DIR = _CHECKOUT / ".local-db" / "test"
+_TEST_PG_PORT = os.environ.get("HINDSIGHT_TEST_PG_PORT")
+DEFAULT_PG0_PORT = int(_TEST_PG_PORT) if _TEST_PG_PORT else None
 
 # Keep the background MaintenanceLoop from auto-starting during tests. In
 # production it sweeps retention and re-schedules consolidation, but its timers
@@ -286,9 +299,11 @@ def pg0_db_url(db_url, tmp_path_factory, worker_id):
         _parsed = _parse_pg0_url(db_url)
         pg0_instance_name = _parsed.instance_name or DEFAULT_PG0_INSTANCE_NAME
         pg0_instance_port = _parsed.port or DEFAULT_PG0_PORT
+        pg0_data_dir = _parsed.data_dir
     else:
         pg0_instance_name = DEFAULT_PG0_INSTANCE_NAME
         pg0_instance_port = DEFAULT_PG0_PORT
+        pg0_data_dir = str(DEFAULT_PG0_DATA_DIR)
 
     # Get shared temp dir for coordination between xdist workers
     if worker_id == "master":
@@ -322,6 +337,7 @@ def pg0_db_url(db_url, tmp_path_factory, worker_id):
             pg0 = EmbeddedPostgres(
                 name=pg0_instance_name,
                 port=pg0_instance_port,
+                data_dir=pg0_data_dir,
                 config={
                     "max_connections": "300",
                     "log_lock_waits": "on",
@@ -667,7 +683,11 @@ def embeddings(tmp_path_factory, worker_id):
     lock_file = root_tmp_dir / "embeddings_init.lock"
 
     _skip_without_local_ml("embeddings")
+    # Through the same switch as the API: with sharing on, every xdist worker (and every
+    # worktree running tests) uses one copy of the model instead of loading its own.
     emb = LocalSTEmbeddings()
+    if get_config().local_models_shared:
+        emb = SharedLocalEmbeddings(emb)
 
     # Serialize model initialization across workers
     with filelock.FileLock(str(lock_file)):
@@ -700,6 +720,8 @@ def cross_encoder(tmp_path_factory, worker_id):
 
     _skip_without_local_ml("cross_encoder")
     ce = LocalSTCrossEncoder()
+    if get_config().local_models_shared:
+        ce = SharedLocalCrossEncoder(ce)
 
     # Serialize model initialization across workers
     with filelock.FileLock(str(lock_file)):

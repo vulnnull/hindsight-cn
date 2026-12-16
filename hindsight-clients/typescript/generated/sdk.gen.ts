@@ -80,6 +80,9 @@ import type {
   DeleteDocumentData,
   DeleteDocumentErrors,
   DeleteDocumentResponses,
+  DeleteDocumentsData,
+  DeleteDocumentsErrors,
+  DeleteDocumentsResponses,
   DeleteKnowledgeBankData,
   DeleteKnowledgeBankErrors,
   DeleteKnowledgeBankOperationData,
@@ -204,6 +207,9 @@ import type {
   GetKnowledgePassageMediaResponses,
   GetLivenessData,
   GetLivenessResponses,
+  GetLlmRequestData,
+  GetLlmRequestErrors,
+  GetLlmRequestResponses,
   GetMemoriesData,
   GetMemoriesErrors,
   GetMemoriesResponses,
@@ -1876,6 +1882,27 @@ export const getChunk = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * Delete documents in bulk
+ *
+ * Delete every document that matches a filter — `document_ids`, `id_prefix`, `tags` and/or `metadata` (all given filters must match; at least one is required) — with the same cascade as deleting one document: its memory units, their links, and the observations built on them.
+ *
+ * With `dry_run: true` nothing changes and the response carries the counts the delete would remove: documents, memory units, observations, and surviving facts from other documents that go back to consolidation. Counts are over the whole selection, so an observation built on two selected documents counts once.
+ *
+ * Otherwise the delete runs as one background operation: it returns an `operation_id` to poll at GET /v1/default/banks/{bank_id}/operations/{operation_id}, whose result_metadata carries the same counts as batches complete. It works through the documents in batches and queues one graph maintenance at the end, instead of one per document. Re-sending the request is safe: documents already gone are skipped. This operation cannot be undone.
+ */
+export const deleteDocuments = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteDocumentsData, ThrowOnError>
+) =>
+  (options.client ?? client).post<DeleteDocumentsResponses, DeleteDocumentsErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/documents/delete",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * List async operations
  *
  * Get a list of async operations for a specific agent, with optional filtering by status and operation type. Results are sorted by most recent first.
@@ -2665,7 +2692,7 @@ export const getAuditLog = <ThrowOnError extends boolean = false>(
 /**
  * List LLM request traces
  *
- * List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).
+ * List traced LLM requests for a bank, ordered by most recent first. Requires LLM request tracing to be enabled (HINDSIGHT_API_LLM_TRACE_ENABLED). Each item's `input` and `output` are only a short preview, never the full text: a value longer than 2000 bytes of JSON is replaced by `{"_truncated": true, "_original_bytes": N, "preview": "<first 2000 bytes>"}`. Use GET /v1/default/banks/{bank_id}/llm-requests/{request_id} to read one request in full. Requests older than HINDSIGHT_API_LLM_TRACE_RETENTION_DAYS are deleted; `retention_days` in the response says how many days are kept (null = forever).
  */
 export const listLlmRequests = <ThrowOnError extends boolean = false>(
   options: Options<ListLlmRequestsData, ThrowOnError>
@@ -2685,5 +2712,18 @@ export const llmRequestStats = <ThrowOnError extends boolean = false>(
 ) =>
   (options.client ?? client).get<LlmRequestStatsResponses, LlmRequestStatsErrors, ThrowOnError>({
     url: "/v1/default/banks/{bank_id}/llm-requests/stats",
+    ...options,
+  });
+
+/**
+ * Get LLM request trace
+ *
+ * Get one traced LLM request with its full `input` and `output` (the list endpoint returns only a preview of them). Same fields as an item of the list.
+ */
+export const getLlmRequest = <ThrowOnError extends boolean = false>(
+  options: Options<GetLlmRequestData, ThrowOnError>
+) =>
+  (options.client ?? client).get<GetLlmRequestResponses, GetLlmRequestErrors, ThrowOnError>({
+    url: "/v1/default/banks/{bank_id}/llm-requests/{request_id}",
     ...options,
   });
