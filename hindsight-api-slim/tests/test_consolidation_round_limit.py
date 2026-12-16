@@ -143,3 +143,36 @@ async def test_unlimited_round_processes_all(memory: MemoryEngine, request_conte
     assert still_unconsolidated == 0
 
     await memory.delete_bank(bank_id, request_context=request_context)
+
+
+@pytest.mark.asyncio
+async def test_capped_pending_count_is_logged_as_a_floor(memory: MemoryEngine, request_context, caplog):
+    """A backlog past the count cap must not be logged as an exact total (#7582): '100000'
+    unchanged for hours reads as a stuck queue, while the real backlog can be any size above it."""
+    bank_id = f"test-count-cap-{uuid.uuid4().hex[:8]}"
+    await memory.ensure_bank_profile(bank_id=bank_id, request_context=request_context)
+    with patch.object(
+        memory._config_resolver, "resolve_full_config", return_value=_make_config(enable_observations=False)
+    ):
+        for i in range(6):
+            await memory.retain_async(
+                bank_id=bank_id,
+                content=f"Fact number {i}: The user enjoys activity {i} on weekends.",
+                request_context=request_context,
+            )
+
+    with (
+        patch("hindsight_api.engine.consolidation.consolidator._COUNT_LIMIT", 3),
+        patch.object(
+            memory._config_resolver,
+            "resolve_full_config",
+            return_value=_make_config(consolidation_max_memories_per_round=1),
+        ),
+        patch.object(memory, "submit_async_consolidation"),
+        caplog.at_level("INFO", logger="hindsight_api.engine.consolidation.consolidator"),
+    ):
+        await run_consolidation_job(memory_engine=memory, bank_id=bank_id, request_context=request_context)
+
+    assert f"bank={bank_id} total_unconsolidated=3+" in caplog.text
+    assert "at least 2 remaining" in caplog.text
+    await memory.delete_bank(bank_id, request_context=request_context)
