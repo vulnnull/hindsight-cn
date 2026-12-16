@@ -1,8 +1,8 @@
 ---
 title: "OpenBot Agents Can Keep Their Memory in Hindsight"
 authors: [benfrank241]
-slug: "2026/12/15/openbot-memory"
-date: 2026-12-15T12:00
+slug: "2026/12/16/openbot-memory"
+date: 2026-12-16T12:00
 tags: [hindsight, openbot, agent-memory, multi-agent, mcp, integrations]
 description: "OpenBot 0.87.0 lets you set Hindsight as an agent's memory, not just an extra tool. Here is what changes, what turns off, and how to set it up."
 image: /img/blog/openbot-memory.png
