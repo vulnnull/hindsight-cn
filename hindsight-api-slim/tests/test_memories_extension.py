@@ -912,9 +912,15 @@ class _InMemoryRetainSession(RetainSession):
                 if stored != part.expect_content_hash:
                     raise StoreWriteConflict(f"document {part.document_id} moved under this retain")
         unit_ids: dict[str, list[str]] = {}
+        # The first part of a document supplies its record: body, hash and metadata, the metadata
+        # REPLACING the stored map, as a store's write does. A later part of the same retain may
+        # carry no body at all (the pipeline frees it as it streams).
+        first_parts: set[str] = set()
         for part in self._parts:
             # Session parts carry FactRecord objects and the store's document schema,
             # not the SQL pipeline's processed facts or an alternate chunks/text shape.
+            is_first = part.document_id not in first_parts
+            first_parts.add(part.document_id)
             if part.document_id not in self._store.documents:
                 await self._store.put_document(
                     bank_id=self._bank_id,
@@ -926,9 +932,11 @@ class _InMemoryRetainSession(RetainSession):
                     metadata=part.metadata,
                 )
             doc = self._store.documents[part.document_id]
-            if part.document_body is not None:
-                doc["original_text"] = part.document_body
-            doc["content_hash"] = part.content_hash
+            if is_first:
+                if part.document_body is not None:
+                    doc["original_text"] = part.document_body
+                doc["content_hash"] = part.content_hash
+                doc["metadata"] = dict(part.metadata or {})
             if part.chunk_texts:
                 # `chunk_offset` is per document, so a part is placed at its offset rather than
                 # appended — two parts of one document can arrive in either order.

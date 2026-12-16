@@ -171,6 +171,17 @@ DOC_META_ATTACHMENT_FILENAMES = "attachment_filenames"
 #: ``documents.file_storage_key`` holds for a bank whose documents live in SQL. The upload's name
 #: and content type ride on the record's own ``file_original_name`` / ``file_content_type``.
 DOC_META_FILE_STORAGE_KEY = "file_storage_key"
+#: The queued append operations whose text the stored body already holds, as a JSON list of
+#: operation ids. It is the store-owned twin of `async_operations.appended_document_ids`: a store
+#: writes the body outside any SQL transaction, so the mark that stops a re-run append from adding
+#: its text twice has to ride the record write that adds the text (#7522).
+DOC_META_APPLIED_APPENDS = "applied_append_operation_ids"
+#: The key the marks travel under in ``retain_params`` (and so on the retain item that becomes
+#: them) until :func:`document_record_metadata` moves them to :data:`DOC_META_APPLIED_APPENDS`. They
+#: ride there because every store-owned write path already builds its record metadata from
+#: ``retain_params``: a separate argument would have to be threaded to each of them, and a path that
+#: forgot it would write a record without the marks and fail nothing.
+RETAIN_PARAM_APPLIED_APPENDS = "_applied_append_operation_ids"
 CONSOLIDATED_NO = "0"
 CONSOLIDATED_YES = "1"
 
@@ -187,12 +198,35 @@ def document_record_metadata(
     placeholders) carry the names they read back with it.
     """
     out: dict[str, str] = {}
-    if retain_params:
-        out[DOC_META_RETAIN_PARAMS] = json.dumps(retain_params)
+    params = dict(retain_params or {})
+    # Not a replayable parameter: a reprocess replaying it would re-mark appends it never ran.
+    applied_appends = params.pop(RETAIN_PARAM_APPLIED_APPENDS, None)
+    if params:
+        out[DOC_META_RETAIN_PARAMS] = json.dumps(params)
     names = {str(k): str(v) for k, v in (attachment_filenames or {}).items() if k and v}
     if names:
         out[DOC_META_ATTACHMENT_FILENAMES] = json.dumps(names, sort_keys=True)
+    if applied_appends:
+        out[DOC_META_APPLIED_APPENDS] = json.dumps(sorted(set(applied_appends)))
     return out
+
+
+def document_applied_appends(record: "Mapping | None") -> list[str]:
+    """The append operation ids a store-owned document record says its body already holds.
+
+    Tolerant like :func:`document_attachment_filenames`: a record written before the key existed,
+    or one whose value does not parse, holds none — which re-runs an append exactly as before.
+    """
+    raw = ((record or {}).get("metadata") or {}).get(DOC_META_APPLIED_APPENDS)
+    if not raw:
+        return []
+    try:
+        decoded = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return []
+    if not isinstance(decoded, list):
+        return []
+    return [str(op_id) for op_id in decoded if op_id]
 
 
 def document_attachment_filenames(record: "Mapping | None") -> dict[str, str]:
@@ -1158,6 +1192,10 @@ class DocumentBase:
     original_text: str | None
     content_hash: str | None
     attachment_filenames: dict[str, str] = field(default_factory=dict)
+    #: The queued appends this body already holds, from a store-owned record
+    #: (:data:`DOC_META_APPLIED_APPENDS`). Empty for a Postgres document, whose marks live on the
+    #: operations instead (`async_operations.result_metadata.appended_document_ids`).
+    applied_append_operation_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -3994,6 +4032,7 @@ class MemoriesExtension(Extension, ABC):
             original_text=record.get("original_text"),
             content_hash=record.get("content_hash"),
             attachment_filenames=document_attachment_filenames(record),
+            applied_append_operation_ids=document_applied_appends(record),
         )
 
     async def document_updated_at(self, *, backend, fq_table, bank_id: str, document_id: str) -> datetime | None:

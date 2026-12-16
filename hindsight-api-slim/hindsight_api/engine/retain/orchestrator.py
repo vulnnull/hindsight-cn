@@ -196,7 +196,8 @@ async def _persist_append_applied(conn: Any, operation_ids: Sequence[str], docum
     too; the order is always document first, then operation ids sorted, so it cannot deadlock.
 
     Postgres-held documents only. A store that owns its documents writes the body outside any SQL
-    transaction, so there is nowhere atomic to put the mark, and its appends are not covered yet.
+    transaction, so its mark rides the store's own record write instead
+    (``DOC_META_APPLIED_APPENDS``, set in ``retain_batch``).
     """
     for operation_id in sorted(operation_ids):
         await _persist_operation_document_id(
@@ -225,6 +226,32 @@ async def applied_append_operations(pool: Any, operation_ids: Iterable[str], doc
             ]:
                 applied.add(str(row["operation_id"]))
     return applied
+
+
+async def finished_operations(pool: Any, operation_ids: Iterable[str]) -> set[str]:
+    """Which of these operations can never run again: completed, or no longer recorded at all.
+
+    What keeps a store-owned record's append marks bounded. A store writes the record's metadata
+    whole on every write, so each append carries the earlier marks forward, and drops the ones whose
+    operation cannot be re-run and so no longer needs one.
+    """
+    ids: list[uuid.UUID] = []
+    unparseable: set[str] = set()
+    for operation_id in set(operation_ids):
+        try:
+            ids.append(uuid.UUID(operation_id))
+        except ValueError:
+            # No operation can carry it, so nothing will re-run under it: drop it, don't fail.
+            unparseable.add(operation_id)
+    if not ids:
+        return unparseable
+    async with acquire_with_retry(pool) as conn:
+        rows = await conn.fetch(
+            f"SELECT operation_id, status FROM {fq_table('async_operations')} WHERE operation_id = ANY($1)",
+            ids,
+        )
+    still_runnable = {str(row["operation_id"]) for row in rows if row["status"] != "completed"}
+    return ({str(operation_id) for operation_id in ids} - still_runnable) | unparseable
 
 
 def utcnow():
@@ -2051,6 +2078,7 @@ async def retain_batch(
         # record of a store that owns the document store (whose SQL row, when there was one,
         # kept `original_text` NULL — reading it there silently turned the append into a replace).
         from ..memories import get_memories
+        from ..memories.base import RETAIN_PARAM_APPLIED_APPENDS
 
         async with acquire_with_retry(pool) as conn:
             base = await get_memories().read_document_base(
@@ -2064,10 +2092,14 @@ async def retain_batch(
         # `sync_document_attachments` instead, so this stays empty there.)
         prior_filenames: dict[str, str] = base.attachment_filenames if base else {}
         first = contents_dicts[0]
+        # A store-owned record carries the marks of the appends its body holds; they came with the
+        # body in the one read above, so they describe exactly that body.
+        record_marks = set(base.applied_append_operation_ids) if base else set()
         if existing_text and append_operation_ids:
             # Read after the body: text marked as applied is in the body just read, so it must not
-            # be added again (#7444).
+            # be added again (#7444, #7522).
             applied = await applied_append_operations(pool, append_operation_ids, effective_doc_id)
+            applied |= record_marks.intersection(append_operation_ids)
             contents_dicts = [
                 item for item, op_id in zip(contents_dicts, item_operation_ids, strict=True) if op_id not in applied
             ]
@@ -2123,6 +2155,20 @@ async def retain_batch(
                     append_split = _AppendSplit(stored_body=existing_text, tail=join_document_parts(_parts[1:]))
         elif append_resumes and existing_text and full_document_body is None:
             append_split = _AppendSplit(stored_body=existing_text, tail="")
+        if get_memories().store_owned_for(bank_id) and contents_dicts and (append_operation_ids or record_marks):
+            # The store writes the body outside any SQL transaction, so the mark goes in the record
+            # write that adds the text (#7522). On the first item, because `retain_params` is built
+            # from it and every store-owned write builds its record metadata from `retain_params`
+            # (`document_record_metadata`). The write replaces the record's metadata, so the marks of
+            # appends that may still run again are carried forward; a session store commits a
+            # document's record once, from its first part, so a later sub-batch cannot drop them.
+            # Not covered: a store with no session splits an oversized append, and each later slice
+            # rewrites the record without the marks.
+            carried = record_marks - await finished_operations(pool, record_marks)
+            contents_dicts[0] = cast(
+                RetainContentDict,
+                {**contents_dicts[0], RETAIN_PARAM_APPLIED_APPENDS: sorted(carried | set(append_operation_ids))},
+            )
         if existing_text or len(contents_dicts) != len(contents):
             # Rebuild contents list to match
             contents = _build_contents(contents_dicts, document_tags, bank_timezone(config))

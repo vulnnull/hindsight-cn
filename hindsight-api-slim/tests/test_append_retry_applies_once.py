@@ -15,9 +15,12 @@ import pytest
 import pytest_asyncio
 
 from hindsight_api.config import clear_config_cache
+from hindsight_api.engine.memories import set_memories
+from hindsight_api.engine.memories.base import DOC_META_APPLIED_APPENDS
 from hindsight_api.engine.providers.mock_llm import MockLLM
 from hindsight_api.engine.response_models import LLMCallResult, TokenUsage
 from hindsight_api.engine.retain.fold import FoldMemberRef
+from tests.test_memories_extension import InMemoryMemories
 
 # The appends wait in the shared async_operations table, where a concurrent worker test could claim them.
 pytestmark = pytest.mark.xdist_group("worker_tests")
@@ -242,6 +245,102 @@ async def test_an_oversized_append_run_again_is_not_repeated(
 
 @pytest.mark.asyncio
 async def test_two_appends_of_the_same_text_are_both_kept(memory, request_context, bank_id):
+    """The mark belongs to the operation: a caller may append the same message twice."""
+    for _ in range(2):
+        await memory._handle_batch_retain(await _queue_append(memory, request_context, bank_id, [_turn(90)]))
+
+    assert await _messages(memory, bank_id, request_context) == ["m90", "m90"]
+
+
+# A store that owns its documents writes the body outside any SQL transaction, so the mark rides the
+# store's own record write instead of the operation row (#7522). The stub store does not replace a
+# document's facts on a re-run, so these check the stored body; the suite run against a real store
+# that owns its documents checks the facts with the tests above.
+
+
+@pytest.fixture
+def store_owned():
+    store = InMemoryMemories()
+    set_memories(store)
+    yield store
+    set_memories(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_turns", [0, 1, 6], ids=["new-document", "one-chunk", "many-chunks"])
+async def test_a_store_owned_append_run_again_after_it_was_written_changes_nothing(
+    memory, request_context, bank_id, store_owned, stored_turns
+):
+    if stored_turns:
+        await memory._handle_batch_retain(
+            await _queue_append(memory, request_context, bank_id, [_turn(n) for n in range(stored_turns)])
+        )
+    task = await _queue_append(memory, request_context, bank_id, [_turn(90)])
+
+    await memory._handle_batch_retain(task)
+    expected = [f"m{n}" for n in range(stored_turns)] + ["m90"]
+    assert await _messages(memory, bank_id, request_context) == expected
+
+    await memory._handle_batch_retain(task)
+
+    assert await _messages(memory, bank_id, request_context) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_store_owned_append_run_again_after_a_later_append_changes_nothing(
+    memory, request_context, bank_id, store_owned
+):
+    """The worker died after the store write, and another append landed before the re-run.
+
+    The later append rewrote the record's metadata, so it must have carried the earlier mark forward.
+    """
+    first, later = [await _queue_append(memory, request_context, bank_id, [_turn(n)]) for n in (90, 91)]
+    await memory._handle_batch_retain(first)
+    await memory._handle_batch_retain(later)
+
+    await memory._handle_batch_retain(first)
+
+    assert await _messages(memory, bank_id, request_context) == ["m90", "m91"]
+
+
+@pytest.mark.asyncio
+async def test_folded_store_owned_appends_run_again_in_another_fold_are_applied_once(
+    memory, request_context, bank_id, store_owned
+):
+    first, second, third, later = [
+        await _queue_append(memory, request_context, bank_id, [_turn(number)]) for number in (90, 91, 92, 93)
+    ]
+    await memory._handle_batch_retain(_fold([first, second, third]))
+
+    await memory._handle_batch_retain(_fold([first, second]))
+    await memory._handle_batch_retain(_fold([third, later]))
+
+    assert await _messages(memory, bank_id, request_context) == ["m90", "m91", "m92", "m93"]
+
+
+@pytest.mark.asyncio
+async def test_a_store_owned_record_drops_the_marks_of_finished_appends(memory, request_context, bank_id, store_owned):
+    """A mark is needed only while its operation can still run again, so the record stays bounded."""
+    first, later = [await _queue_append(memory, request_context, bank_id, [_turn(n)]) for n in (90, 91)]
+    await memory._handle_batch_retain(first)
+    async with (await memory._get_pool()).acquire() as conn:
+        await conn.execute(
+            "UPDATE async_operations SET status = 'completed' WHERE operation_id = $1",
+            uuid.UUID(first["operation_id"]),
+        )
+    # A mark no operation could carry is dropped too, not an error.
+    metadata = store_owned.documents[DOCUMENT]["metadata"]
+    marks = json.loads(metadata[DOC_META_APPLIED_APPENDS])
+    metadata[DOC_META_APPLIED_APPENDS] = json.dumps([*marks, "not-an-operation-id"])
+
+    await memory._handle_batch_retain(later)
+
+    metadata = store_owned.documents[DOCUMENT]["metadata"]
+    assert json.loads(metadata[DOC_META_APPLIED_APPENDS]) == [later["operation_id"]]
+
+
+@pytest.mark.asyncio
+async def test_two_store_owned_appends_of_the_same_text_are_both_kept(memory, request_context, bank_id, store_owned):
     """The mark belongs to the operation: a caller may append the same message twice."""
     for _ in range(2):
         await memory._handle_batch_retain(await _queue_append(memory, request_context, bank_id, [_turn(90)]))
