@@ -1843,6 +1843,12 @@ async def _fetch_unconsolidated_rows(
 _COUNT_LIMIT = 100_000
 
 
+def _fmt_pending(count: int) -> str:
+    """A pending count for logs: at the cap it is only a floor, so say so (#7582) — an unmarked
+    ``100000`` reads the same for a 100k and a 400k backlog, and frozen for a growing one."""
+    return f"{count}+" if count >= _COUNT_LIMIT else str(count)
+
+
 async def _count_unconsolidated_rows(
     conn,
     bank_id: str,
@@ -2030,8 +2036,8 @@ async def _run_consolidation_job(
         logger.debug(f"No new memories to consolidate for bank {bank_id}")
         return {"status": "no_new_memories", "bank_id": bank_id, "memories_processed": 0}
 
-    logger.info(f"[CONSOLIDATION] bank={bank_id} total_unconsolidated={total_count}")
-    perf.log(f"[1] Found {total_count} pending memories to consolidate")
+    logger.info(f"[CONSOLIDATION] bank={bank_id} total_unconsolidated={_fmt_pending(total_count)}")
+    perf.log(f"[1] Found {_fmt_pending(total_count)} pending memories to consolidate")
 
     # Initial durable progress snapshot so an operator polling the operation status
     # API sees the job has started and how much work it found, before the first batch
@@ -2437,7 +2443,7 @@ async def _run_consolidation_job(
             logger.info(
                 f"[CONSOLIDATION] bank={bank_id} llm_batch #{batch_num_local}"
                 f" ({len(llm_batch_local)} memories, {batch_perf.llm_calls} llm calls)"
-                f" | processed={cum_processed}/{total_count}"
+                f" | processed={cum_processed}/{_fmt_pending(total_count)}"
                 f" | {', '.join(timing_parts)}"
                 f" | created={local_stats['observations_created']}"
                 f" updated={local_stats['observations_updated']}"
@@ -2581,9 +2587,10 @@ async def _run_consolidation_job(
         )
     elif hit_round_limit:
         remaining = total_count - stats["memories_processed"]
+        remaining_text = f"at least {remaining}" if total_count >= _COUNT_LIMIT else f"~{remaining}"
         logger.info(
             f"[CONSOLIDATION] bank={bank_id} hit round limit of {max_memories_per_round} memories,"
-            f" ~{remaining} remaining. Re-queuing consolidation."
+            f" {remaining_text} remaining. Re-queuing consolidation."
         )
         await memory_engine.submit_async_consolidation(
             bank_id=bank_id,
