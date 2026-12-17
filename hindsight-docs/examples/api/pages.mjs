@@ -71,9 +71,18 @@ console.log(document.markdown);  // YAML frontmatter + body
 const results = await client.searchPages(BANK_ID, 'how do we deploy', { limit: 5 });
 
 for (const hit of results.results) {
-    console.log(`${hit.score.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
+    console.log(`${hit.scores.final.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
 }
 // [/docs:search-pages]
+
+// [docs:search-score-floors]
+// Drop weak matches, so a query no page is about comes back empty
+const floored = await client.searchPages(BANK_ID, 'how do we deploy', { minScores: { semantic: 0.5 } });
+
+for (const hit of floored.results) {
+    console.log(`${hit.name}: semantic=${hit.scores.semantic} keyword=${hit.scores.keyword}`);
+}
+// [/docs:search-score-floors]
 
 // [docs:filter-by-tags]
 // Narrow the tree and search to pages carrying a tag (recall's tags / tags_match / tag_groups)

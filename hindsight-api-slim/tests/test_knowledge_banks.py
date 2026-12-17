@@ -14,7 +14,7 @@ import math
 import sys
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import pytest
 from PIL import Image
@@ -2267,6 +2267,23 @@ async def test_staged_pieces_stay_out_of_sight_until_their_commit(api_client, me
     assert "old blue" not in [h["text"] for h in await _search(api_client, kb, query="blue")]
 
 
+async def test_staged_pieces_keep_what_their_views_are_of(api_client, memory, kb, fake_embedder):
+    """A file too big for one batch's memory is staged in pieces and moved in at its commit. Views marked in an
+    early piece keep their ``view_of`` through the move, so search still returns their thing once."""
+    from hindsight_api.knowledge.store import PassageReplacement, PassageStage
+
+    store = get_knowledge_service(memory).store
+    r = await api_client.post(f"{KB}/{kb}/ingest", json={"items": [{"document_id": "d", "text": "old blue"}]})
+    assert r.status_code == 200, r.text
+    key = (await store.get_documents(kb, ["d"]))["d"].storage_key
+    early = [replace(p, view_of="model") for p in _passages(0, "red one", "red two")]
+    assert await store.stage_passages(kb, [PassageStage("d", early, key)]) == []
+    last = [replace(p, view_of="model") for p in _passages(2, "red three")]
+    done = await store.replace_passages(kb, [PassageReplacement("d", last, key, staged=2)])
+    assert done.skipped_document_ids == []
+    assert [p.view_of for p in (await store.list_passages(kb, ["d"]))["d"]] == ["model"] * 3
+
+
 async def test_a_piece_for_a_replaced_file_is_skipped(api_client, memory, kb):
     from hindsight_api.knowledge.store import PassageStage
 
@@ -2615,6 +2632,193 @@ async def test_media_hits_cost_a_fixed_amount_of_the_budget(api_client, kb):
     hits = await _search(api_client, kb, query="red", max_tokens=2 * MEDIA_HIT_TOKENS)
     assert len(hits) == 2
     assert len(await _search(api_client, kb, query="red", max_tokens=3 * MEDIA_HIT_TOKENS)) == 3
+
+
+def _picture_hits(*hits: tuple[str, int, str | None]) -> list:
+    """Ranked picture hits, best first, as (document, passage index, view_of)."""
+    from hindsight_api.knowledge.store import KnowledgeDocument, KnowledgePassage, SearchHit
+
+    documents = {
+        d: KnowledgeDocument(
+            document_id=d,
+            filename=f"{d}.glb",
+            content_type="model/gltf-binary",
+            media_type="document",
+            size_bytes=1,
+            storage_key=None,
+            content_hash=d,
+            status="ready",
+            error=None,
+            passage_count=4,
+            tags=[],
+        )
+        for d, _, _ in hits
+    }
+    return [
+        SearchHit(KnowledgePassage(i, "image", view_of=view_of), documents[d], 1.0 - n / 10)
+        for n, (d, i, view_of) in enumerate(hits)
+    ]
+
+
+def test_views_of_one_thing_come_back_as_one_result():
+    """Pictures an extension marks as views of one thing (a 3D model drawn from its corners) are one result:
+    the best-ranked view. The others are left out at no cost, and the trace says which result shows them."""
+    from hindsight_api.knowledge.service import MEDIA_HIT_TOKENS, SearchTrace
+
+    class _Engine:
+        _knowledge_service = None
+
+    service = get_knowledge_service(_Engine())  # type: ignore[arg-type]
+    hits = _picture_hits(
+        ("car", 0, "model"), ("car", 2, "model"), ("van", 1, "model"), ("car", 3, "model"), ("bus", 0, "model")
+    )
+    trace = SearchTrace()
+    budgeted = service._within_budget(hits, {}, 2 * MEDIA_HIT_TOKENS, trace)
+    assert [(i.hit.document.document_id, i.hit.passage.index) for i in budgeted.items] == [("car", 0), ("van", 1)]
+    assert budgeted.tokens_used == 2 * MEDIA_HIT_TOKENS
+    assert [(t.outcome, t.merged_into is hits[0]) for t in trace.hits] == [
+        ("returned", False),
+        ("merged", True),
+        ("returned", False),
+        ("merged", True),
+        ("over_budget", False),
+    ]
+    assert [s.action for s in trace.budget_steps] == ["media", "merged", "media", "merged", "skipped"]
+
+
+def test_pictures_not_marked_as_views_stay_results_of_their_own():
+    """Only the extension's mark groups pictures. Unmarked pictures of one file (keyframes, a PDF's pages) are
+    each a result, and so are two different things in one file."""
+    from hindsight_api.knowledge.service import MEDIA_HIT_TOKENS
+
+    class _Engine:
+        _knowledge_service = None
+
+    service = get_knowledge_service(_Engine())  # type: ignore[arg-type]
+    unmarked = _picture_hits(("clip", 4, None), ("clip", 0, None), ("clip", 7, None))
+    assert [i.hit.passage.index for i in service._within_budget(unmarked, {}, 3 * MEDIA_HIT_TOKENS).items] == [4, 0, 7]
+    two_things = _picture_hits(("set", 0, "chair"), ("set", 1, "table"), ("set", 2, "chair"))
+    assert [i.hit.passage.index for i in service._within_budget(two_things, {}, 3 * MEDIA_HIT_TOKENS).items] == [0, 1]
+
+
+class _RanksPictures:
+    """A store whose search returns the pictures it was built with, as deep as it is asked."""
+
+    def __init__(self, hits: list) -> None:
+        self.hits = hits
+        self.asked: list[int] = []
+
+    async def search(self, bank_id: str, vector: list[float], *, top_k: int, **_: object) -> "StoreSearchResult":
+        from hindsight_api.knowledge.store import StoreSearchResult
+
+        self.asked.append(top_k)
+        return StoreSearchResult(self.hits[:top_k])
+
+
+@dataclass
+class _Searched:
+    #: (document, passage index) of each hit ``_search`` kept, best first.
+    kept: list[tuple[str, int]]
+    #: Each depth the store was asked for, in order.
+    asked: list[int]
+
+
+async def _searched(monkeypatch, hits: list, depth: int) -> _Searched:
+    """What ``_search`` keeps from a store holding ``hits``, ``depth`` deep, and each depth it asked the store for."""
+    from hindsight_api.knowledge import service as service_module
+
+    class _Engine:
+        _knowledge_service = None
+
+    monkeypatch.setitem(service_module.SEARCH_CANDIDATES, "low", depth)
+    service = get_knowledge_service(_Engine())  # type: ignore[arg-type]
+    store = _RanksPictures(hits)
+    service._store = store
+    request = service_module.SearchRequest(
+        query="car", query_image=None, filters=service_module.SearchFilters(), budget="low"
+    )
+    found = await service._search("bank", request, [0.0], rerank=False)
+    return _Searched([(h.document.document_id, h.passage.index) for h in found.hits], store.asked)
+
+
+async def test_a_search_short_of_things_asks_again_as_deep_as_their_views_need(monkeypatch):
+    """Views of one thing count once toward the depth. When the depth's hits hold fewer things than the depth
+    because of views, the search asks the store once more, as deep as the views per thing it saw need, and keeps
+    the views it finds of the first ``depth`` things."""
+    hits = _picture_hits(
+        ("car", 0, "model"),
+        ("car", 1, "model"),
+        ("van", 0, "model"),
+        ("car", 2, "model"),
+        ("bus", 0, "model"),
+        ("van", 1, "model"),
+        ("cab", 0, "model"),
+        ("bus", 1, "model"),
+    )
+    # 3 hits held 2 things, 1.5 views each: 3 things need 4.5 hits, asked again 5 deep.
+    got = await _searched(monkeypatch, hits, depth=3)
+    assert got.asked == [3, 5]
+    assert got.kept == [("car", 0), ("car", 1), ("van", 0), ("car", 2), ("bus", 0)]
+
+
+async def test_a_search_with_no_views_asks_the_store_once(monkeypatch):
+    """Unmarked results are each a thing of their own: the depth's hits are the depth's things, as before."""
+    hits = _picture_hits(("clip", 4, None), ("clip", 0, None), ("clip", 7, None), ("clip", 2, None))
+    got = await _searched(monkeypatch, hits, depth=2)
+    assert got.asked == [2]
+    assert got.kept == [("clip", 4), ("clip", 0)]
+
+
+async def test_a_bank_with_fewer_hits_than_the_depth_is_not_asked_again(monkeypatch):
+    """The store returning less than it was asked for has nothing deeper to give."""
+    hits = _picture_hits(("car", 0, "model"), ("car", 1, "model"), ("van", 0, "model"))
+    got = await _searched(monkeypatch, hits, depth=5)
+    assert got.asked == [5]
+    assert got.kept == [("car", 0), ("car", 1), ("van", 0)]
+
+
+async def test_the_second_ask_is_bounded_and_the_search_stops_there(monkeypatch):
+    """One thing's many views ask at most ``MAX_VIEWS_PER_THING`` times deeper, once: still short, the search
+    returns what it holds rather than asking again."""
+    from hindsight_api.knowledge.service import MAX_VIEWS_PER_THING
+
+    # 20 hits, all views of one car: 20 views per thing, asked again at most 16 times deeper, and only once.
+    hits = _picture_hits(*[("car", n, "model") for n in range(40)], ("van", 0, "model"))
+    got = await _searched(monkeypatch, hits, depth=20)
+    assert got.asked == [20, 20 * MAX_VIEWS_PER_THING]
+    assert {d for d, _ in got.kept} == {"car", "van"}
+
+
+def test_only_named_views_of_pictures_and_clips_are_stored():
+    """A ``view_of`` on text, or an empty one (or one that was only NUL), is not stored: the API would show a
+    grouping search never makes."""
+    from hindsight_api.knowledge.ingest_strategy import OutputPassage
+    from hindsight_api.knowledge.service import _drafts_of
+
+    drafts = _drafts_of(
+        [
+            OutputPassage(modality="text", text="red", view_of="model"),
+            OutputPassage(modality="image", data=b"x", mime="image/png", view_of=""),
+            OutputPassage(modality="image", data=b"x", mime="image/png", view_of="\x00"),
+            OutputPassage(modality="image", data=b"x", mime="image/png", view_of="model"),
+        ]
+    )
+    assert [d.view_of for d in drafts] == [None, None, None, "model"]
+
+
+async def test_a_text_hit_is_a_thing_of_its_own_even_marked_as_a_view(monkeypatch):
+    """Text is cut into windows, not views: a text hit counts as its own thing, whatever its ``view_of``, and so
+    does a picture whose ``view_of`` is empty."""
+    from hindsight_api.knowledge.store import KnowledgePassage, SearchHit
+
+    pictures = _picture_hits(("car", 0, "model"), ("car", 1, "model"), ("pic", 0, ""), ("pic", 1, ""))
+    note_document = _picture_hits(("note", 0, None))[0].document
+    note = SearchHit(KnowledgePassage(0, "text", text="red", view_of="model"), note_document, 0.95)
+    hits = [note, pictures[0], pictures[1], pictures[2], pictures[3]]
+    # The first 3 hits hold 2 things (the note, the car): asked again ceil(3 * 3 / 2) = 5 deep.
+    got = await _searched(monkeypatch, hits, depth=3)
+    assert got.asked == [3, 5]
+    assert got.kept == [("note", 0), ("car", 0), ("car", 1), ("pic", 0)]
 
 
 async def test_a_small_bank_finds_its_passages_next_to_a_big_one(api_client, memory, kb, monkeypatch):

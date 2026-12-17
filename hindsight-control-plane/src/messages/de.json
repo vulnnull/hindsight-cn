@@ -2774,7 +2774,7 @@
       "action_media": "Medien",
       "action_media_help": "Ein Bild, eine Seite oder ein Clip: feste Kosten plus Text.",
       "action_merged": "in Ergebnis #{rank}",
-      "action_merged_help": "Schon im Ergebnis eines besseren Treffers: Es kommt dort zurück, nichts wächst.",
+      "action_merged_help": "Schon im Ergebnis eines besseren Treffers (dort zurückgegeben) oder eine weitere Ansicht von etwas, das ein besserer Treffer zeigt (weggelassen). Nichts wächst.",
       "action_widened": "erweitert",
       "action_widened_help": "Restbudget fügte dem Ergebnis eine Passage hinzu (höchstens 5 Passagen).",
       "action_skipped": "übersprungen",

@@ -2774,7 +2774,7 @@
       "action_media": "média",
       "action_media_help": "Une image, page ou clip : un coût fixe plus son texte.",
       "action_merged": "dans le résultat n°{rank}",
-      "action_merged_help": "Déjà dans le résultat d'un meilleur : il revient là, rien ne grandit.",
+      "action_merged_help": "Déjà dans le résultat d'un meilleur (renvoyé là), ou une autre vue de ce que montre un meilleur (omise). Rien ne grandit.",
       "action_widened": "élargie",
       "action_widened_help": "Le budget restant a ajouté un passage au résultat (5 passages au plus).",
       "action_skipped": "ignoré",

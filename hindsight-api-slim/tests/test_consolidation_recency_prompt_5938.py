@@ -1,6 +1,6 @@
 """#5938: what the consolidation prompt gives the model to decide recency.
 
-The model is told the time comparisons instead of making them. The behaviour is graded by the
+Between a fact and an observation the code compares the times (#7302). The behaviour is graded by the
 system evals ``recency-same-day-amendment-arrives-first`` and ``noisy-service-catalogue``.
 """
 
@@ -16,26 +16,6 @@ def test_prompt_times_share_one_format() -> None:
     assert _prompt_time(fact) == "2026-10-21T09:48Z"
     assert _prompt_time("2026-10-21T10:48:00+00:00") == "2026-10-21T10:48Z"
     assert _prompt_time(None) is None
-
-
-def test_observation_newer_than_every_input_fact_is_marked() -> None:
-    # The model is told the comparison instead of making it (#5938).
-    from datetime import datetime, timezone
-
-    from hindsight_api.engine.consolidation.consolidator import _build_observations_for_llm, _stated_at
-    from hindsight_api.engine.response_models import MemoryFact
-
-    amendment = MemoryFact(
-        id="new", text="25 free units", fact_type="observation", mentioned_at="2026-10-21T10:48:00+00:00"
-    )
-    older = MemoryFact(
-        id="old", text="no free units", fact_type="observation", mentioned_at="2026-10-21T08:00:00+00:00"
-    )
-    batch = _stated_at(datetime(2026, 10, 21, 9, 48, tzinfo=timezone.utc))
-
-    marked, unmarked = _build_observations_for_llm([amendment, older], {}, batch)
-    assert marked["newer_than_input_facts"] is True
-    assert "newer_than_input_facts" not in unmarked
 
 
 def test_stated_means_mentioned_at_to_the_minute() -> None:

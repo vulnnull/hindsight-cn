@@ -27,8 +27,8 @@ type PageSearchResult struct {
 	SourceQuery NullableString `json:"source_query,omitempty"`
 	// The page's opening text. A page whose body is still empty says so in words — 'No content yet.' — rather than coming back blank, so a caller can tell an unwritten page from a page whose snippet simply did not render. The marker is produced on the way out; the stored body stays empty and out of the search index.
 	Snippet string `json:"snippet"`
-	// Rank-fusion score in 0..1, where 1.0 means every search arm placed this page first. It reflects where the page ranked for this query, not how well its text matched, so it is only comparable within one result set.
-	Score float32 `json:"score"`
+	// Per-hit scores, named like recall's. `final` is the rank-fusion score in 0..1 the results are ordered by, where 1.0 means every search arm placed this page first; it reflects where it ranked for this query, not how well its text matched, so it is only comparable within one result set. `semantic` (vector similarity, 0-1) and `keyword` (raw BM25 score, scale depends on the text-search backend) are what `min_scores.semantic` / `min_scores.keyword` compare against, null when that arm did not find it. No `reranker`: page search runs none.
+	Scores PageSearchScores `json:"scores"`
 	UpdatedAt NullableString `json:"updated_at,omitempty"`
 }
 
@@ -38,12 +38,12 @@ type _PageSearchResult PageSearchResult
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewPageSearchResult(id string, name string, snippet string, score float32) *PageSearchResult {
+func NewPageSearchResult(id string, name string, snippet string, scores PageSearchScores) *PageSearchResult {
 	this := PageSearchResult{}
 	this.Id = id
 	this.Name = name
 	this.Snippet = snippet
-	this.Score = score
+	this.Scores = scores
 	return &this
 }
 
@@ -211,28 +211,28 @@ func (o *PageSearchResult) SetSnippet(v string) {
 	o.Snippet = v
 }
 
-// GetScore returns the Score field value
-func (o *PageSearchResult) GetScore() float32 {
+// GetScores returns the Scores field value
+func (o *PageSearchResult) GetScores() PageSearchScores {
 	if o == nil {
-		var ret float32
+		var ret PageSearchScores
 		return ret
 	}
 
-	return o.Score
+	return o.Scores
 }
 
-// GetScoreOk returns a tuple with the Score field value
+// GetScoresOk returns a tuple with the Scores field value
 // and a boolean to check if the value has been set.
-func (o *PageSearchResult) GetScoreOk() (*float32, bool) {
+func (o *PageSearchResult) GetScoresOk() (*PageSearchScores, bool) {
 	if o == nil {
 		return nil, false
 	}
-	return &o.Score, true
+	return &o.Scores, true
 }
 
-// SetScore sets field value
-func (o *PageSearchResult) SetScore(v float32) {
-	o.Score = v
+// SetScores sets field value
+func (o *PageSearchResult) SetScores(v PageSearchScores) {
+	o.Scores = v
 }
 
 // GetUpdatedAt returns the UpdatedAt field value if set, zero value otherwise (both if not set or set to explicit null).
@@ -296,7 +296,7 @@ func (o PageSearchResult) ToMap() (map[string]interface{}, error) {
 		toSerialize["source_query"] = o.SourceQuery.Get()
 	}
 	toSerialize["snippet"] = o.Snippet
-	toSerialize["score"] = o.Score
+	toSerialize["scores"] = o.Scores
 	if o.UpdatedAt.IsSet() {
 		toSerialize["updated_at"] = o.UpdatedAt.Get()
 	}
@@ -311,7 +311,7 @@ func (o *PageSearchResult) UnmarshalJSON(data []byte) (err error) {
 		"id",
 		"name",
 		"snippet",
-		"score",
+		"scores",
 	}
 
 	allProperties := make(map[string]interface{})

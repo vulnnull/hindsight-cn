@@ -532,7 +532,7 @@ The same hybrid search as [page search](./pages.md#search-pages), over every men
 results = client.search_mental_models(BANK_ID, q="team communication", limit=5)
 
 for hit in results.results:
-    print(f"{hit.score:.3f}  {hit.name}: {hit.snippet}")
+    print(f"{hit.scores.final:.3f}  {hit.name}: {hit.snippet}")
 ```
 
 ### Node.js
@@ -542,7 +542,7 @@ for hit in results.results:
 const results = await client.searchMentalModels(BANK_ID, 'team communication', { limit: 5 });
 
 for (const hit of results.results) {
-    console.log(`${hit.score.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
+    console.log(`${hit.scores.final.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
 }
 ```
 
@@ -561,7 +561,7 @@ results, _, _ := client.MentalModelsAPI.SearchMentalModels(ctx, mmBankID).
 	Q("team communication").Limit(5).Execute()
 
 for _, hit := range results.Results {
-	fmt.Printf("%.3f  %s: %s\n", hit.Score, hit.Name, hit.Snippet)
+	fmt.Printf("%.3f  %s: %s\n", hit.Scores.Final, hit.Name, hit.Snippet)
 }
 ```
 
@@ -573,7 +573,7 @@ for _, hit := range results.Results {
 | `tags_match` | string | `any` | `any`, `all`, `any_strict`, `all_strict`, or `exact`. |
 | `tag_groups` | string | — | JSON-encoded compound filter, same shape as recall's `tag_groups`. |
 
-Each result has `id`, `name`, `source_query`, `snippet`, `score` (0..1, a rank score comparable only within one result set) and `updated_at`.
+Each result has `id`, `name`, `source_query`, `snippet`, `scores` (named like recall's, without `reranker`: `final` is a 0..1 rank score comparable only within one result set, `semantic` and `keyword` come from each search half) and `updated_at`.
 
 ---
 

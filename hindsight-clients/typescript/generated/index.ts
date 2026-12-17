@@ -869,6 +869,7 @@ export type {
   PageResponse,
   PageSearchResponse,
   PageSearchResult,
+  PageSearchScores,
   PageTreeResponse,
   PreviewConsolidationStrategiesData,
   PreviewConsolidationStrategiesError,

@@ -26,7 +26,7 @@ class KnowledgeTraceBudgetStep(BaseModel):
     """
     One step of filling max_tokens, in order.
     """ # noqa: E501
-    action: StrictStr = Field(description="window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result; widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit")
+    action: StrictStr = Field(description="window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result, or another view of what it shows (left out); widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit")
     rank: StrictInt = Field(description="The candidate's rank")
     document_id: StrictStr
     first: StrictInt = Field(description="The window's first passage after this step")

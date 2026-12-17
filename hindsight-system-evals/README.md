@@ -74,7 +74,7 @@ stays out of the category counts.
 | recall | distinct | 2 | facts that only look alike (four customers, three details of one offsite) all come back |
 | consolidation | merge | 5 | restatements update one observation; one fact told three ways in one batch is one observation; the same facts under two tags merge in a shared scope; one title restated in five tagged documents stays one observation; a title restated as "Marta" across busy emails in a bank of lookalike contacts is still one observation (#7061) |
 | consolidation | update | 4 | a new employer, retired tools, a correction, a member leaving a list: the old belief stops reading as current |
-| consolidation | recency | 5 | recency is when a fact was stated, not when it was retained; a plan is not newer news because its event comes later, whichever arrives first (#7343) |
+| consolidation | recency | 6 | recency is when a fact was stated, not when it was retained; a plan is not newer news because its event comes later, whichever arrives first (#7343); an older fact that repeats a later observation is not its earlier state (#7302) |
 | consolidation | counts | 2 | the horse farm; no arithmetic on counts |
 | consolidation | entities | 2 | a vague reference resolved by a later fact; lookalike people and numbers stay apart |
 | consolidation | language | 2 | Chinese facts give Chinese observations; a mixed update is rewritten, not patched |

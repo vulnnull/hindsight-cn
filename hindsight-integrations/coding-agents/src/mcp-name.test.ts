@@ -133,7 +133,16 @@ it("every harness either declares where its MCP servers live, or has none the in
   // In-process hosts load our plugin and register no MCP server by name; Dcode's ships in
   // plugin.json, namespaced by the plugin; TraeCode's is per repo (core/traecode-mcp.ts), which
   // skips a foreign same-named entry itself.
-  const NO_NAMED_REGISTRATION = ["opencode", "opencode2", "kilo", "pi", "dsh", "dcode", "traecode"];
+  const NO_NAMED_REGISTRATION = [
+    "opencode",
+    "opencode2",
+    "kilo",
+    "pi",
+    "amp",
+    "dsh",
+    "dcode",
+    "traecode",
+  ];
   const without = INSTALLERS.filter((i) => !i.mcpRegistry).map((i) => i.name);
   expect(without.sort()).toEqual([...NO_NAMED_REGISTRATION].sort());
 });

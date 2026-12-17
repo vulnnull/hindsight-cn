@@ -32,7 +32,7 @@ def _req(*steps: dict, ack: int | None = None, **session) -> SessionAppendReques
     for e in steps:
         kind = e.get("kind", "message")
         if kind == "message":
-            messages.append(SessionMessage(id=e["id"], role=e["role"], content=e["text"]))
+            messages.append(SessionMessage(id=e["id"], role=e["role"], content=e["text"], timestamp=e.get("at")))
         elif kind == "tool_call":
             call = {"id": e["call_id"], "function": {"name": e["tool"], "arguments": json.dumps(e["input"])}}
             messages.append(SessionMessage(id=e["id"], role="assistant", tool_calls=[call]))
@@ -139,7 +139,7 @@ def _env(monkeypatch, name: str, value: str) -> None:
 
 @pytest.fixture(autouse=True)
 def _fresh_config(monkeypatch):
-    """Sessions on (they are off by default until launched), and a fresh config after each test."""
+    """Sessions on (the default, pinned against a developer .env), and a fresh config after each test."""
     from hindsight_api.config import clear_config_cache
 
     monkeypatch.setenv("HINDSIGHT_API_ENABLE_SESSIONS", "true")
@@ -148,12 +148,19 @@ def _fresh_config(monkeypatch):
     clear_config_cache()
 
 
-async def test_sessions_are_off_by_default_routes_answer_404_and_mcp_tools_refuse(memory, monkeypatch):
+def test_sessions_are_on_by_default(monkeypatch):
+    from hindsight_api.config import HindsightConfig
+
+    monkeypatch.delenv("HINDSIGHT_API_ENABLE_SESSIONS")
+    assert HindsightConfig.from_env().enable_sessions is True
+
+
+async def test_sessions_turned_off_routes_answer_404_and_mcp_tools_refuse(memory, monkeypatch):
     from hindsight_api.api import create_app
     from hindsight_api.config import clear_config_cache
     from hindsight_api.mcp_tools import _list_sessions, _ToolError
 
-    monkeypatch.delenv("HINDSIGHT_API_ENABLE_SESSIONS")
+    monkeypatch.setenv("HINDSIGHT_API_ENABLE_SESSIONS", "false")
     clear_config_cache()
     transport = httpx.ASGITransport(app=create_app(memory, initialize_memory=False))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
@@ -684,6 +691,28 @@ async def test_a_turn_end_saves_the_unsaved_turns_into_the_document(memory, requ
     assert _lines(submitted[1]["contents"][0]) == [("user", "And what about the request timeout?")]
     assert submitted[1]["operation_id"] != submitted[0]["operation_id"]
     assert (await s.get(bank, "s1", request_context=request_context)).saved_turn_count == 5
+
+
+async def test_a_save_is_dated_by_its_first_turn_not_by_when_the_session_was_created(
+    memory, request_context, monkeypatch
+):
+    # A client replaying an old conversation: the save must carry the conversation's time, under the key retain
+    # reads, or extraction resolves "last year" against today (LoCoMo: 2023 chats, a 2022 painting stored as 2025).
+    _env(monkeypatch, "HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS", "1")
+    submitted = _record_retains(memory, monkeypatch)
+    bank, s = _bank(), memory.sessions
+    await s.append(
+        bank,
+        "old",
+        _req(
+            {"id": "1", "role": "user", "text": "I painted that lake sunrise last year", "at": "2023-05-08T13:56:00Z"},
+            {"id": "2", "role": "assistant", "text": "It's lovely", "at": "2023-05-08T13:57:00Z"},
+            {"kind": "turn_end"},
+        ),
+        request_context=request_context,
+    )
+    item = submitted[0]["contents"][0]
+    assert item["event_date"].startswith("2023-05-08T13:56:00") and "timestamp" not in item
 
 
 async def test_a_save_is_queued_only_every_n_turns(memory, request_context, monkeypatch):

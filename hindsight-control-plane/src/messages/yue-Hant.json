@@ -2774,7 +2774,7 @@
       "action_media": "媒體",
       "action_media_help": "圖片、頁面或片段：固定成本加文字。",
       "action_merged": "喺結果 #{rank} 入面",
-      "action_merged_help": "已經喺更好結果入面：喺嗰度返回，乜都唔會變大。",
+      "action_merged_help": "已經喺更好結果入面（喺嗰度返回），或者係更好結果所顯示嘢嘅另一個視角（唔會返回）。乜都唔會變大。",
       "action_widened": "擴闊",
       "action_widened_help": "剩餘預算幫結果加多一段（最多 5 段）。",
       "action_skipped": "略過",

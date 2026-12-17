@@ -103,7 +103,7 @@ for mental_model in mental_models.items:
 results = client.search_mental_models(BANK_ID, q="team communication", limit=5)
 
 for hit in results.results:
-    print(f"{hit.score:.3f}  {hit.name}: {hit.snippet}")
+    print(f"{hit.scores.final:.3f}  {hit.name}: {hit.snippet}")
 # [/docs:search-mental-models]
 
 # Get the mental model ID for subsequent examples

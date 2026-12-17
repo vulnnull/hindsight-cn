@@ -246,6 +246,7 @@ from hindsight_api.engine.response_models import (
     MemoryFact,
     MentalModelTrigger,
     MinScores,
+    PageSearchScores,
     RecallScores,
     ReflectDefaultOptions,
     RerankOptions,
@@ -320,8 +321,9 @@ logger = logging.getLogger(__name__)
 
 
 def _require_sessions() -> None:
-    """Live sessions are not launched yet: their routes answer 404 unless HINDSIGHT_API_ENABLE_SESSIONS is
-    on. Read per request, as the knowledge-bank routes do, so the flag can flip without a restart."""
+    """Live sessions' routes answer 404 when HINDSIGHT_API_ENABLE_SESSIONS is off (clients then fall back
+    to retaining per turn). Read per request, as the knowledge-bank routes do, so the flag can flip
+    without a restart."""
     if not get_config().enable_sessions:
         raise HTTPException(status_code=404, detail="Sessions are not enabled on this server")
 
@@ -3943,11 +3945,15 @@ class PageSearchResult(BaseModel):
             "produced on the way out; the stored body stays empty and out of the search index."
         )
     )
-    score: float = Field(
+    scores: PageSearchScores = Field(
         description=(
-            "Rank-fusion score in 0..1, where 1.0 means every search arm placed this page first. "
-            "It reflects where the page ranked for this query, not how well its text matched, so "
-            "it is only comparable within one result set."
+            "Per-hit scores, named like recall's. `final` is the rank-fusion score in 0..1 the "
+            "results are ordered by, where 1.0 means every search arm placed this page first; it "
+            "reflects where it ranked for this query, not how well its text matched, so it is only "
+            "comparable within one result set. `semantic` (vector similarity, 0-1) and `keyword` (raw "
+            "BM25 score, scale depends on the text-search backend) are what `min_scores.semantic` / "
+            "`min_scores.keyword` compare against, null when that arm did not find it. No `reranker`: "
+            "page search runs none."
         )
     )
     updated_at: str | None = None
@@ -3972,11 +3978,15 @@ class MentalModelSearchResult(BaseModel):
             "'No content yet.' — rather than coming back blank."
         )
     )
-    score: float = Field(
+    scores: PageSearchScores = Field(
         description=(
-            "Rank-fusion score in 0..1, where 1.0 means every search arm placed this mental model first. "
-            "It reflects where it ranked for this query, not how well its text matched, so it is only "
-            "comparable within one result set."
+            "Per-hit scores, named like recall's. `final` is the rank-fusion score in 0..1 the "
+            "results are ordered by, where 1.0 means every search arm placed this mental model first; it "
+            "reflects where it ranked for this query, not how well its text matched, so it is only "
+            "comparable within one result set. `semantic` (vector similarity, 0-1) and `keyword` (raw "
+            "BM25 score, scale depends on the text-search backend) are what `min_scores.semantic` / "
+            "`min_scores.keyword` compare against, null when that arm did not find it. No `reranker`: "
+            "page search runs none."
         )
     )
     updated_at: str | None = None
@@ -4029,6 +4039,26 @@ def _page_tag_filter(
     entity routes, ``tags`` and ``tag_groups`` may be combined here (AND-ed)."""
     groups = _decode_tag_groups_query(tag_groups)
     return PageTagFilter(tags=tags or None, tags_match=tags_match, tag_groups=groups)
+
+
+def _page_min_scores(
+    min_scores: str | None = Query(
+        None,
+        description="JSON-encoded score floors, same shape as recall's `min_scores`, e.g. "
+        '`{"semantic":0.5}`. Only `semantic` (minimum vector similarity, 0-1) and `keyword` '
+        "(minimum BM25 score) apply here, and each prunes only its own search arm: a page the "
+        "other arm found still comes back. Page search runs no reranker, so `reranker` or `final` "
+        "is a 400. Omit for no score filtering.",
+    ),
+) -> MinScores | None:
+    """Decode the ``min_scores`` query parameter of page and mental-model search (#6253).
+    A GET cannot carry a body, so it arrives JSON-encoded, like ``tag_groups``."""
+    if min_scores is None or not min_scores.strip():
+        return None
+    try:
+        return MinScores.model_validate_json(min_scores)
+    except ValidationError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid min_scores: {e.errors(include_url=False)}")
 
 
 def _build_page_tree(nodes: list[dict[str, Any]]) -> list[PageNode]:
@@ -6876,6 +6906,7 @@ def _register_routes(app: FastAPI):
             int, Query(ge=1, description="Maximum results to return. Values above 50 are trimmed to 50."), trim_to(50)
         ] = 10,
         tag_filter: PageTagFilter = Depends(_page_tag_filter),
+        min_scores: MinScores | None = Depends(_page_min_scores),
         request_context: RequestContext = Depends(get_request_context),
     ):
         """Return mental models ranked by fused BM25 + vector relevance."""
@@ -6884,7 +6915,12 @@ def _register_routes(app: FastAPI):
                 http_request,
                 request_context,
                 app.state.memory.search_mental_models(
-                    bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
+                    bank_id=bank_id,
+                    query=q,
+                    limit=limit,
+                    tag_filter=tag_filter,
+                    min_scores=min_scores,
+                    request_context=request_context,
                 ),
                 operation="search_mental_models",
                 bank_id=bank_id,
@@ -7501,6 +7537,7 @@ def _register_routes(app: FastAPI):
             int, Query(ge=1, description="Maximum results to return. Values above 50 are trimmed to 50."), trim_to(50)
         ] = 10,
         tag_filter: PageTagFilter = Depends(_page_tag_filter),
+        min_scores: MinScores | None = Depends(_page_min_scores),
         request_context: RequestContext = Depends(get_request_context),
     ):
         """Return pages ranked by fused BM25 + vector relevance."""
@@ -7509,7 +7546,12 @@ def _register_routes(app: FastAPI):
                 http_request,
                 request_context,
                 app.state.memory.search_pages(
-                    bank_id=bank_id, query=q, limit=limit, tag_filter=tag_filter, request_context=request_context
+                    bank_id=bank_id,
+                    query=q,
+                    limit=limit,
+                    tag_filter=tag_filter,
+                    min_scores=min_scores,
+                    request_context=request_context,
                 ),
                 operation="search_pages",
                 bank_id=bank_id,

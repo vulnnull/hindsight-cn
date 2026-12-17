@@ -18,7 +18,14 @@ pub fn list(
 ) -> Result<()> {
     // If date filter is provided, use the date-aware listing
     if date.is_some() {
-        return list_with_date(client, agent_id, date.as_deref(), filter, verbose, output_format);
+        return list_with_date(
+            client,
+            agent_id,
+            date.as_deref(),
+            filter,
+            verbose,
+            output_format,
+        );
     }
 
     let spinner = if output_format == OutputFormat::Pretty {

@@ -2774,7 +2774,7 @@
       "action_media": "미디어",
       "action_media_help": "이미지, 페이지 또는 클립: 고정 비용 + 텍스트.",
       "action_merged": "결과 #{rank} 안",
-      "action_merged_help": "더 나은 히트의 결과에 이미 포함: 거기서 반환되고 아무것도 커지지 않음.",
+      "action_merged_help": "더 나은 히트의 결과에 이미 포함(거기서 반환)되거나, 더 나은 히트가 보여 주는 것의 다른 뷰(제외됨). 아무것도 커지지 않음.",
       "action_widened": "확장",
       "action_widened_help": "남은 예산으로 결과에 패시지 하나 추가 (최대 5개).",
       "action_skipped": "건너뜀",

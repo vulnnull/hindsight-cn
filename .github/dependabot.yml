@@ -1,0 +1,13 @@
+# Keeps the GitHub Actions pinned to commit SHAs in .github/workflows up to date (#7600).
+# Third-party actions are pinned to a full SHA with the version as a comment; Dependabot
+# bumps both together. labels: [] because only labels in label-allowlist.yml may exist.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: []
+    groups:
+      github-actions:
+        patterns: ["*"]

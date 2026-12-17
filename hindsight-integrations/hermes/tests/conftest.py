@@ -210,7 +210,11 @@ def provider(hermes_env, monkeypatch):
 
         config_path = hermes_env / "hindsight" / "config.json"
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(json.dumps({"mode": "cloud", "apiKey": "test-key", **(config or {})}))
+        # sessions_api is on by default, but the FakeClient only stands in for retain: the session tests
+        # (test_sessions.py) turn it on against their own HTTP server.
+        config_path.write_text(
+            json.dumps({"mode": "cloud", "apiKey": "test-key", "sessions_api": False, **(config or {})})
+        )
         fake = client or FakeClient()
         instance = plugin.HindsightMemoryProvider()
         monkeypatch.setattr(instance, "_new_cloud_client", lambda: fake)

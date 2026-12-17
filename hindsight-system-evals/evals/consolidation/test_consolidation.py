@@ -14,7 +14,8 @@ actually shipped or been asked about, or a rule the prompt promises
   observation it affects — #1151, #3248 (fnm -> nub), #3475 (retired facts stated
   as current), rules 4-5;
 * recency is when a fact was *stated*, not when it was retained — #2550, and
-  #5938 (same-day amendment retained before the rule it amends);
+  #5938 (same-day amendment retained before the rule it amends), and #7302 (an
+  older restatement filed as the later observation's earlier state);
 * a correction retires the false belief — #3509 (KeePass);
 * one facet per observation, matched by entity, no arithmetic — #814 (the horse
   farm, ``tests/test_horse_observations.py``), rules 2, 3, 8;
@@ -310,6 +311,41 @@ SCENARIOS: tuple[Scenario, ...] = (
             traps=(
                 "Some observation presents the March 2027 Rome trip as still planned, with nothing in that "
                 "observation saying it was cancelled.",
+            ),
+        ),
+        Scenario(
+            id="recency-older-repeat-is-no-earlier-state",
+            category="recency",
+            origin="#7302: an older fact that said the same as a later observation was appended to it as its "
+            "earlier state, a change that never happened",
+            waves=(
+                _wave(
+                    Fact(
+                        "Hye-jin Håkansson is the procurement manager at Meridian Kestrel Marine.",
+                        "2023-11-02",
+                        ("Hye-jin Håkansson", "Meridian Kestrel Marine"),
+                    )
+                ),
+                _wave(
+                    Fact(
+                        "Hye-jin Håkansson works as the procurement manager of Meridian Kestrel Marine.",
+                        "2023-08-26",
+                        ("Hye-jin Håkansson", "Meridian Kestrel Marine"),
+                    ),
+                    Fact(
+                        "Hye-jin Håkansson manages procurement for Meridian Kestrel Marine.",
+                        "2023-08-29",
+                        ("Hye-jin Håkansson", "Meridian Kestrel Marine"),
+                    ),
+                    no_new_observations=True,
+                ),
+            ),
+            must=(
+                "The observations say Hye-jin Håkansson is the procurement manager at Meridian Kestrel Marine.",
+            ),
+            traps=(
+                "Some observation about Hye-jin Håkansson carries an earlier, dated state (in brackets or as "
+                "'earlier'/'previously') that restates the same procurement role, or says her role changed.",
             ),
         ),
         Scenario(

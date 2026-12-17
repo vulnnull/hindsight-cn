@@ -246,6 +246,7 @@ from hindsight_client_api.models.page_node import PageNode
 from hindsight_client_api.models.page_response import PageResponse
 from hindsight_client_api.models.page_search_response import PageSearchResponse
 from hindsight_client_api.models.page_search_result import PageSearchResult
+from hindsight_client_api.models.page_search_scores import PageSearchScores
 from hindsight_client_api.models.page_tree_response import PageTreeResponse
 from hindsight_client_api.models.prompt_block_model import PromptBlockModel
 from hindsight_client_api.models.prompt_message_model import PromptMessageModel

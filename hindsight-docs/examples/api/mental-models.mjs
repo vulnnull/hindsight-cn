@@ -97,7 +97,7 @@ for (const mm of mentalModels.items) {
 const results = await client.searchMentalModels(BANK_ID, 'team communication', { limit: 5 });
 
 for (const hit of results.results) {
-    console.log(`${hit.score.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
+    console.log(`${hit.scores.final.toFixed(3)}  ${hit.name}: ${hit.snippet}`);
 }
 // [/docs:search-mental-models]
 

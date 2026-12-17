@@ -15,7 +15,7 @@
  * `src/harness/registry.ts` (the persistent-plugin agents, whose id is the
  * argument their entrypoint passes to the shared factory it builds on —
  * `createPluginEntry(...)` for the opencode family, `createPiExtension(...)` for
- * the pi family). Do not add entries for
+ * the pi family, `createAmpPlugin(...)` for Amp). Do not add entries for
  * agents that cannot appear yet: an id nothing writes is a logo nothing renders.
  * When that integration gains a harness, add it here in the same change — drop
  * its icon in `public/img/harness/` (copied from
@@ -44,6 +44,7 @@ export interface HarnessLogoEntry {
 
 /** Exported for the test that checks every entry's asset is actually shipped. */
 export const HARNESS_LOGO_REGISTRY: Record<string, HarnessLogoEntry> = {
+  amp: { id: "amp", label: "Amp", src: "/img/harness/amp.svg" },
   "antigravity-cli": {
     id: "antigravity-cli",
     label: "Antigravity CLI",

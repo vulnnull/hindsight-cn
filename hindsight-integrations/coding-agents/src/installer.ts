@@ -607,6 +607,42 @@ function piFamilyInstaller(harness: string, configDir: string[]): HarnessInstall
 
 const pi = piFamilyInstaller("pi", [".pi", "agent"]);
 
+/**
+ * Amp runs every `.ts` file in `~/.config/amp/plugins/` as a plugin, with Bun, and has no other
+ * registry to add one to. So the install is one file there that re-exports dist/amp.js by absolute
+ * path: the bundle stays in the package, and `npm update -g` upgrades the plugin with it. The
+ * `description` export must be a static literal in the file Amp loads, which is why it lives here
+ * and not in the bundle. Uninstall removes the file only when it is the one we wrote.
+ *
+ * No skills directory: Amp registers a plugin's skills from the plugin's cache directory, so the
+ * plugin itself copies and registers them on load (harness/amp-plugin.ts).
+ */
+const AMP_PLUGIN_FILE = "hindsight-coding-agents.ts";
+const ampPluginPath = (c: InstallCtx) => join(c.home, ".config", "amp", "plugins", AMP_PLUGIN_FILE);
+
+const amp: HarnessInstaller = {
+  name: "amp",
+  detect: (c) => onPath("amp") || existsSync(join(c.home, ".config", "amp")),
+  install(c) {
+    const path = ampPluginPath(c);
+    const entry = join(c.pkgRoot, "dist", "amp.js");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(
+      path,
+      `// Written by \`hindsight-coding-agents install\` (${MARKER}); \`uninstall amp\` removes it.\n` +
+        `export const description = "Hindsight long-term memory: recalls past decisions before each turn and saves each finished turn."\n` +
+        `export { default } from ${JSON.stringify(entry)}\n`
+    );
+    c.log?.(`amp: plugin written to ${path}`);
+  },
+  uninstall(c) {
+    const path = ampPluginPath(c);
+    if (!existsSync(path) || !readFileSync(path, "utf8").includes(MARKER)) return;
+    rmSync(path);
+    c.log?.("amp: plugin removed");
+  },
+};
+
 const PRIME_CONTEXT_BEGIN = "<!-- hindsight-coding-agents:begin -->";
 const PRIME_CONTEXT_END = "<!-- hindsight-coding-agents:end -->";
 /** What makes the agent reach for memory at all: Prime 0.10 has no hook to inject recall with, and
@@ -2585,6 +2621,7 @@ export const INSTALLERS: HarnessInstaller[] = [
   kilo,
   pi,
   primeAgent,
+  amp,
   claudeCode,
   codex,
   antigravity,

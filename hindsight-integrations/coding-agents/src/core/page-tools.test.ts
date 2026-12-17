@@ -155,9 +155,8 @@ describe("buildPageTools", () => {
           name: "Uploader guide",
           source_query: "How do uploads recover from failures?",
           snippet: "Uploads retry with backoff…",
-          score: 0.031,
         },
-        { id: "p2", name: "Auth notes", snippet: "Tokens rotate daily.", score: 0.012 },
+        { id: "p2", name: "Auth notes", snippet: "Tokens rotate daily." },
       ]),
     });
     const tools = buildPageTools(client, "repo-a");

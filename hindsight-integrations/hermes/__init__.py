@@ -788,8 +788,8 @@ def _load_config() -> dict:
         "retain_indicator": _scoped_flag("HINDSIGHT_RETAIN_INDICATOR", True),
         "recall_indicator": _scoped_flag("HINDSIGHT_RECALL_INDICATOR", True),
         "recall_sync": _scoped_flag("HINDSIGHT_RECALL_SYNC", False),
-        "live_session": _scoped_flag("HINDSIGHT_LIVE_SESSION", False),
-        "live_note_wait": _parse_float_setting(os.environ.get("HINDSIGHT_LIVE_NOTE_WAIT"), 0.0),
+        "sessions_api": _scoped_flag("HINDSIGHT_SESSIONS_API", True),
+        "thoughts": _scoped_flag("HINDSIGHT_THOUGHTS", False),
         "banks": {
             "hermes": {
                 "bankId": get_secret("HINDSIGHT_BANK_ID", "") or "hermes",
@@ -808,6 +808,14 @@ def _event_timestamp() -> str:
     if event_time.tzinfo is None or event_time.utcoffset() is None:
         event_time = event_time.astimezone()
     return event_time.isoformat(timespec="seconds")
+
+
+def _stamped(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Session messages with Hermes' event time on each one that has none: without it the server dates a
+    turn when it receives it, which is not when it happened under a configured or shifted Hermes clock,
+    and the per-turn retain this replaces always sent the event time."""
+    now = _event_timestamp()
+    return [m if isinstance(m.get("timestamp"), str) else {**m, "timestamp": now} for m in messages]
 
 
 def _mint_document_id(session_id: str) -> str:
@@ -944,7 +952,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._tags: list[str] | None = None
         self._observation_scopes: Any = None
         # Live session mode (see _apply_retain_policy); set here so a disabled provider reads it too.
-        self._live_session, self._live_note_wait = False, 0.0
+        self._sessions_api, self._thoughts = False, False
         self._session_link: SessionLink | None = None
         self._session_turn = 0
         self._turn_started = False
@@ -1245,14 +1253,14 @@ class HindsightMemoryProvider(MemoryProvider):
                 "default": False,
             },
             {
-                "key": "live_session",
-                "description": "Stream the conversation into a live Hindsight session: it saves each turn and sends notes when the agent goes against what memory records (injected before the next turn)",
-                "default": False,
+                "key": "sessions_api",
+                "description": "Send the conversation through Hindsight's sessions API: Hindsight saves the turns itself, batched, instead of one retain per turn (a server without sessions: retained per turn)",
+                "default": True,
             },
             {
-                "key": "live_note_wait",
-                "description": "Seconds a turn waits for the live session's heads-up on the new prompt (0 never delays a reply; the note then arrives next turn)",
-                "default": 0,
+                "key": "thoughts",
+                "description": "With sessions_api on: the session also checks each turn against memory and sends notes when the agent goes against what it records (one model call per check)",
+                "default": False,
             },
             {
                 "key": "recall_indicator",
@@ -2276,12 +2284,14 @@ class HindsightMemoryProvider(MemoryProvider):
         # for the queue to drain AND the server-side op(s) to complete.
         self._prefetch_waits_for_retain = cfg.get("prefetch_waits_for_retain", True)
         self._prefetch_retain_drain_timeout = _parse_float_setting(cfg.get("prefetch_retain_drain_timeout"), 10.0)
-        # Live session: the conversation streams into a Hindsight session, which saves each turn and
-        # sends notes back (handed over before the next turn). Off by default.
-        self._live_session = bool(cfg.get("live_session", False))
-        # How long the turn-start context waits for the live session's check of the prompt: a heads-up found
-        # in time reaches the agent in this turn instead of the next. 0 never delays a reply.
-        self._live_note_wait = _parse_float_setting(cfg.get("live_note_wait"), 0.0)
+        # Sessions API: the conversation streams into a Hindsight session, which saves the turns several
+        # at a time instead of one retain per turn: ~80% fewer extraction + consolidation tokens on a
+        # 20-turn chat at a 6 s pace, measured 2026-12-17. On by default; a server that answers 404
+        # (sessions off, or too old) makes the link unsupported and every turn is retained per turn.
+        self._sessions_api = bool(cfg.get("sessions_api", True))
+        # The session's checks and notes: off, the session only saves the turns, and the prompt and
+        # tool calls are no longer sent mid-turn (only a check reads them before the turn ends).
+        self._thoughts = bool(cfg.get("thoughts", False))
 
     def _apply_recall_settings(self, cfg: dict) -> None:
         """Recall knobs are pure config too (``{}`` yields the defaults)."""
@@ -2645,12 +2655,16 @@ class HindsightMemoryProvider(MemoryProvider):
 
     def _session(self) -> SessionLink | None:
         """The live session link, when session mode is on and the server has sessions."""
-        if not self._live_session or self._mode == "disabled" or not self._session_id:
+        if not self._sessions_api or self._mode == "disabled" or not self._session_id:
+            return None
+        # Nothing to save (auto_retain off) and nothing to check (thoughts off): a session would only
+        # store turns nobody reads.
+        if not self._auto_retain and not self._thoughts:
             return None
         if self._session_link is None:
             options = SessionOptions(
                 document_id=self._document_id,
-                thoughts=True,
+                thoughts=self._thoughts,
                 document=self._auto_retain,
                 metadata={"harness": "hermes", "session_id": self._session_id},
                 context=self._retain_context,
@@ -2670,23 +2684,23 @@ class HindsightMemoryProvider(MemoryProvider):
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         """The prompt goes into the session as soon as the turn starts, so the live session's heads-up check
-        runs while the agent reads it (and, with ``live_note_wait``, can land in this turn)."""
-        link = self._session()
+        runs while the agent reads it; a note it writes reaches the agent on a later tool result or turn."""
+        link = self._session() if self._thoughts else None
         if link is None or not message:
             return
         self._session_turn += 1
         self._turn_started = True
         try:
-            link.append([{"id": f"t{self._session_turn}:0", "role": "user", "content": message}])
+            link.append(_stamped([{"id": f"t{self._session_turn}:0", "role": "user", "content": message}]))
         except Exception as exc:
             logger.warning("Hindsight session: prompt not sent: %s", exc)
 
     def _session_notes(self) -> str:
-        link = self._session()
+        link = self._session() if self._thoughts else None
         if link is None:
             return ""
         try:
-            notes = link.take_notes(self._live_note_wait if self._turn_started else 0.0)
+            notes = link.take_notes()
         except Exception as exc:
             logger.warning("Hindsight session: notes not fetched: %s", exc)
             return ""
@@ -2706,7 +2720,7 @@ class HindsightMemoryProvider(MemoryProvider):
             {"role": "user", "content": user_content},
             {"role": "assistant", "content": assistant_content},
         ]
-        batch = turn_messages(turn, self._session_turn, self._sent_calls)
+        batch = _stamped(turn_messages(turn, self._session_turn, self._sent_calls))
         self._sent_calls = set()
         try:
             try:
@@ -2729,14 +2743,14 @@ class HindsightMemoryProvider(MemoryProvider):
         """Hermes' ``transform_tool_result`` hook: the call goes into the session as soon as the tool
         returns, so the live session checks it mid-turn, and any note already back rides on this result. Never
         waits for a check: a note that is not back yet reaches the agent on a later tool result."""
-        link = self._session() if self._live_session and self._turn_started else None
+        link = self._session() if self._thoughts and self._turn_started else None
         if link is None or not tool_call_id:
             return None
         try:
             # Short: Hermes waits on this hook before the agent sees the result. A call not sent now
             # still reaches the session with the turn's end.
             link.append(
-                tool_call_messages(self._session_turn, tool_call_id, tool_name, args, result),
+                _stamped(tool_call_messages(self._session_turn, tool_call_id, tool_name, args, result)),
                 timeout=_TOOL_RESULT_SEND_TIMEOUT_S,
             )
             self._sent_calls.add(tool_call_id)

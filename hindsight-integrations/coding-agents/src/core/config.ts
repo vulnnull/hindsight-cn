@@ -112,6 +112,12 @@ export interface RawConfig {
    *  cadence alike. Gates ONLY the transcript — recall, git ingest, seeding and the memory
    *  tools keep working (that is `disabled`'s job). */
   retainSessions?: boolean;
+  /** Claude Code and Codex: write the session back through Hindsight's sessions API instead of one
+   *  retain per turn (default true). Hindsight then saves the turns itself, several at a time, which
+   *  cost ~80% fewer extraction + consolidation tokens than a retain per turn on a 20-turn chat
+   *  (Hermes, 2026-12-17). A server with sessions off answers 404 on the first sync, and the session
+   *  is then written back per turn. `autoInject: "thoughts"` uses the sessions API whatever this says. */
+  sessionsApi?: boolean;
   /** Codex only: don't write back a session whose rollout says another client started it, e.g.
    *  ["Claude Code"] for jobs Claude Code's Codex plugin delegates — the parent session already
    *  holds the brief and the result (#5507). Matched against each rollout's own
@@ -151,7 +157,7 @@ export interface RawConfig {
    *  its hook window. */
   reflectBudget?: "low" | "mid" | "high";
   /** What to inject on the session's first prompt (default "reflect"; "thoughts" is opt-in, Claude Code
-   *  and Codex only, and needs a server with live sessions on: HINDSIGHT_API_ENABLE_SESSIONS):
+   *  and Codex only, and needs a server with sessions on, the default: HINDSIGHT_API_ENABLE_SESSIONS):
    *    "reflect" — one low-budget reflect synthesis (falls back to pages, then recall, on timeout/5xx)
    *    "pages"   — the pages matching the prompt by search (retrieval only, no LLM)
    *    "recall"  — the bank's memories recalled for the prompt (`recallOptions`; no LLM)
@@ -394,6 +400,7 @@ export interface Config {
   harness: string;
   disabled: boolean;
   retainSessions: boolean;
+  sessionsApi: boolean;
   skipOriginators: string[];
   maxParallelRetains: number;
   reflectTimeoutMs: number;
@@ -682,6 +689,16 @@ export const asksForThoughts = (cfg: Pick<Config, "autoInject" | "banks" | "path
 export const isLive = (cfg: Pick<Config, "autoInject">, harness: string): boolean =>
   cfg.autoInject === "thoughts" && LIVE_HARNESSES.includes(harness);
 
+/** Whether this session goes through the sessions API: always for the live session, and otherwise
+ *  with `sessionsApi` on, where there is something to save (`retainSessions`). Elsewhere the
+ *  conversation is retained per turn. */
+export const usesSessionsApi = (
+  cfg: Pick<Config, "autoInject" | "sessionsApi" | "retainSessions">,
+  harness: string
+): boolean =>
+  isLive(cfg, harness) ||
+  (cfg.sessionsApi && cfg.retainSessions && LIVE_HARNESSES.includes(harness));
+
 /** `autoInject` wins; then the deprecated `autoReflect`; then "thoughts" where it runs, else "reflect". */
 function resolveAutoInject(raw: RawConfig): AutoInject {
   if (raw.autoReflect !== undefined) {
@@ -746,6 +763,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     harness: raw.harness ?? "opencode",
     disabled: raw.disabled ?? false,
     retainSessions: raw.retainSessions ?? true, // write sessions back by default, every harness
+    sessionsApi: raw.sessionsApi ?? true,
     manageBankConfig: raw.manageBankConfig ?? true,
     retainExtractionMode: RETAIN_EXTRACTION_MODES.includes(raw.retainExtractionMode!)
       ? raw.retainExtractionMode!
@@ -934,6 +952,7 @@ const ENV_KEYS = {
   harness: "HINDSIGHT_HARNESS",
   disabled: "HINDSIGHT_DISABLED",
   retainSessions: "HINDSIGHT_RETAIN_SESSIONS",
+  sessionsApi: "HINDSIGHT_SESSIONS_API",
   maxParallelRetains: "HINDSIGHT_MAX_PARALLEL_RETAINS",
   reflectTimeoutMs: "HINDSIGHT_REFLECT_TIMEOUT_MS",
   reflectToolTimeoutMs: "HINDSIGHT_REFLECT_TOOL_TIMEOUT_MS",
@@ -980,6 +999,7 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "optInOnly",
   "disabled",
   "retainSessions",
+  "sessionsApi",
   "autoReflect",
   "autoSeed",
   "codebaseSurvey",

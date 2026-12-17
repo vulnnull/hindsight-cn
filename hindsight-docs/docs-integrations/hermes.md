@@ -448,8 +448,8 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `live_session` | `false` | Stream the conversation into a live Hindsight session (the sessions API): the prompt when a turn starts, each tool call with its result as soon as the tool returns, and the rest of the turn's messages when it ends. Hindsight saves each turn into memory itself, so the per-turn retain above is skipped (with `auto_retain: false` the session only checks). It checks what the agent does against what memory records and writes a note when something conflicts; a note reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a note it used to you with a `From Hindsight memory (live session)` line. Needs a server with sessions; an older one falls back to the per-turn retain. |
-| `live_note_wait` | `0` | Seconds the start of a turn waits for the live session's check of the new prompt, so a heads-up reaches the agent in the same turn. `0` never delays a reply; the note then arrives with the next turn. |
+| `sessions_api` | `true` | Send the conversation through Hindsight's sessions API instead of retaining each turn. Hindsight saves the turns into memory itself, several at a time (every 10 messages, or once the conversation goes quiet), so a conversation costs far fewer extraction and consolidation calls than one retain per turn (with `auto_retain: false` nothing is saved). A server with sessions turned off (`HINDSIGHT_API_ENABLE_SESSIONS=false`), or one from before them, answers 404 on the first turn, and from then on every turn is retained per turn. |
+| `thoughts` | `false` | With `sessions_api` on, the session also checks what the agent does against what memory records, and writes a note when something conflicts. The prompt goes in when a turn starts and each tool call with its result as soon as the tool returns; a note reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a note it used to you with a `From Hindsight memory (live session)` line. Each check is a model call. |
 
 ### Integration
 
@@ -539,8 +539,8 @@ These are used **only when there is no config file at all**. Once `hermes memory
 | `HINDSIGHT_RETAIN_INDICATOR` | `false` hides the "saving to memory" status line (`retain_indicator`) |
 | `HINDSIGHT_RECALL_INDICATOR` | `false` hides the "recalled N memories" status line (`recall_indicator`) |
 | `HINDSIGHT_RECALL_SYNC` | `true` recalls against the current message before answering (`recall_sync`) |
-| `HINDSIGHT_LIVE_SESSION` | `true` streams the conversation into a live session (`live_session`) |
-| `HINDSIGHT_LIVE_NOTE_WAIT` | Seconds a turn waits for the live session's heads-up (`live_note_wait`) |
+| `HINDSIGHT_SESSIONS_API` | `false` retains each turn instead of using the sessions API (`sessions_api`) |
+| `HINDSIGHT_THOUGHTS` | `true` turns on the live session's checks and notes (`thoughts`) |
 
 ## Client Version
 

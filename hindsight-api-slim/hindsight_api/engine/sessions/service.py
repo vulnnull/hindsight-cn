@@ -1466,7 +1466,11 @@ class SessionService:
                 "content": "\n".join(json.dumps(t.model_dump(), ensure_ascii=False) for t in lines),
                 "context": settings.context or DEFAULT_SAVE_CONTEXT,
                 "document_id": document_id,
-                "timestamp": row["created_at"].isoformat(),
+                # The conversation's own time, under the key retain reads (`event_date`; `timestamp` is only the
+                # HTTP field's name, renamed in api/http.py). This used to send "timestamp": the session row's
+                # created_at, which nothing read, so every save was dated now: a replayed or imported conversation
+                # had "last year" resolved against today (LoCoMo: 2023 chats, a 2022 painting stored as 2025).
+                "event_date": lines[0].timestamp,
                 "update_mode": "append",
                 # The session's own metadata, as the client set it, plus which session wrote it.
                 "metadata": {**{k: str(v) for k, v in metadata.items()}, "session_id": session_id},

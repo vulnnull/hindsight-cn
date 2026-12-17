@@ -298,7 +298,11 @@ Document-level hybrid search: a full-text (BM25) match and a vector-similarity m
       "name": "Deploying the API",
       "mental_model_id": "mm-77ab...",
       "snippet": "The API is deployed via ...",
-      "score": 0.032,
+      "scores": {
+        "final": 0.98,
+        "semantic": 0.61,
+        "keyword": 0.4
+      },
       "updated_at": "2026-08-03T09:12:44+00:00"
     }
   ],
@@ -313,8 +317,35 @@ Document-level hybrid search: a full-text (BM25) match and a vector-similarity m
 | `tags` | string[] | — | Only pages carrying these tags, matched per `tags_match`. See [Filter by Tags](#filter-by-tags). |
 | `tags_match` | string | `any` | `any`, `all`, `any_strict`, `all_strict`, or `exact`. |
 | `tag_groups` | string | — | JSON-encoded compound filter, same shape as recall's `tag_groups`. |
+| `min_scores` | string | — | JSON-encoded score floors, same shape as recall's `min_scores`, e.g. `{"semantic":0.5}`. See [Score Floors](#score-floors). |
 
 This searches whole pages. To search individual memories, use [recall](./recall).
+
+### Score Floors
+
+`scores.final` is a rank, not a match quality: the best page for a query always scores near 1.0, even when no page is about the query. To get an empty result for an unrelated query, set a floor with `min_scores`, the same way as in [recall](./recall):
+
+- `semantic`: the lowest vector similarity (0–1) the vector search keeps.
+- `keyword`: the lowest keyword (BM25) score the keyword search keeps. Its scale depends on the text search backend.
+
+Each floor only drops results from its own half of the search. A page the other half found still comes back. So a semantic floor alone empties the result only when no page shares a word with the query either. Each hit carries a `scores` object named like recall's: `final` is the rank score results are ordered by, and `semantic` and `keyword` are the scores from each half (`null` when that half did not find it), so you can pick a floor from real queries. There is no `reranker` score: page search runs no reranker. Leave `min_scores` out to filter nothing.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={pagesPy} section="search-score-floors" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={pagesMjs} section="search-score-floors" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={pagesSh} section="search-score-floors" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={pagesGo} section="search-score-floors" language="go" />
+</TabItem>
+</Tabs>
+
+Page search runs no reranker, so `reranker` and `final` are refused with a 400. `GET /mental-models/search` takes the same `min_scores`.
 
 ### Filter by Tags
 

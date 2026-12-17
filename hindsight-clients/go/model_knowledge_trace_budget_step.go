@@ -21,7 +21,7 @@ var _ MappedNullable = &KnowledgeTraceBudgetStep{}
 
 // KnowledgeTraceBudgetStep One step of filling max_tokens, in order.
 type KnowledgeTraceBudgetStep struct {
-	// window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result; widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit
+	// window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result, or another view of what it shows (left out); widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit
 	Action string `json:"action"`
 	// The candidate's rank
 	Rank int32 `json:"rank"`

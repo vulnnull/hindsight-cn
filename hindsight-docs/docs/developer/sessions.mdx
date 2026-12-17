@@ -13,8 +13,8 @@ search, saves it into memory, and, with `thoughts` on, follows it and speaks up 
 something the agent should hear right now.
 
 :::note
-Sessions are off by default. Start the server with `HINDSIGHT_API_ENABLE_SESSIONS=true` to turn them on;
-without it the sessions endpoints answer 404.
+Sessions are on by default. Start the server with `HINDSIGHT_API_ENABLE_SESSIONS=false` to turn them off;
+the sessions endpoints then answer 404.
 :::
 
 Three flags, set per session with a bank-level default, decide what a session does:

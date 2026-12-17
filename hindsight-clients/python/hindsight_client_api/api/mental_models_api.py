@@ -2566,6 +2566,7 @@ class MentalModelsApi:
         tags: Annotated[Optional[List[StrictStr]], Field(description="Only return pages carrying these tags (matched per `tags_match`, like recall).")] = None,
         tags_match: Annotated[Optional[StrictStr], Field(description="How `tags` match a page's tags: any, all, any_strict, all_strict, exact. 'any'/'all' also return untagged pages; the _strict modes and 'exact' do not.")] = None,
         tag_groups: Annotated[Optional[StrictStr], Field(description="JSON-encoded compound tag filter, same shape as recall's `tag_groups`, e.g. `[{\"or\":[{\"tags\":[\"user:kate\"],\"match\":\"all_strict\"},{\"tags\":[\"team\"]}]}]`. Top-level groups are AND-ed, and AND-ed with `tags`.")] = None,
+        min_scores: Annotated[Optional[StrictStr], Field(description="JSON-encoded score floors, same shape as recall's `min_scores`, e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity, 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only its own search arm: a page the other arm found still comes back. Page search runs no reranker, so `reranker` or `final` is a 400. Omit for no score filtering.")] = None,
         authorization: Optional[StrictStr] = None,
         _request_timeout: Union[
             None,
@@ -2596,6 +2597,8 @@ class MentalModelsApi:
         :type tags_match: str
         :param tag_groups: JSON-encoded compound tag filter, same shape as recall's `tag_groups`, e.g. `[{\"or\":[{\"tags\":[\"user:kate\"],\"match\":\"all_strict\"},{\"tags\":[\"team\"]}]}]`. Top-level groups are AND-ed, and AND-ed with `tags`.
         :type tag_groups: str
+        :param min_scores: JSON-encoded score floors, same shape as recall's `min_scores`, e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity, 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only its own search arm: a page the other arm found still comes back. Page search runs no reranker, so `reranker` or `final` is a 400. Omit for no score filtering.
+        :type min_scores: str
         :param authorization:
         :type authorization: str
         :param _request_timeout: timeout setting for this request. If one
@@ -2627,6 +2630,7 @@ class MentalModelsApi:
             tags=tags,
             tags_match=tags_match,
             tag_groups=tag_groups,
+            min_scores=min_scores,
             authorization=authorization,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -2659,6 +2663,7 @@ class MentalModelsApi:
         tags: Annotated[Optional[List[StrictStr]], Field(description="Only return pages carrying these tags (matched per `tags_match`, like recall).")] = None,
         tags_match: Annotated[Optional[StrictStr], Field(description="How `tags` match a page's tags: any, all, any_strict, all_strict, exact. 'any'/'all' also return untagged pages; the _strict modes and 'exact' do not.")] = None,
         tag_groups: Annotated[Optional[StrictStr], Field(description="JSON-encoded compound tag filter, same shape as recall's `tag_groups`, e.g. `[{\"or\":[{\"tags\":[\"user:kate\"],\"match\":\"all_strict\"},{\"tags\":[\"team\"]}]}]`. Top-level groups are AND-ed, and AND-ed with `tags`.")] = None,
+        min_scores: Annotated[Optional[StrictStr], Field(description="JSON-encoded score floors, same shape as recall's `min_scores`, e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity, 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only its own search arm: a page the other arm found still comes back. Page search runs no reranker, so `reranker` or `final` is a 400. Omit for no score filtering.")] = None,
         authorization: Optional[StrictStr] = None,
         _request_timeout: Union[
             None,
@@ -2689,6 +2694,8 @@ class MentalModelsApi:
         :type tags_match: str
         :param tag_groups: JSON-encoded compound tag filter, same shape as recall's `tag_groups`, e.g. `[{\"or\":[{\"tags\":[\"user:kate\"],\"match\":\"all_strict\"},{\"tags\":[\"team\"]}]}]`. Top-level groups are AND-ed, and AND-ed with `tags`.
         :type tag_groups: str
+        :param min_scores: JSON-encoded score floors, same shape as recall's `min_scores`, e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity, 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only its own search arm: a page the other arm found still comes back. Page search runs no reranker, so `reranker` or `final` is a 400. Omit for no score filtering.
+        :type min_scores: str
         :param authorization:
         :type authorization: str
         :param _request_timeout: timeout setting for this request. If one
@@ -2720,6 +2727,7 @@ class MentalModelsApi:
             tags=tags,
             tags_match=tags_match,
             tag_groups=tag_groups,
+            min_scores=min_scores,
             authorization=authorization,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -2752,6 +2760,7 @@ class MentalModelsApi:
         tags: Annotated[Optional[List[StrictStr]], Field(description="Only return pages carrying these tags (matched per `tags_match`, like recall).")] = None,
         tags_match: Annotated[Optional[StrictStr], Field(description="How `tags` match a page's tags: any, all, any_strict, all_strict, exact. 'any'/'all' also return untagged pages; the _strict modes and 'exact' do not.")] = None,
         tag_groups: Annotated[Optional[StrictStr], Field(description="JSON-encoded compound tag filter, same shape as recall's `tag_groups`, e.g. `[{\"or\":[{\"tags\":[\"user:kate\"],\"match\":\"all_strict\"},{\"tags\":[\"team\"]}]}]`. Top-level groups are AND-ed, and AND-ed with `tags`.")] = None,
+        min_scores: Annotated[Optional[StrictStr], Field(description="JSON-encoded score floors, same shape as recall's `min_scores`, e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity, 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only its own search arm: a page the other arm found still comes back. Page search runs no reranker, so `reranker` or `final` is a 400. Omit for no score filtering.")] = None,
         authorization: Optional[StrictStr] = None,
         _request_timeout: Union[
             None,
@@ -2782,6 +2791,8 @@ class MentalModelsApi:
         :type tags_match: str
         :param tag_groups: JSON-encoded compound tag filter, same shape as recall's `tag_groups`, e.g. `[{\"or\":[{\"tags\":[\"user:kate\"],\"match\":\"all_strict\"},{\"tags\":[\"team\"]}]}]`. Top-level groups are AND-ed, and AND-ed with `tags`.
         :type tag_groups: str
+        :param min_scores: JSON-encoded score floors, same shape as recall's `min_scores`, e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity, 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only its own search arm: a page the other arm found still comes back. Page search runs no reranker, so `reranker` or `final` is a 400. Omit for no score filtering.
+        :type min_scores: str
         :param authorization:
         :type authorization: str
         :param _request_timeout: timeout setting for this request. If one
@@ -2813,6 +2824,7 @@ class MentalModelsApi:
             tags=tags,
             tags_match=tags_match,
             tag_groups=tag_groups,
+            min_scores=min_scores,
             authorization=authorization,
             _request_auth=_request_auth,
             _content_type=_content_type,
@@ -2840,6 +2852,7 @@ class MentalModelsApi:
         tags,
         tags_match,
         tag_groups,
+        min_scores,
         authorization,
         _request_auth,
         _content_type,
@@ -2885,6 +2898,10 @@ class MentalModelsApi:
         if tag_groups is not None:
             
             _query_params.append(('tag_groups', tag_groups))
+            
+        if min_scores is not None:
+            
+            _query_params.append(('min_scores', min_scores))
             
         # process the header parameters
         if authorization is not None:

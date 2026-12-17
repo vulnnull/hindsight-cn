@@ -2865,6 +2865,20 @@ paths:
           nullable: true
           type: string
         style: form
+      - description: "JSON-encoded score floors, same shape as recall's `min_scores`,\
+          \ e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity,\
+          \ 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only\
+          \ its own search arm: a page the other arm found still comes back. Page\
+          \ search runs no reranker, so `reranker` or `final` is a 400. Omit for no\
+          \ score filtering."
+        explode: true
+        in: query
+        name: min_scores
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: form
       - explode: false
         in: header
         name: authorization
@@ -3785,6 +3799,20 @@ paths:
           nullable: true
           type: string
         style: form
+      - description: "JSON-encoded score floors, same shape as recall's `min_scores`,\
+          \ e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity,\
+          \ 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only\
+          \ its own search arm: a page the other arm found still comes back. Page\
+          \ search runs no reranker, so `reranker` or `final` is a 400. Omit for no\
+          \ score filtering."
+        explode: true
+        in: query
+        name: min_scores
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: form
       - explode: false
         in: header
         name: authorization
@@ -3888,6 +3916,20 @@ paths:
         explode: true
         in: query
         name: tag_groups
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: form
+      - description: "JSON-encoded score floors, same shape as recall's `min_scores`,\
+          \ e.g. `{\"semantic\":0.5}`. Only `semantic` (minimum vector similarity,\
+          \ 0-1) and `keyword` (minimum BM25 score) apply here, and each prunes only\
+          \ its own search arm: a page the other arm found still comes back. Page\
+          \ search runs no reranker, so `reranker` or `final` is a 400. Omit for no\
+          \ score filtering."
+        explode: true
+        in: query
+        name: min_scores
         required: false
         schema:
           nullable: true
@@ -12460,14 +12502,16 @@ components:
         updated_at: 2000-01-23T04:56:07.000+00:00
         media_type: document
         passages:
-        - media_type: document
+        - view_of: view_of
+          media_type: document
           index: 1
           text: text
           page: 5
           end_ms: 2
           passage_url: passage_url
           start_ms: 5
-        - media_type: document
+        - view_of: view_of
+          media_type: document
           index: 1
           text: text
           page: 5
@@ -12805,6 +12849,7 @@ components:
       title: KnowledgeIngestTextItem
     KnowledgePassageResponse:
       example:
+        view_of: view_of
         media_type: document
         index: 1
         text: text
@@ -12838,6 +12883,9 @@ components:
           nullable: true
           type: integer
         passage_url:
+          nullable: true
+          type: string
+        view_of:
           nullable: true
           type: string
       required:
@@ -13053,7 +13101,8 @@ components:
             first: 6
           budget: low
         results:
-        - filename: filename
+        - view_of: view_of
+          filename: filename
           media_type: document
           index: 0
           text: text
@@ -13066,7 +13115,8 @@ components:
           tags:
           - tags
           - tags
-        - filename: filename
+        - view_of: view_of
+          filename: filename
           media_type: document
           index: 0
           text: text
@@ -13091,6 +13141,7 @@ components:
       title: KnowledgeSearchResponse
     KnowledgeSearchResult:
       example:
+        view_of: view_of
         filename: filename
         media_type: document
         index: 0
@@ -13130,6 +13181,9 @@ components:
           nullable: true
           type: integer
         passage_url:
+          nullable: true
+          type: string
+        view_of:
           nullable: true
           type: string
         document_id:
@@ -13346,8 +13400,9 @@ components:
           type: integer
         outcome:
           description: "returned: a result of its own; merged: inside a better hit's\
-            \ text (merged_into_rank); over_budget: nothing of it fit in max_tokens;\
-            \ below_depth: ranked past what the budget level keeps"
+            \ text, or another view of what a better hit shows, left out (merged_into_rank);\
+            \ over_budget: nothing of it fit in max_tokens; below_depth: ranked past\
+            \ what the budget level keeps"
           enum:
           - returned
           - merged
@@ -13616,8 +13671,9 @@ components:
         action:
           description: "window: a text hit with its free neighbours; alone: no room\
             \ for its neighbours; media: an image, page or clip; merged: already inside\
-            \ a better hit's result; widened: leftover budget added a passage to a\
-            \ result (5 at most); skipped: nothing of it fit"
+            \ a better hit's result, or another view of what it shows (left out);\
+            \ widened: leftover budget added a passage to a result (5 at most); skipped:\
+            \ nothing of it fit"
           enum:
           - window
           - alone
@@ -15676,18 +15732,24 @@ components:
     MentalModelSearchResponse:
       description: "Ranked mental model search results (BM25 + vector, RRF-fused)."
       example:
-        total: 6
+        total: 5
         results:
         - snippet: snippet
-          score: 0.8008281904610115
           source_query: source_query
           updated_at: updated_at
+          scores:
+            semantic: 6.027456183070403
+            final: 0.8008281904610115
+            keyword: 1.4658129805029452
           name: name
           id: id
         - snippet: snippet
-          score: 0.8008281904610115
           source_query: source_query
           updated_at: updated_at
+          scores:
+            semantic: 6.027456183070403
+            final: 0.8008281904610115
+            keyword: 1.4658129805029452
           name: name
           id: id
       properties:
@@ -15707,9 +15769,12 @@ components:
         \ score."
       example:
         snippet: snippet
-        score: 0.8008281904610115
         source_query: source_query
         updated_at: updated_at
+        scores:
+          semantic: 6.027456183070403
+          final: 0.8008281904610115
+          keyword: 1.4658129805029452
         name: name
         id: id
       properties:
@@ -15727,20 +15792,15 @@ components:
             says so in words — 'No content yet.' — rather than coming back blank.
           title: Snippet
           type: string
-        score:
-          description: "Rank-fusion score in 0..1, where 1.0 means every search arm\
-            \ placed this mental model first. It reflects where it ranked for this\
-            \ query, not how well its text matched, so it is only comparable within\
-            \ one result set."
-          title: Score
-          type: number
+        scores:
+          $ref: '#/components/schemas/PageSearchScores'
         updated_at:
           nullable: true
           type: string
       required:
       - id
       - name
-      - score
+      - scores
       - snippet
       title: MentalModelSearchResult
     MentalModelTraceToolCall:
@@ -16998,19 +17058,25 @@ components:
     PageSearchResponse:
       description: "Ranked page search results (BM25 + vector, RRF-fused)."
       example:
-        total: 6
+        total: 0
         results:
         - snippet: snippet
-          score: 0.8008281904610115
           source_query: source_query
           updated_at: updated_at
+          scores:
+            semantic: 6.027456183070403
+            final: 0.8008281904610115
+            keyword: 1.4658129805029452
           name: name
           id: id
           mental_model_id: mental_model_id
         - snippet: snippet
-          score: 0.8008281904610115
           source_query: source_query
           updated_at: updated_at
+          scores:
+            semantic: 6.027456183070403
+            final: 0.8008281904610115
+            keyword: 1.4658129805029452
           name: name
           id: id
           mental_model_id: mental_model_id
@@ -17030,9 +17096,12 @@ components:
       description: "One hybrid-search hit: a page and its fused relevance score."
       example:
         snippet: snippet
-        score: 0.8008281904610115
         source_query: source_query
         updated_at: updated_at
+        scores:
+          semantic: 6.027456183070403
+          final: 0.8008281904610115
+          keyword: 1.4658129805029452
         name: name
         id: id
         mental_model_id: mental_model_id
@@ -17057,22 +17126,45 @@ components:
             \ stays empty and out of the search index."
           title: Snippet
           type: string
-        score:
-          description: "Rank-fusion score in 0..1, where 1.0 means every search arm\
-            \ placed this page first. It reflects where the page ranked for this query,\
-            \ not how well its text matched, so it is only comparable within one result\
-            \ set."
-          title: Score
-          type: number
+        scores:
+          $ref: '#/components/schemas/PageSearchScores'
         updated_at:
           nullable: true
           type: string
       required:
       - id
       - name
-      - score
+      - scores
       - snippet
       title: PageSearchResult
+    PageSearchScores:
+      description: |-
+        Per-hit scores of page and mental-model search: recall's ``RecallScores`` without
+        ``reranker``, since page search never runs one. Same field names and meanings, so a
+        caller reads a page hit the way it reads a memory.
+
+        ``final`` is the value hits are ranked by; ``semantic`` and ``keyword`` are the raw
+        per-arm scores the ``min_scores`` floors compare against.
+      example:
+        semantic: 6.027456183070403
+        final: 0.8008281904610115
+        keyword: 1.4658129805029452
+      properties:
+        final:
+          description: "Final ranking score: rank fusion of the semantic and keyword\
+            \ arms, 0-1, where 1.0 means every arm placed this hit first. A rank,\
+            \ not a match quality, so only comparable within one result set."
+          title: Final
+          type: number
+        semantic:
+          nullable: true
+          type: number
+        keyword:
+          nullable: true
+          type: number
+      required:
+      - final
+      title: PageSearchScores
     PageTreeResponse:
       description: The pages as a nested folder/page tree.
       example:

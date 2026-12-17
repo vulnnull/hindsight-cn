@@ -35,7 +35,7 @@ def test_consolidation_shows_times_in_the_bank_zone():
     assert _prompt_time(MORNING) == "2026-11-07T23:10Z"
     # Observations and their sources use the same zone as the facts: one format per prompt (#5938).
     obs = MemoryFact(id="o", text="t", fact_type="observation", mentioned_at=MORNING.isoformat())
-    [shown] = _build_observations_for_llm([obs], {}, None, SHANGHAI)
+    [shown] = _build_observations_for_llm([obs], {}, SHANGHAI)
     assert shown["mentioned_at"] == "2026-11-08T07:10+08:00"
 
 

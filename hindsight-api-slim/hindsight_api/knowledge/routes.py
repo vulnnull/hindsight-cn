@@ -151,6 +151,11 @@ class KnowledgePassageResponse(BaseModel):
     passage_url: str | None = Field(
         default=None, description="API path that streams this passage's page image or audio/video clip."
     )
+    view_of: str | None = Field(
+        default=None,
+        description="The thing this picture or clip is one view of, as the ingest extension named it: pictures and "
+        "clips of one document with the same view_of show one thing, and search returns it once. Never set on text.",
+    )
 
 
 class KnowledgeDocumentResponse(BaseModel):
@@ -272,11 +277,14 @@ class KnowledgeSearchTraceHit(BaseModel):
 
     rank: int = Field(description="Its place among all scored candidates, from 1")
     outcome: Literal["returned", "merged", "over_budget", "below_depth"] = Field(
-        description="returned: a result of its own; merged: inside a better hit's text (merged_into_rank); "
+        description="returned: a result of its own; merged: inside a better hit's text, or another view of what a "
+        "better hit shows, left out (merged_into_rank); "
         "over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps"
     )
     result_rank: int | None = Field(default=None, description="Its place in `results`, from 1, when returned")
-    merged_into_rank: int | None = Field(default=None, description="The rank of the hit whose text holds it")
+    merged_into_rank: int | None = Field(
+        default=None, description="The rank of the hit whose text holds it, or that shows what this view shows"
+    )
     document_id: str
     filename: str | None
     index: int
@@ -317,7 +325,8 @@ class KnowledgeTraceBudgetStep(BaseModel):
 
     action: Literal["window", "alone", "media", "merged", "widened", "skipped"] = Field(
         description="window: a text hit with its free neighbours; alone: no room for its neighbours; media: an "
-        "image, page or clip; merged: already inside a better hit's result; widened: leftover budget added a "
+        "image, page or clip; merged: already inside a better hit's result, or another view of what it shows (left "
+        "out); widened: leftover budget added a "
         "passage to a result (5 at most); skipped: nothing of it fit"
     )
     rank: int = Field(description="The candidate's rank")
@@ -405,6 +414,7 @@ def passage_response(bank_id: str, d: KnowledgeDocument, p: KnowledgePassage) ->
         start_ms=p.start_ms,
         end_ms=p.end_ms,
         passage_url=f"{_doc_url(bank_id, d.document_id)}/passages/{p.index}/media" if p.media_key else None,
+        view_of=p.view_of,
     )
 
 

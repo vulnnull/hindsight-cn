@@ -6,6 +6,7 @@ without consolidation.
 """
 
 import asyncio
+import json
 import urllib.parse
 import uuid
 from contextlib import asynccontextmanager
@@ -19,7 +20,7 @@ import pytest_asyncio
 import hindsight_api.engine.memory_engine as memory_engine_module
 from hindsight_api.engine import page_markdown
 from hindsight_api.engine.db import DatabaseConnection
-from hindsight_api.engine.memory_engine import PageTagFilter, MemoryEngine, _may_need_refresh
+from hindsight_api.engine.memory_engine import MemoryEngine, PageTagFilter, _may_need_refresh
 from hindsight_api.engine.retain import embedding_utils
 from hindsight_api.engine.schema import fq_table
 from hindsight_api.extensions import (
@@ -528,7 +529,7 @@ class TestSearch:
         assert body["results"][0]["source_query"] == "What is the billing policy?"
         assert body["total"] == len(body["results"])
         # Scores are strictly descending.
-        scores = [r["score"] for r in body["results"]]
+        scores = [r["scores"]["final"] for r in body["results"]]
         assert scores == sorted(scores, reverse=True)
         # ...and normalized onto 0..1. The raw RRF terms top out near 0.016, which
         # reads as "no match" to any caller assuming a 0..1 relevance scale, so the
@@ -642,6 +643,93 @@ class TestSearch:
         bank_id, _ = kb_bank
         resp = await api_client.get(f"/v1/default/banks/{_enc(bank_id)}/pages/search")
         assert resp.status_code == 422
+
+
+@pytest.mark.memory_backend_incompatible  # a store-owned bank ranks pages itself and refuses min_scores
+class TestSearchMinScores:
+    """``min_scores`` (#6253): page search ranks, so its best hit scores near 1.0 even for a query
+    about nothing in the bank. The semantic and keyword floors let a caller say "nothing relevant",
+    each pruning only its own arm, as in recall. The floors are picked from the per-arm scores the
+    unfiltered search reports, so the tests do not depend on the embedding model's exact numbers."""
+
+    RELATED = "billing net-30"
+    UNRELATED = "volcanic eruptions on distant moons"
+
+    async def _search(self, api_client, bank_id, q, min_scores=None, path="pages"):
+        params: dict[str, object] = {"q": q, "limit": 10}
+        if min_scores is not None:
+            params["min_scores"] = json.dumps(min_scores)
+        return await api_client.get(f"/v1/default/banks/{_enc(bank_id)}/{path}/search", params=params)
+
+    async def _semantic_floor(self, api_client, bank_id) -> float:
+        """A floor between the related query's best similarity and the unrelated one's."""
+        related = (await self._search(api_client, bank_id, self.RELATED)).json()["results"]
+        unrelated = (await self._search(api_client, bank_id, self.UNRELATED)).json()["results"]
+        best_related = max(r["scores"]["semantic"] for r in related if r["scores"]["semantic"] is not None)
+        best_unrelated = max(r["scores"]["semantic"] for r in unrelated if r["scores"]["semantic"] is not None)
+        assert best_related > best_unrelated, (best_related, best_unrelated)
+        return (best_related + best_unrelated) / 2
+
+    async def test_unset_returns_every_page_with_per_arm_scores(self, api_client, kb_bank):
+        bank_id, _ = kb_bank
+        resp = await self._search(api_client, bank_id, self.UNRELATED)
+        assert resp.status_code == 200, resp.text
+        results = resp.json()["results"]
+        # The bug as reported: an unrelated query still returns every page, top one near 1.0.
+        assert len(results) == 3
+        # Recall's score names, minus `reranker`: page search runs none.
+        assert all(set(r["scores"]) == {"final", "semantic", "keyword"} for r in results)
+        assert all(r["scores"]["semantic"] is not None for r in results)
+        assert all(r["scores"]["keyword"] is None for r in results), "no page shares a word with the query"
+
+        related = (await self._search(api_client, bank_id, self.RELATED)).json()["results"]
+        assert any(r["scores"]["keyword"] is not None and r["scores"]["keyword"] > 0 for r in related)
+
+    @pytest.mark.parametrize("path", ["pages", "mental-models"])
+    async def test_semantic_floor_drops_unrelated_and_keeps_related(self, api_client, kb_bank, path):
+        bank_id, _ = kb_bank
+        floor = await self._semantic_floor(api_client, bank_id)
+
+        unrelated = await self._search(api_client, bank_id, self.UNRELATED, {"semantic": floor}, path)
+        assert unrelated.status_code == 200, unrelated.text
+        assert unrelated.json() == {"results": [], "total": 0}
+
+        related = await self._search(api_client, bank_id, self.RELATED, {"semantic": floor}, path)
+        assert related.status_code == 200, related.text
+        results = related.json()["results"]
+        assert results, "the related page must survive the floor"
+        assert results[0]["name"] == "Billing"
+        # A non-null score always clears its floor.
+        assert all(r["scores"]["semantic"] is None or r["scores"]["semantic"] >= floor for r in results)
+
+    async def test_keyword_floor_prunes_only_the_keyword_arm(self, api_client, kb_bank):
+        bank_id, _ = kb_bank
+        plain = (await self._search(api_client, bank_id, self.RELATED)).json()["results"]
+        assert any(r["scores"]["keyword"] is not None for r in plain)
+
+        resp = await self._search(api_client, bank_id, self.RELATED, {"keyword": 1e9})
+        assert resp.status_code == 200, resp.text
+        results = resp.json()["results"]
+        # No page clears an impossible keyword floor, yet the semantic arm still returns them all.
+        assert all(r["scores"]["keyword"] is None for r in results)
+        assert {r["id"] for r in results} == {r["id"] for r in plain}
+        assert all(r["scores"]["semantic"] is not None for r in results)
+
+    @pytest.mark.parametrize("path", ["pages", "mental-models"])
+    @pytest.mark.parametrize("floors", [{"reranker": 0.1}, {"final": 0.1}, {"semantic": 0.1, "final": 0.1}])
+    async def test_reranker_and_final_floors_are_400(self, api_client, kb_bank, path, floors):
+        bank_id, _ = kb_bank
+        resp = await self._search(api_client, bank_id, self.RELATED, floors, path)
+        assert resp.status_code == 400, resp.text
+        assert "only min_scores.semantic and min_scores.keyword" in resp.json()["detail"]
+
+    async def test_malformed_min_scores_is_400(self, api_client, kb_bank):
+        bank_id, _ = kb_bank
+        resp = await api_client.get(
+            f"/v1/default/banks/{_enc(bank_id)}/pages/search", params={"q": "billing", "min_scores": "{nope"}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "Invalid min_scores" in resp.json()["detail"]
 
 
 class TestPageDefaults:
@@ -2332,7 +2420,7 @@ class TestMentalModelSearch:
         assert body["results"][0]["id"] == standalone["id"]
         assert body["results"][0]["source_query"] == "How are refunds handled?"
         assert body["total"] == len(body["results"])
-        scores = [r["score"] for r in body["results"]]
+        scores = [r["scores"]["final"] for r in body["results"]]
         assert scores == sorted(scores, reverse=True) and all(0.0 < s <= 1.0 for s in scores)
 
         # Page search still leaves the standalone model out.

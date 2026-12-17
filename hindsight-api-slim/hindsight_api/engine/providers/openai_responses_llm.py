@@ -40,7 +40,13 @@ from openai import APIConnectionError, APIStatusError, AsyncOpenAI, Timeout
 
 from hindsight_api.config import get_config
 from hindsight_api.engine.bank_attribution import apply_bank_attribution
-from hindsight_api.engine.cache_affinity import apply_opencode_session
+from hindsight_api.engine.cache_affinity import (
+    CacheAffinityMode,
+    apply_cache_affinity,
+    apply_opencode_session,
+    parse_cache_affinity,
+    resolve_cache_affinity,
+)
 from hindsight_api.engine.llm_interface import (
     LLMInterface,
     OutputTooLongError,
@@ -192,6 +198,7 @@ class OpenAIResponsesLLM(LLMInterface):
         timeout: float | None = None,
         extra_body: dict[str, Any] | None = None,
         default_headers: dict[str, str] | None = None,
+        cache_affinity: str | None = None,
         **kwargs: Any,
     ):
         """Initialize the Responses provider.
@@ -208,6 +215,9 @@ class OpenAIResponsesLLM(LLMInterface):
             extra_body: Extra body params merged into every request.
             default_headers: Custom headers passed to the OpenAI SDK client (for
                 operators routing through proxies / request-tracing middleware).
+            cache_affinity: Backend prompt-cache pinning mode — "none" (default),
+                "openai_prompt_cache_key", "xai_conv_id" or "auto". See
+                ``engine/cache_affinity.py``.
             **kwargs: Additional provider-specific parameters (e.g. ``openai_service_tier``).
         """
         super().__init__(provider, api_key, base_url, model, reasoning_effort, **kwargs)
@@ -221,6 +231,11 @@ class OpenAIResponsesLLM(LLMInterface):
         self._config_extra_body = extra_body or {}
         self.default_headers = default_headers
         self.timeout = timeout or get_config().llm_timeout
+        # Resolved once: base_url never changes after construction, and a typo
+        # in the mode should fail at startup, not on the first call.
+        self._cache_affinity: CacheAffinityMode = resolve_cache_affinity(
+            parse_cache_affinity(cache_affinity), self.provider, self.base_url
+        )
 
         # Manual retries (max_retries=0). Extract query params from base_url so an
         # Azure-style ``?api-version=`` is forwarded as a default query param.
@@ -539,6 +554,10 @@ class OpenAIResponsesLLM(LLMInterface):
             params["extra_body"] = merge_extra_body(params, self._config_extra_body)
 
         apply_bank_attribution(params)
+        # Per-operation prompt_cache_key (#7459), after the extra_body merge so an
+        # operator-set key there still wins. Built once before the retry loop, so
+        # every attempt of a call carries the same key, as on chat/completions.
+        apply_cache_affinity(params, self._cache_affinity)
         # opencode-go's /v1/responses requires x-opencode-session the same way
         # /v1/chat/completions does (#4071); the host check inside decides.
         apply_opencode_session(params, base_url=self.base_url)

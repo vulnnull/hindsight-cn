@@ -17,8 +17,9 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
-from typing import Any, ClassVar, Dict, List, Optional, Union
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from typing import Any, ClassVar, Dict, List, Optional
+from hindsight_client_api.models.page_search_scores import PageSearchScores
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -30,9 +31,9 @@ class MentalModelSearchResult(BaseModel):
     name: StrictStr
     source_query: Optional[StrictStr] = None
     snippet: StrictStr = Field(description="The mental model's opening text. One whose body is still empty says so in words — 'No content yet.' — rather than coming back blank.")
-    score: Union[StrictFloat, StrictInt] = Field(description="Rank-fusion score in 0..1, where 1.0 means every search arm placed this mental model first. It reflects where it ranked for this query, not how well its text matched, so it is only comparable within one result set.")
+    scores: PageSearchScores = Field(description="Per-hit scores, named like recall's. `final` is the rank-fusion score in 0..1 the results are ordered by, where 1.0 means every search arm placed this mental model first; it reflects where it ranked for this query, not how well its text matched, so it is only comparable within one result set. `semantic` (vector similarity, 0-1) and `keyword` (raw BM25 score, scale depends on the text-search backend) are what `min_scores.semantic` / `min_scores.keyword` compare against, null when that arm did not find it. No `reranker`: page search runs none.")
     updated_at: Optional[StrictStr] = None
-    __properties: ClassVar[List[str]] = ["id", "name", "source_query", "snippet", "score", "updated_at"]
+    __properties: ClassVar[List[str]] = ["id", "name", "source_query", "snippet", "scores", "updated_at"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -73,6 +74,9 @@ class MentalModelSearchResult(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of scores
+        if self.scores:
+            _dict['scores'] = self.scores.to_dict()
         # set to None if source_query (nullable) is None
         # and model_fields_set contains the field
         if self.source_query is None and "source_query" in self.model_fields_set:
@@ -99,7 +103,7 @@ class MentalModelSearchResult(BaseModel):
             "name": obj.get("name"),
             "source_query": obj.get("source_query"),
             "snippet": obj.get("snippet"),
-            "score": obj.get("score"),
+            "scores": PageSearchScores.from_dict(obj["scores"]) if obj.get("scores") is not None else None,
             "updated_at": obj.get("updated_at")
         })
         return _obj

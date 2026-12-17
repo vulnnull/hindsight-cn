@@ -2257,9 +2257,11 @@ DEFAULT_ENABLE_DOCUMENT_IMPORT_API = True
 # Off, the knowledge bank HTTP routes answer 404, reflect ignores linked knowledge banks and the UI
 # hides them.
 DEFAULT_ENABLE_KB = True
-# Live sessions (append, notes, thoughts) are not launched yet: off, their HTTP routes answer 404, their
-# MCP tools are hidden and the UI hides the Sessions tab.
-DEFAULT_ENABLE_SESSIONS = False
+# Live sessions (append, notes, thoughts). On by default: a session only stores and saves turns, the
+# model calls (thoughts) are a per-session flag that is off by default (DEFAULT_SESSION_THOUGHTS).
+# Off, their HTTP routes answer 404 (clients fall back to retaining per turn), their MCP tools are
+# hidden and the UI hides the Sessions tab. Was off until launch (2026-12).
+DEFAULT_ENABLE_SESSIONS = True
 
 # Observations defaults (consolidated knowledge from facts)
 DEFAULT_ENABLE_OBSERVATIONS = True  # Observations enabled by default

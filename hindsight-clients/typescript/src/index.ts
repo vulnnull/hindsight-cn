@@ -1754,7 +1754,12 @@ export class HindsightClient {
   async searchMentalModels(
     bankId: string,
     query: string,
-    options?: PageTagFilterOptions & { limit?: number; signal?: AbortSignal }
+    options?: PageTagFilterOptions & {
+      limit?: number;
+      /** Score floors: `semantic` (vector similarity, 0-1) and/or `keyword` (BM25), each pruning only its own search arm. */
+      minScores?: Pick<MinScores, "semantic" | "keyword">;
+      signal?: AbortSignal;
+    }
   ): Promise<MentalModelSearchResponse> {
     const response = await sdk.searchMentalModels({
       client: this.client,
@@ -1763,6 +1768,7 @@ export class HindsightClient {
         q: query,
         ...(options?.limit !== undefined ? { limit: options.limit } : {}),
         ...pageTagQuery(options),
+        ...(options?.minScores ? { min_scores: JSON.stringify(options.minScores) } : {}),
       },
       signal: options?.signal,
     });
@@ -1776,7 +1782,12 @@ export class HindsightClient {
   async searchPages(
     bankId: string,
     query: string,
-    options?: PageTagFilterOptions & { limit?: number; signal?: AbortSignal }
+    options?: PageTagFilterOptions & {
+      limit?: number;
+      /** Score floors: `semantic` (vector similarity, 0-1) and/or `keyword` (BM25), each pruning only its own search arm. */
+      minScores?: Pick<MinScores, "semantic" | "keyword">;
+      signal?: AbortSignal;
+    }
   ): Promise<PageSearchResponse> {
     const response = await sdk.searchPages({
       client: this.client,
@@ -1785,6 +1796,7 @@ export class HindsightClient {
         q: query,
         ...(options?.limit !== undefined ? { limit: options.limit } : {}),
         ...pageTagQuery(options),
+        ...(options?.minScores ? { min_scores: JSON.stringify(options.minScores) } : {}),
       },
       signal: options?.signal,
     });

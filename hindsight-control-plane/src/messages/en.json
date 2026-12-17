@@ -2774,7 +2774,7 @@
       "action_media": "media",
       "action_media_help": "An image, page or clip: a fixed cost plus its text.",
       "action_merged": "in result #{rank}",
-      "action_merged_help": "Already inside a better hit's result: it comes back there, nothing grows.",
+      "action_merged_help": "Already inside a better hit's result (returned there), or another view of a thing a better hit shows (left out). Nothing grows.",
       "action_widened": "widened",
       "action_widened_help": "Leftover budget added one passage to a side of the result (5 passages at most).",
       "action_skipped": "skipped",

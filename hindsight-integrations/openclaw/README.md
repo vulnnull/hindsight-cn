@@ -74,6 +74,8 @@ to confirm the new shape parses cleanly.
 
 - **Auto-capture** and **auto-recall** of memories each turn, injected into system prompt space so recalled memories stay out of the visible chat transcript
 - **Memory isolation** — configurable per agent, channel, user, or provider via `dynamicBankGranularity`
+- **Only real conversation is saved** — tool lookups, Hindsight's own tool results and messages other plugins push into a run (such as Advisor corrections) are left out
+- **Clean recall queries** — OpenClaw's `[media attached: …]` notes and inter-session or external-content wrappers are removed from the auto-recall query; an image-only turn skips recall
 - **Historical backfill CLI** — import prior OpenClaw session history into Hindsight using the active plugin bank-routing config by default
 - **Retention controls** — choose which message roles to retain, toggle auto-retain on/off, and stamp retained documents with consistent tags/source metadata
 

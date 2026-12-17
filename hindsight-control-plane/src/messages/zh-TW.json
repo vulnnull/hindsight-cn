@@ -2774,7 +2774,7 @@
       "action_media": "媒體",
       "action_media_help": "圖片、頁面或片段：固定成本加其文字。",
       "action_merged": "在結果 #{rank} 中",
-      "action_merged_help": "已在更佳命中的結果中：在那裡回傳，不再擴大。",
+      "action_merged_help": "已在更佳命中的結果中（在那裡回傳），或是更佳命中所顯示內容的另一個視圖（不回傳）。不再擴大。",
       "action_widened": "擴展",
       "action_widened_help": "剩餘預算為結果增加一個段落（最多 5 個）。",
       "action_skipped": "略過",

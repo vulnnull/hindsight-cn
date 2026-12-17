@@ -11,8 +11,8 @@ following along.
 
 > **📝 Note**
 >
-Sessions are off by default: start the server with `HINDSIGHT_API_ENABLE_SESSIONS=true`. Without it every
-endpoint on this page answers 404.
+Sessions are on by default. With `HINDSIGHT_API_ENABLE_SESSIONS=false` every endpoint on this page answers
+404.
 **Figure: Session Lifecycle.** An animated diagram on the docs site; its narration, step by step:
 
 - **Append & notes**

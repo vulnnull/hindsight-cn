@@ -182,7 +182,7 @@ How deep the search ranks before `max_tokens` picks the results: `low`, `mid` (d
 
 #### max_tokens
 
-How much text the results can add up to, from 1 to 1,000,000. Defaults to `4096`. The best hits go in first, each text hit with the passages around it, so you get the paragraph rather than a cut sentence. Any budget left over widens the best hits a little more. An image, page or clip costs a small fixed amount plus its text. Set it to however much of your context window the documents should take.
+How much text the results can add up to, from 1 to 1,000,000. Defaults to `4096`. The best hits go in first, each text hit with the passages around it, so you get the paragraph rather than a cut sentence. Any budget left over widens the best hits a little more. An image, page or clip costs a small fixed amount plus its text. Pictures or clips that an ingestion strategy marks as views of one thing come back as one result, the best-ranked view; the other views are left out at no cost. Set it to however much of your context window the documents should take.
 
 #### tags
 

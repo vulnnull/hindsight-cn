@@ -32,9 +32,10 @@ describe("HARNESS_NAMES", () => {
         "kimi-code",
         "workbuddy",
         "codebuddy",
+        "amp",
       ])
     );
-    expect(HARNESS_NAMES).toHaveLength(22);
+    expect(HARNESS_NAMES).toHaveLength(23);
   });
 
   // Family guard: a new harness that lands without a Docker E2E setup is never driven through its
@@ -48,7 +49,9 @@ describe("HARNESS_NAMES", () => {
     // WorkBuddy ships inside Tencent's desktop app — same story as TraeCode: no documented
     // headless mode a container could drive. CodeBuddy Code has a CLI, but driving it needs a
     // Tencent account. Both are covered by installer.test.ts and their transcript-reader tests.
-    const exempt = new Set(["antigravity-cli", "traecode", "workbuddy", "codebuddy"]);
+    // Amp runs every turn through ampcode.com, so a container would need a signed-in Amp account;
+    // its plugin is covered by amp-plugin.test.ts against a stand-in of the plugin API.
+    const exempt = new Set(["antigravity-cli", "traecode", "workbuddy", "codebuddy", "amp"]);
     const root = fileURLToPath(new URL("../..", import.meta.url));
     const setups = new Set(ALL_HARNESS_SETUPS.map((setup) => setup.name));
     for (const name of HARNESS_NAMES.filter((n) => !exempt.has(n))) {
@@ -173,7 +176,7 @@ describe("every plugin entrypoint reports the harness the registry maps it to", 
    *  entrypoint that names itself some new way fails here until this list is widened, which is
    *  exactly the review that a new host needs.  */
   const DECLARES_HARNESS =
-    /(?:createPluginEntry|createOpencode2PluginEntry|createPiExtension)\("([^"]+)"\)|const HARNESS = "([^"]+)"/;
+    /(?:createPluginEntry|createOpencode2PluginEntry|createPiExtension|createAmpPlugin)\("([^"]+)"\)|const HARNESS = "([^"]+)"/;
 
   it.each(Object.entries(PLUGIN_ENTRYPOINTS))("%s (%s)", (harness, entry) => {
     const declaration = readFileSync(join(PKG, entry), "utf8").match(DECLARES_HARNESS);
@@ -212,6 +215,7 @@ const COMPACTION_SIGNAL: Record<string, string> = {
   "cline-cli": "none: the plugin API has beforeModel/afterRun only",
   dsh: "none: no compaction event among the Cordis agent events",
   "prime-agent": "none: no hooks or extensions",
+  amp: "none: the plugin events are session.start, tool.call/result and agent.start/end",
 };
 
 describe("every harness decides how a compaction reaches it (#6527)", () => {
@@ -257,6 +261,8 @@ describe("persistent-plugin hosts that replay a failed session after a restart",
     // Its transcript source returns the turns of the run it was given, whatever id it is asked
     // for: as a past-session source it would write that run into another session's document.
     "prime-agent": { file: "src/prime-agent.ts", replays: false },
+    // amp.threads.get(id) opens any thread by id, and reading it is the same full-thread read.
+    amp: { file: "src/harness/amp-plugin.ts", replays: true },
   };
 
   it("covers every persistent-plugin host", () => {

@@ -92,6 +92,10 @@ The plugin will automatically capture conversations after each turn and inject r
 
 **Feedback Loop Prevention:** The plugin automatically strips injected memory tags (`<hindsight_memories>`) before storing conversations. This prevents recalled memories from being re-extracted as new facts, which would cause exponential memory growth and duplicate entries.
 
+**Only real conversation is saved:** Tool lookups (`tool_search`/`tool_describe`, code-mode `catalog.search`/`describe()`) and the results of Hindsight's own tools are left out of what is saved, so tool descriptions don't turn into memories. Messages that another plugin pushes into a run (for example an Advisor correction) are not saved as something the user said, and don't count as turns.
+
+**Clean recall queries:** OpenClaw's own markers are removed from the auto-recall query: `[media attached: …]` notes, inter-session wrappers and external-content frames. A turn with only an image skips recall; a turn with a caption recalls on the caption.
+
 Traditional memory systems give agents a `search_memory` tool - but models don't use it consistently. Auto-recall solves this by injecting memories automatically before every turn.
 
 ## Configuration
@@ -279,6 +283,8 @@ By default, the plugin retains `user` and `assistant` messages after each turn. 
 
 - `autoRetain` - Set to `false` to disable automatic retention entirely (useful if you handle retention yourself)
 - `retainRoles` - Controls which message roles are included in the retained transcript. Only messages from the last user message onward are retained each turn, preventing duplicate storage.
+- `retainFormat` - How the conversation is serialized (default: `"json"`). `"json"` sends a structured array of `{role, content}` messages; `"text"` sends the legacy `[role: x] … [x:end]` markers.
+- `retainToolCalls` - With `retainFormat: "json"`, keep tool calls and their results in the saved transcript (default: `true`). Tool results are truncated at 2000 characters. Hindsight's own tools and OpenClaw tool discovery are always left out, call and result. Set `false` to save text only.
 
 ### LLM Configuration
 
@@ -404,6 +410,39 @@ tail -f /tmp/openclaw/openclaw-*.log | grep Hindsight
 ```
 
 If you see daemon startup messages instead, verify your configuration is correct.
+
+## Backfilling existing history
+
+The package includes a backfill CLI that imports past OpenClaw sessions into Hindsight.
+
+It reads sessions through the running OpenClaw Gateway (`sessions.list` + `chat.history`), which works on OpenClaw 2026.10+ whether sessions live in SQLite or PostgreSQL. If the Gateway can't be reached it falls back to the old `agents/<agent>/sessions/*.jsonl` files. Each session spawns an `openclaw gateway call`, so a large gateway takes a few seconds per session.
+
+Like live saving, it skips cron, heartbeat and subagent sessions (unless `skipOperationalSessions: false`) and sessions matching `ignoreSessionPatterns` or `statelessSessionPatterns`.
+
+With the default `--bank-strategy mirror-config`, each session goes to the bank live saving would have used, and sessions live saving would have skipped are skipped (for example CLI runs, which have no message provider, and providers in `excludeProviders`). When the bank depends on the user (`dynamicBankGranularity` includes `user`, the default), the backfill needs to know who sent the messages. It can tell for Control UI and `chat.send` sessions and for direct chats, whose session key names the user. Other sessions, such as group chats, are skipped rather than guessed. Each skipped session is printed with the reason. To import them anyway, use `--bank-strategy agent` or `--bank-strategy fixed`.
+
+```bash
+npx --package @vectorize-io/hindsight-openclaw hindsight-openclaw-backfill \
+  --openclaw-root ~/.openclaw \
+  --dry-run
+```
+
+Useful options:
+
+- `--agent <id>` limit import to selected agents
+- `--source auto|gateway|files` where sessions are read from (default `auto`: the Gateway, or the files if it can't be reached)
+- `--exclude-archive` ignore `sessions-archive-from-migration_backup`
+- `--bank-strategy mirror-config|agent|fixed`
+- `--resume` skip only entries already finalized as completed
+- `--checkpoint <path>` store progress outside the default location
+- `--wait-until-drained` block until the touched bank queues have finished and checkpoint state can be finalized
+
+**Backfilled memories wait for consolidation.** With the default `recallTypes: ["observation"]`, recall only sees a fact once Hindsight has consolidated it into an observation, which can take hours after a large backfill. To see them right away, recall the raw types too and drop the duplicates consolidation already covers:
+
+```bash
+openclaw config set plugins.entries.hindsight-openclaw.config.recallTypes '["observation","world","experience"]'
+openclaw config set plugins.entries.hindsight-openclaw.config.preferObservations true
+```
 
 ## Inspecting Memories
 

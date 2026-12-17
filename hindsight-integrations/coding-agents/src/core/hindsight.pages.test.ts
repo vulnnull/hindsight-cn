@@ -412,7 +412,9 @@ describe("HindsightClient page reads", () => {
     stubFetchRouted(calls, [
       {
         match: (m, u) => m === "GET" && u.includes("/pages/search"),
-        json: { results: [{ id: "kp-abc", name: "Component map", snippet: "…", score: 0.5 }] },
+        json: {
+          results: [{ id: "kp-abc", name: "Component map", snippet: "…", scores: { final: 0.5 } }],
+        },
       },
       {
         match: (m, u) => m === "GET" && u.includes("/pages/"),

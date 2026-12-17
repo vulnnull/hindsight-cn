@@ -33,7 +33,8 @@ class KnowledgePassageResponse(BaseModel):
     start_ms: Optional[StrictInt] = None
     end_ms: Optional[StrictInt] = None
     passage_url: Optional[StrictStr] = None
-    __properties: ClassVar[List[str]] = ["index", "media_type", "text", "page", "start_ms", "end_ms", "passage_url"]
+    view_of: Optional[StrictStr] = None
+    __properties: ClassVar[List[str]] = ["index", "media_type", "text", "page", "start_ms", "end_ms", "passage_url", "view_of"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -99,6 +100,11 @@ class KnowledgePassageResponse(BaseModel):
         if self.passage_url is None and "passage_url" in self.model_fields_set:
             _dict['passage_url'] = None
 
+        # set to None if view_of (nullable) is None
+        # and model_fields_set contains the field
+        if self.view_of is None and "view_of" in self.model_fields_set:
+            _dict['view_of'] = None
+
         return _dict
 
     @classmethod
@@ -117,7 +123,8 @@ class KnowledgePassageResponse(BaseModel):
             "page": obj.get("page"),
             "start_ms": obj.get("start_ms"),
             "end_ms": obj.get("end_ms"),
-            "passage_url": obj.get("passage_url")
+            "passage_url": obj.get("passage_url"),
+            "view_of": obj.get("view_of")
         })
         return _obj
 

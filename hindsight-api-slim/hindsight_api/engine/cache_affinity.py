@@ -14,7 +14,8 @@ Hindsight already does provider-specific cache work for its first-class
 providers (``anthropic_llm`` sets ``cache_control`` breakpoints; ``gemini_llm``
 runs an explicit ``CachedContent`` manager). This module is the equivalent for
 the OpenAI-compatible family — ``OpenAICompatibleLLM`` and its ``fireworks``
-and ``nous`` subclasses — which sent no affinity hint at all.
+and ``nous`` subclasses, plus the Responses providers (``openai-responses``,
+``chatgpt``) — which sent no affinity hint at all.
 
 Default ``auto`` per member (``cache_affinity``). ``auto`` is an allowlist, not a
 best-effort probe: it emits a hint only for hosts documented to accept one and
@@ -116,7 +117,11 @@ def resolve_cache_affinity(mode: CacheAffinityMode, provider: str, base_url: str
     hostname = (urlparse(base_url).hostname or "") if base_url else ""
     if hostname and any(_host_matches(hostname, domain) for domain in _XAI_DOMAINS):
         return CacheAffinityMode.XAI_CONV_ID
-    if provider.lower() == "openai":
+    # The Responses providers count too: ``openai-responses`` and ``chatgpt`` (whose
+    # base URL is pinned to api.openai.com) both reach /v1/responses, which takes
+    # the same ``prompt_cache_key`` field. They were left out at first, so the
+    # setting did nothing on them (#7459).
+    if provider.lower() in ("openai", "openai-responses", "chatgpt"):
         if not hostname:
             return CacheAffinityMode.OPENAI_PROMPT_CACHE_KEY
         if any(_host_matches(hostname, domain) for domain in _OPENAI_DOMAINS):
@@ -240,7 +245,9 @@ def apply_cache_affinity(request: dict[str, Any], mode: CacheAffinityMode) -> No
     Never raises: when no id can be derived the request is left byte-identical
     to a pre-affinity one.
     """
-    affinity_id = cache_affinity_id(request.get("messages"))
+    # chat/completions carries the conversation under ``messages``, the Responses
+    # API under ``input`` (same fallback as :func:`apply_opencode_session`).
+    affinity_id = cache_affinity_id(request.get("messages") or request.get("input"))
     if affinity_id is None:
         return
 
@@ -249,7 +256,7 @@ def apply_cache_affinity(request: dict[str, Any], mode: CacheAffinityMode) -> No
         extra_headers.setdefault(XAI_CONV_ID_HEADER, affinity_id)
     elif mode is CacheAffinityMode.OPENAI_PROMPT_CACHE_KEY:
         # prompt_cache_key is a first-class named parameter on
-        # chat.completions.create() in the resolved openai SDK, so it goes at the
+        # chat.completions.create() and responses.create() in the resolved openai SDK, so it goes at the
         # top level rather than through extra_body. An operator value in
         # extra_body would still reach the same wire field, so honour it and
         # send nothing rather than sending both.

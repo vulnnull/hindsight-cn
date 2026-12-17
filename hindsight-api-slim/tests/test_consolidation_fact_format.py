@@ -36,11 +36,10 @@ def _actions(
     answer: Any,
     later: set[tuple[str, str]] = frozenset(),
     ids: tuple[str, ...] = ("f1", "f2", "f3"),
-    unmarked: set[tuple[str, str]] = frozenset(),
 ) -> Any:
-    """``later``: observations stated after the fact, marked so in the prompt unless also in ``unmarked``."""
+    """``later``: the (fact, observation) pairs where the observation was stated after the fact."""
     texts = {fid: f"{fid}: Fact {fid} says so" for fid in ids}
-    return answer.to_actions(POOL, texts, lambda f, o: (f, o) in later, lambda f, o: (f, o) not in unmarked)
+    return answer.to_actions(POOL, texts, lambda f, o: (f, o) in later)
 
 
 def _change(oid: str, effect: str, text: str = "") -> dict[str, str]:
@@ -79,6 +78,39 @@ def test_a_repeat_is_evidence_with_the_text_unchanged() -> None:
         ("o-port", POOL["o-port"], ["f1"])
     ]
     assert actions.creates == []  # adds: "no" drops what it wrote anyway
+
+
+def test_a_repeat_of_an_observation_stated_after_the_fact_adds_no_earlier_state() -> None:
+    # A repeat says nothing the observation does not: it is evidence, not an earlier value.
+    actions = _actions(
+        _answer(
+            {
+                "fact_id": "f1",
+                "kind": "lasting",
+                "existing": [_change("o-fav", "repeats")],
+                "adds": "no",
+                "new": ["dup"],
+            }
+        ),
+        later={("f1", "o-fav")},
+    )
+    assert [(u.text, u.source_fact_ids) for u in actions.updates] == [(POOL["o-fav"], ["f1"])]
+    assert actions.creates == []
+
+
+def test_an_older_fact_ending_a_later_observation_lands_as_its_earlier_state() -> None:
+    actions = _actions(
+        _answer({"fact_id": "f1", "kind": "lasting", "existing": [_change("o-fav", "ends")], "adds": "no"}),
+        later={("f1", "o-fav")},
+    )
+    assert [u.text for u in actions.updates] == ["The user's favorite framework is Svelte. (f1: Fact f1 says so)"]
+
+
+def test_the_prompt_leaves_the_time_comparison_to_the_code() -> None:
+    # Told which observations were stated after a fact, gemma-4 filed an older fact that said the
+    # same as a later observation as its earlier state (#7302). The code compares the times instead.
+    prompt = build_consolidation_system_prompt()
+    assert "stated after this fact" not in prompt and "newer_than_input_facts" not in prompt
 
 
 def test_a_change_rewrites_the_observation() -> None:
@@ -146,7 +178,7 @@ def test_a_repeat_after_a_change_keeps_the_change() -> None:
 def test_an_earlier_state_in_another_language_gets_no_words_of_ours() -> None:
     pool = {"o-zh": "用户最喜欢的框架是Svelte。"}
     answer = _answer({"fact_id": "f1", "kind": "lasting", "existing": [_change("o-zh", "changes")]})
-    actions = answer.to_actions(pool, {"f1": "2026-10-10 09:00: 用户最喜欢Vue"}, lambda f, o: True, lambda f, o: True)
+    actions = answer.to_actions(pool, {"f1": "2026-10-10 09:00: 用户最喜欢Vue"}, lambda f, o: True)
     assert [u.text for u in actions.updates] == ["用户最喜欢的框架是Svelte。 (2026-10-10 09:00: 用户最喜欢Vue)"]
 
 
@@ -166,7 +198,7 @@ def test_earlier_states_keep_only_the_newest_three_without_duplicates() -> None:
         "f1": "2025-03-11 18:02: Nightly builds run for roughly 40 minutes.",  # already there
         "f2": "2025-03-12 09:10: The nightly build took about 40 minutes.",
     }
-    actions = answer.to_actions(pool, states, lambda f, o: True, lambda f, o: True)
+    actions = answer.to_actions(pool, states, lambda f, o: True)
     assert [(u.text, u.source_fact_ids) for u in actions.updates] == [
         (
             "The nightly build takes 41 minutes."
@@ -190,15 +222,16 @@ def test_a_change_before_an_earlier_state_note_is_kept() -> None:
     assert [u.text for u in actions.updates] == ["Fav is Solid. (f2: Fact f2 says so)"]
 
 
-def test_a_change_the_prompt_did_not_mark_as_older_keeps_the_newer_text() -> None:
-    """Outside a fact's closest list the model was not told the observation is newer: its rewrite
-    is the older fact written as current, so the observation keeps its text and only cites it."""
+def test_an_older_change_never_overwrites_a_later_observation() -> None:
+    """The model is not told which observation is newer: whatever it wrote, an older fact's change
+    of a later observation is that observation's earlier state."""
     actions = _actions(
         _answer({"fact_id": "f1", "kind": "lasting", "existing": [_change("o-fav", "changes", "Fav is React.")]}),
         later={("f1", "o-fav")},
-        unmarked={("f1", "o-fav")},
     )
-    assert [(u.text, u.source_fact_ids) for u in actions.updates] == [(POOL["o-fav"], ["f1"])]
+    assert [(u.text, u.source_fact_ids) for u in actions.updates] == [
+        ("The user's favorite framework is Svelte. (f1: Fact f1 says so)", ["f1"])
+    ]
 
 
 def test_a_momentary_fact_is_skipped_as_chatter_whatever_it_wrote() -> None:
@@ -406,7 +439,7 @@ def test_a_chatter_skip_settles_a_fact_no_action_cites() -> None:
     assert _settle_skips(result) == {"f1"}
 
 
-async def test_the_prompt_uses_short_ids_oldest_first_and_marks_later_observations() -> None:
+async def test_the_prompt_uses_short_ids_oldest_first_and_older_changes_become_earlier_states() -> None:
     def at(day: int) -> datetime:
         return datetime(2026, 10, day, tzinfo=timezone.utc)
 
@@ -415,8 +448,7 @@ async def test_the_prompt_uses_short_ids_oldest_first_and_marks_later_observatio
             id=oid, text=text, occurred_start=None, occurred_end=None, mentioned_at=at(day), source_fact_ids=[]
         )
 
-    # Facts are stated on day 10 (f-old) and 25 (f-new). O1 is in f-old's closest list and later
-    # than it; O2 is later than every fact; O3 is later than f-old but neither: unmarked.
+    # Facts are stated on day 10 (f-old) and 25 (f-new). All three observations are later than f-old.
     pool = [
         observation("o-fav", POOL["o-fav"], 20),
         observation("o-lang", "The user codes in Rust.", 28),
@@ -470,20 +502,15 @@ async def test_the_prompt_uses_short_ids_oldest_first_and_marks_later_observatio
     user = sent["messages"][-1]["content"]
     assert "f-old" not in user and "o-fav" not in user
     assert user.index("[F1] older") < user.index("[F2] newer")
-    assert (
-        "[F1] older (mentioned_at=2026-10-10T00:00Z)\n  closest existing observations: O1 (stated after this fact)"
-        in user
-    )
-    assert "closest existing observations: O1\n" in user + "\n"  # F2 is the more recent: unmarked
-    assert '"id": "O1"' in user
-    assert '"id": "O2"' in user and '"newer_than_input_facts": true' in user
-    # The answer's short ids come back as the real ones. Where the prompt said the observation is
-    # newer (closest-list mark, or newer than every fact), the older fact's change is its earlier
-    # state, added after the text; where it did not, the observation keeps its text.
+    assert "[F1] older (mentioned_at=2026-10-10T00:00Z)\n  closest existing observations: O1\n" in user
+    assert '"id": "O1"' in user and '"id": "O2"' in user
+    assert "stated after this fact" not in user and "newer_than_input_facts" not in user
+    # The answer's short ids come back as the real ones. Each observation is newer than f-old, so its
+    # change is the observation's earlier state, added after the text, whatever the model wrote.
     assert [(u.observation_id, u.source_fact_ids, u.text) for u in result.updates] == [
         ("o-fav", ["f-old"], f"{POOL['o-fav']} (2026-10-10 00:00: older)"),
         ("o-lang", ["f-old"], "The user codes in Rust. (2026-10-10 00:00: older)"),
-        ("o-city", ["f-old"], "The user lives in Lisbon."),
+        ("o-city", ["f-old"], "The user lives in Lisbon. (2026-10-10 00:00: older)"),
     ]
     assert sent["messages"][0]["content"] == build_consolidation_system_prompt()
     # The prompt says what those brackets are, for the next call that sees them in the pool.

@@ -1271,8 +1271,16 @@ class PostgreSQLOps(DataAccessOps):
         # for the rows that survive its LIMIT (issue #7314). `candidates` used to
         # carry text/context/tags/source_memory_ids and was read twice, so
         # PostgreSQL materialized it: thousands of wide rows that spilled to temp
-        # files under the default 4MB work_mem on most calls. Now it is read once
-        # (by `scored`), so it is inlined, and only the top $2 ids are joined back.
+        # files under the default 4MB work_mem on most calls. Now it carries only
+        # id and source_memory_ids, and only the top $2 ids are joined back.
+        #
+        # Keep `candidates` MATERIALIZED (issue #7542). Read once, PostgreSQL
+        # inlines it into `scored`, plans the per-source probe and the scoring
+        # join as one tree, and underestimates the join's outer side ~40x; at the
+        # default random_page_cost = 4 it then picks the nested loop over
+        # connected_sources from #3510 again: 1.2-4s and tens of millions of
+        # rejected rows where the materialized CTE takes ~30-110ms with a hash
+        # join, same rows. The narrow CTE does not spill.
         # Ranking ties break on id, so the same rows make the cut on every plan.
         all_rows = await conn.fetch(
             f"""
@@ -1314,7 +1322,7 @@ class PostgreSQLOps(DataAccessOps):
                     OFFSET 0
                 ) o
             ),
-            candidates AS (
+            candidates AS MATERIALIZED (
                 SELECT mu.id, mu.source_memory_ids
                 FROM {mu_table} mu
                 JOIN candidate_ids ci ON ci.id = mu.id

@@ -956,6 +956,7 @@ def create_llm_provider(
             reasoning_effort=reasoning_effort,
             extra_body=extra_body,
             timeout=timeout,
+            cache_affinity=cache_affinity,
         )
 
     elif provider_lower == "openai-responses":
@@ -972,6 +973,7 @@ def create_llm_provider(
             extra_body=extra_body,
             default_headers=default_headers,
             timeout=timeout,
+            cache_affinity=cache_affinity,
         )
 
     elif provider_lower in (

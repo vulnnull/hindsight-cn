@@ -55,6 +55,9 @@ export const HARNESS_NAMES = [
   // hooks: its runtime (src/prime-agent.ts) runs inside the MCP server. Neither has a hook binary.
   "pi",
   "prime-agent",
+  // Amp runs dist/amp.js as a plugin (src/amp.ts) through a file the installer writes to
+  // ~/.config/amp/plugins/. No hooks system, so no hook binary.
+  "amp",
   "claude-code",
   "cursor-cli",
   "codex",
@@ -113,6 +116,7 @@ export const PLUGIN_ENTRYPOINTS: Record<string, string> = {
   pi: "src/pi.ts",
   "prime-agent": "src/prime-agent.ts",
   dsh: "src/dsh.ts",
+  amp: "src/amp.ts",
 };
 
 export async function getHarness(name: string): Promise<HarnessAdapter> {

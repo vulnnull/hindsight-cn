@@ -8,7 +8,7 @@ the session's document, where extraction finds it like any retained document. (T
 saves every turn: ``HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS=1``.) The session keeps its turns too:
 they read back by ``seq``, typed by role, and a search of the bank's sessions finds them by their words.
 Two flag stories follow: a session that drops its turns once saved, and one that has thoughts
-but no document.
+but no document. The last story replays an old conversation: its memories keep the conversation's date.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from hindsight_client_api.models import (
     SessionUpdateRequest,
 )
 
-from hindsight_system_tests.payloads import extracted, fact, observes
+from hindsight_system_tests.payloads import consolidation, extracted, fact, observes
 from hindsight_system_tests.reflect import reflect_loop
 
 pytestmark = pytest.mark.asyncio
@@ -229,3 +229,44 @@ async def test_thoughts_without_a_document_check_the_bank_and_save_nothing(clien
         await client.documents.get_document(decided_bank, f"session:{session}")
     turns = await client.sessions.list_session_turns(decided_bank, session)
     assert [(t.actual_instance.seq, t.actual_instance.content) for t in turns.items] == [(1, REQUEST)]
+
+
+async def test_a_replayed_conversation_is_remembered_at_its_own_date(client, llm, bank_id, settled):
+    """A conversation sent after the fact (an import, a replay) keeps its own time: the save hands
+    retain its first turn's date, so extraction reads "last year" against May 2023, and the memory
+    says it was mentioned then, not on the day the session was saved."""
+    llm.on_step("extract_facts").returns(
+        extracted(fact("Caroline painted a lake sunrise", who="Caroline", entities=["Caroline"]))
+    )
+    llm.on_step("consolidate").returns(consolidation())
+    session = f"replay-{uuid.uuid4().hex[:8]}"
+    await client.sessions.append_session(
+        bank_id,
+        session,
+        SessionAppendRequest(
+            session=SessionOptions(document=True),
+            messages=[
+                SessionMessage.from_dict(
+                    {
+                        "id": "1",
+                        "role": "user",
+                        "content": "I painted that lake sunrise last year.",
+                        "timestamp": "2023-05-08T13:56:00Z",
+                    }
+                ),
+                SessionMessage.from_dict(
+                    {"id": "2", "role": "assistant", "content": "It's lovely.", "timestamp": "2023-05-08T13:57:00Z"}
+                ),
+            ],
+            turn_end=True,
+        ),
+    )
+    await _session_once(client, bank_id, session, lambda s: s.saved_turn_count == 2, "save")
+    await settled(bank_id)
+
+    [prompt] = llm.prompts_for("extract_facts")
+    assert "Event Date: Monday, May 08, 2023 (2023-05-08T13:56:00+00:00)" in prompt
+    recalled = await client.arecall(bank_id=bank_id, query="What did Caroline paint?")
+    assert [(r.text, r.mentioned_at) for r in recalled.results] == [
+        ("Caroline painted a lake sunrise | Involving: Caroline", "2023-05-08T13:56:00+00:00")
+    ]

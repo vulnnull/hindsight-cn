@@ -1346,6 +1346,12 @@ enum MentalModelCommands {
         /// Compound tag filter as JSON, same shape as recall's tag_groups
         #[arg(long)]
         tag_groups: Option<String>,
+
+        /// Score floors as JSON, same shape as recall's min_scores, e.g. '{"semantic":0.5}'.
+        /// Only semantic (vector similarity, 0-1) and keyword (BM25) apply, each dropping
+        /// results only from its own half of the search
+        #[arg(long)]
+        min_scores: Option<String>,
     },
 
     /// Get a specific mental model
@@ -1895,6 +1901,12 @@ enum PagesCommands {
         /// Compound tag filter as JSON, same shape as recall's tag_groups
         #[arg(long)]
         tag_groups: Option<String>,
+
+        /// Score floors as JSON, same shape as recall's min_scores, e.g. '{"semantic":0.5}'.
+        /// Only semantic (vector similarity, 0-1) and keyword (BM25) apply, each dropping
+        /// results only from its own half of the search
+        #[arg(long)]
+        min_scores: Option<String>,
     },
 
     /// Rename/move a node, or update a page's options
@@ -2691,12 +2703,14 @@ fn run() -> Result<()> {
                 tags,
                 tags_match,
                 tag_groups,
+                min_scores,
             } => commands::mental_model::search(
                 &client,
                 &bank_id,
                 &query,
                 limit,
                 &commands::pages::tag_filter(tags, tags_match, tag_groups)?,
+                min_scores.as_deref(),
                 verbose,
                 output_format,
             ),
@@ -2877,12 +2891,14 @@ fn run() -> Result<()> {
                 tags,
                 tags_match,
                 tag_groups,
+                min_scores,
             } => commands::pages::search(
                 &client,
                 &bank_id,
                 &query,
                 limit,
                 &commands::pages::tag_filter(tags, tags_match, tag_groups)?,
+                min_scores.as_deref(),
                 verbose,
                 output_format,
             ),

@@ -442,6 +442,22 @@ class LinePassages(IngestExtension):
         return IngestOutput(passages=[OutputPassage(modality="text", text=f"{prefix} {x}") for x in lines])
 
 
+class DrawsViews(IngestExtension):
+    """A JSON file {"view_of": name or null, "colors": [[r, g, b], ...]}: one picture per color, each marked as
+    a view of ``view_of``, the way a 3D model is drawn from several corners."""
+
+    version = "test-1"
+
+    async def ingest(self, file: IngestFile) -> IngestOutput:
+        spec = json.loads(file.data)
+        return IngestOutput(
+            passages=[
+                OutputPassage(modality="image", data=_png(tuple(c)), mime="image/png", view_of=spec["view_of"])
+                for c in spec["colors"]
+            ]
+        )
+
+
 class EmitsAnUnreadableFile(IngestExtension):
     async def ingest(self, file: IngestFile) -> IngestOutput:
         return IngestOutput(files=[OutputFile(name="x", data=b"\x00", filename="x.bin")])
@@ -453,7 +469,11 @@ def _entry(cls: type, **settings) -> dict:
 
 STRATEGIES = {
     # .bundle files are unpacked; .log files are chunked by the extension, by extension or content type.
-    "assets": {".bundle": _entry(Unbundle), "text/x-log": _entry(LinePassages, prefix="LOG")},
+    "assets": {
+        ".bundle": _entry(Unbundle),
+        "text/x-log": _entry(LinePassages, prefix="LOG"),
+        ".views": _entry(DrawsViews),
+    },
     "other-prefix": {".log": _entry(LinePassages, prefix="OTHER")},
     "broken": {".bundle": _entry(EmitsAnUnreadableFile)},
 }
@@ -592,3 +612,76 @@ async def test_a_split_document_stays_ready_when_another_document_of_its_batch_f
     # The split committed before the embedder went down on "b": it is not reset by that failure.
     statuses = {d: (await api_client.get(f"{KB}/{kb}/documents/{d}")).json()["status"] for d in ("pack", "b")}
     assert statuses == {"pack": "ready", "b": "failed"}
+
+
+async def test_views_an_extension_marks_come_back_as_one_result(api_client, kb, strategies):  # noqa: F811
+    """Three red pictures marked as views of one model are one search result; three unmarked red pictures of
+    another file are three. The document keeps every view, and the trace points each left-out view at the
+    result that shows its model."""
+    reds = [[255, 0, 0], [250, 10, 10], [245, 20, 20]]
+    for document_id, view_of in (("model", "model"), ("frames", None)):
+        spec = json.dumps({"view_of": view_of, "colors": reds}).encode()
+        await _upload(
+            api_client,
+            kb,
+            [(f"{document_id}.views", spec, "application/json")],
+            [{"document_id": document_id, "strategy": "assets"}],
+        )
+    detail = (await api_client.get(f"{KB}/{kb}/documents/model")).json()
+    assert [p["view_of"] for p in detail["passages"]] == ["model"] * 3
+
+    r = await api_client.post(f"{KB}/{kb}/search", json={"query": "red", "trace": True})
+    assert r.status_code == 200, r.text
+    found = r.json()
+    assert sorted(h["document_id"] for h in found["results"]) == ["frames", "frames", "frames", "model"]
+    # A client finds the other views of a result by its view_of, among the document's passages.
+    assert {h["document_id"]: h["view_of"] for h in found["results"]} == {"frames": None, "model": "model"}
+    model_rank = next(n for n, h in enumerate(found["results"], 1) if h["document_id"] == "model")
+    traced = [h for h in found["trace"]["hits"] if h["document_id"] == "model"]
+    assert [h["outcome"] for h in traced].count("returned") == 1
+    returned = next(h for h in traced if h["outcome"] == "returned")
+    assert returned["result_rank"] == model_rank
+    left_out = [h for h in traced if h["outcome"] == "merged"]
+    assert len(left_out) == 2 and all(h["merged_into_rank"] == returned["rank"] for h in left_out)
+
+
+async def test_a_search_of_views_holds_as_many_things_as_its_depth(api_client, kb, strategies, monkeypatch):  # noqa: F811
+    """Two models, each three identical pictures, so a model's views rank side by side. Two pictures deep holds
+    one model; the search sees two views per thing, asks again four deep, and returns both models once each."""
+    from hindsight_api.knowledge import service as service_module
+
+    for document_id, color in (("a", [255, 0, 0]), ("b", [235, 30, 30])):
+        spec = json.dumps({"view_of": "model", "colors": [color] * 3}).encode()
+        await _upload(
+            api_client,
+            kb,
+            [(f"{document_id}.views", spec, "application/json")],
+            [{"document_id": document_id, "strategy": "assets"}],
+        )
+    monkeypatch.setitem(service_module.SEARCH_CANDIDATES, "mid", 2)
+    r = await api_client.post(f"{KB}/{kb}/search", json={"query": "red", "budget": "mid", "trace": True})
+    assert r.status_code == 200, r.text
+    found = r.json()
+    assert sorted(h["document_id"] for h in found["results"]) == ["a", "b"]
+    # The trace describes the deeper search alone: each candidate once, not both searches' lists together.
+    for arm in found["trace"]["candidate_searches"]:
+        seen = [(h["document_id"], h["index"]) for h in arm["results"]]
+        assert len(seen) == len(set(seen)), arm
+    traced = [(h["document_id"], h["index"]) for h in found["trace"]["hits"]]
+    assert len(traced) == len(set(traced))
+    returned = {h["document_id"]: h["rank"] for h in found["trace"]["hits"] if h["outcome"] == "returned"}
+    for h in found["trace"]["hits"]:
+        if h["outcome"] == "merged":
+            assert h["merged_into_rank"] == returned[h["document_id"]]
+
+
+async def test_a_view_name_with_a_nul_is_stored_without_it(api_client, kb, strategies):  # noqa: F811
+    """Postgres text cannot hold NUL. A ``view_of`` an extension read out of a binary file may carry one; it is
+    stripped like a passage's text, so the ingest succeeds and the views still group."""
+    spec = json.dumps({"view_of": "mesh\u0000", "colors": [[255, 0, 0], [250, 10, 10]]}).encode()
+    await _upload(api_client, kb, [("m.views", spec, "application/json")], [{"document_id": "m", "strategy": "assets"}])
+    detail = (await api_client.get(f"{KB}/{kb}/documents/m")).json()
+    assert detail["status"] == "ready", detail
+    assert [p["view_of"] for p in detail["passages"]] == ["mesh", "mesh"]
+    r = await api_client.post(f"{KB}/{kb}/search", json={"query": "red"})
+    assert [h["document_id"] for h in r.json()["results"]] == ["m"]
