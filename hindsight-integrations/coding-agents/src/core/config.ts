@@ -193,6 +193,8 @@ export interface RawConfig {
    *  through unchanged, so a parameter the API gains needs no new setting here; `query` is the
    *  one field a config cannot replace. Defaults to `{"types": ["observation"], "budget": "low",
    *  "max_tokens": 2000, "include": {"entities": null}}`.
+   *  Every recall also sends `query_timestamp` (local time with its UTC offset, #7276); one set
+   *  here replaces it.
    *
    *  A bank with consolidation disabled never grows observations, and the default recall comes
    *  back empty on it: those set `{"types": ["world", "experience"]}`, or `{"types": null}` for

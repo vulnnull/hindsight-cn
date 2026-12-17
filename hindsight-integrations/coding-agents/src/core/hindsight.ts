@@ -26,6 +26,23 @@ import { pool, semverGte, sleep } from "./util";
 import type { RetainStamp } from "./retain-stamp";
 import type { AppendResult, SessionAppend, SessionThought } from "./session-events";
 
+/**
+ * `d` as ISO 8601 local wall-clock time with its numeric UTC offset, e.g. `2026-12-06T00:30:00+08:00`.
+ * Recall sends it as `query_timestamp` so "yesterday" means the user's yesterday (#7276): the server
+ * reads the calendar fields as the caller's local day, so `toISOString()` (always UTC `Z`) would put
+ * a UTC+8 user one day behind from 00:00 to 07:59 every day.
+ */
+export function localIsoTimestamp(d: Date = new Date()): string {
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  const abs = Math.abs(off);
+  return (
+    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` +
+    `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` +
+    `${off < 0 ? "-" : "+"}${p(Math.floor(abs / 60))}:${p(abs % 60)}`
+  );
+}
+
 /** Sent on every request so the server can tell which integration is calling. */
 export const USER_AGENT = `hindsight-coding-agents/${PKG_VERSION}`;
 
@@ -1105,7 +1122,8 @@ export class HindsightClient {
       // wrong question on every turn.
       // The tag filter wins over a `tags` in recallOptions: recallTags is the setting that also
       // narrows reflect, and two settings answering differently would be a silent split.
-      { ...this.recallOptions, ...this.tagFilter, query },
+      // `query_timestamp` goes BEFORE the spread so a pinned one in recallOptions still wins.
+      { query_timestamp: localIsoTimestamp(), ...this.recallOptions, ...this.tagFilter, query },
       [],
       opts.timeoutMs
     );
