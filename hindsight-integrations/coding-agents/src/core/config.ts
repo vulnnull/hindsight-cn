@@ -65,6 +65,12 @@ export interface RawConfig {
   serverMode?: "cloud" | "self-hosted" | "daemon";
   apiUrl?: string; // Hindsight API base URL (default https://api.hindsight.ai — Cloud; set to http://localhost:8888 for a local server)
   apiToken?: string; // bearer token (optional)
+  /** The NAME of an environment variable holding the bearer token, so each `paths`/`banks`/
+   *  `harnesses` section can take its own secret from the agent's environment instead of the file
+   *  (#7462). An `apiToken` in the same section wins; this wins over the token a less specific
+   *  layer or `HINDSIGHT_API_TOKEN` supplied. A missing or blank variable is logged once and falls
+   *  back to that inherited token, exactly as if this field were absent. */
+  apiTokenEnv?: string;
   /** The name the installer registers the MCP server under in every agent (`install --mcp-name`,
    *  default "hindsight"), so it can sit beside a server of the user's own called "hindsight".
    *  Letters, digits, "-" and "_", at most 64. Top level only: never read from a layer. */
@@ -820,6 +826,24 @@ function resolveAutoInject(raw: RawConfig): AutoInject {
   return "reflect";
 }
 
+const warnedTokenEnv = new Set<string>();
+
+/** The token in the environment variable `name` (config `apiTokenEnv`), or undefined when unset or
+ *  blank — said once per variable, never with a value. */
+function tokenFromEnv(name: string | undefined): string | undefined {
+  if (typeof name !== "string" || !name) return undefined;
+  const value = process.env[name]?.trim();
+  if (value) return value;
+  if (!warnedTokenEnv.has(name)) {
+    warnedTokenEnv.add(name);
+    log.warn(
+      "config",
+      `apiTokenEnv: ${name} is not set — using the token from the enclosing config`
+    );
+  }
+  return undefined;
+}
+
 export const CLOUD_URL = "https://api.hindsight.ai";
 
 export function resolveConfig(raw: RawConfig = {}): Config {
@@ -834,7 +858,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     // builds its client from cfg.apiUrl, so collapsing the mode into that one field means the
     // daemon needs no plumbing through eight separate constructors.
     apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : (raw.apiUrl ?? CLOUD_URL),
-    apiToken: raw.apiToken || undefined,
+    apiToken: raw.apiToken || tokenFromEnv(raw.apiTokenEnv),
     apiHeaders: resolveApiHeaders(raw.apiHeaders),
     apiHeadersCommand: resolveApiHeaders(raw.apiHeadersCommand),
     apiPort,
@@ -986,9 +1010,14 @@ function readRaw(path: string): RawConfig {
  *  `paths` by prefix. */
 function mergeRaw(a: RawConfig, b: RawConfig): RawConfig {
   const { harnesses: _drop, ...flat } = b;
+  // A layer naming its own token variable overrides a token inherited from a less specific layer
+  // (env HINDSIGHT_API_TOKEN, the top level) — resolved here because the merged result no longer
+  // says which layer a token came from. Unset variable: the inherited token stays (#7462).
+  const fromEnv = b.apiToken ? undefined : tokenFromEnv(b.apiTokenEnv);
   return {
     ...a,
     ...flat,
+    ...(fromEnv ? { apiToken: fromEnv } : {}),
     banks: { ...(a.banks ?? {}), ...(b.banks ?? {}) },
     paths: { ...(a.paths ?? {}), ...(b.paths ?? {}) },
   };
@@ -1248,7 +1277,8 @@ export function applyBankConfig(
     log.warn(
       "config",
       "Hindsight Cloud needs an API key and none is set — memory is off. Set apiToken in " +
-        "~/.hindsight/coding-agent.json (or HINDSIGHT_API_TOKEN), or point apiUrl at your own server."
+        "~/.hindsight/coding-agent.json (or HINDSIGHT_API_TOKEN, or name a variable with apiTokenEnv), " +
+        "or point apiUrl at your own server."
     );
     return { cfg: { ...out.cfg, disabled: true }, bankId: out.bankId };
   }
@@ -1305,6 +1335,9 @@ function resolvePartial(cfg: Config, patch: RawConfig): Partial<Config> {
     if (key in full)
       (out as Record<string, unknown>)[key] = (full as unknown as Record<string, unknown>)[key];
   }
+  // `apiTokenEnv` resolves into `apiToken`, which the loop only copies when the patch names it. An
+  // unset variable leaves the token this section inherited, as if the field were absent (#7462).
+  if (!("apiToken" in patch) && full.apiToken) out.apiToken = full.apiToken;
   // The legacy key resolves into a differently-named field, so the loop above can't carry it.
   if ("autoReflect" in patch && !("autoInject" in patch)) out.autoInject = full.autoInject;
   // `apiUrl` is derived from `serverMode` + `apiPort`, so an override naming any of the three

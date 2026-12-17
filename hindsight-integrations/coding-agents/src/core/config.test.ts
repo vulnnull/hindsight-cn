@@ -855,3 +855,64 @@ describe("injectQueryStrip (#7063)", () => {
     expect(resolveConfig({ injectQueryStrip: "^ok$" as any }).injectQueryStrip).toEqual([]);
   });
 });
+
+// #7462: two servers, two secrets, both from the agent's environment.
+describe("apiTokenEnv", () => {
+  beforeEach(() => {
+    vi.stubEnv("HINDSIGHT_API_TOKEN", "process-wide");
+    vi.stubEnv("PERSONAL_TOKEN", "personal");
+    vi.stubEnv("WORK_TOKEN", "work");
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("reads the named variable, over HINDSIGHT_API_TOKEN", () => {
+    writeJson(globalCfg, { apiTokenEnv: "PERSONAL_TOKEN" });
+    expect(loadConfig({ path: globalCfg }).apiToken).toBe("personal");
+  });
+
+  it("loses to an explicit apiToken in the same section", () => {
+    writeJson(globalCfg, { apiToken: "explicit", apiTokenEnv: "PERSONAL_TOKEN" });
+    expect(loadConfig({ path: globalCfg }).apiToken).toBe("explicit");
+  });
+
+  it("follows layer precedence: a harness section's variable beats the top-level token", () => {
+    writeJson(globalCfg, {
+      apiToken: "top",
+      harnesses: { "claude-code": { apiTokenEnv: "WORK_TOKEN" } },
+    });
+    expect(loadConfig({ path: globalCfg, harness: "claude-code" }).apiToken).toBe("work");
+    expect(loadConfig({ path: globalCfg, harness: "codex" }).apiToken).toBe("top");
+  });
+
+  it("falls back to today's token when the variable is missing or blank, and says so once", () => {
+    vi.stubEnv("BLANK_TOKEN", "  ");
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    writeJson(globalCfg, { apiTokenEnv: "NOT_SET_ANYWHERE" });
+    expect(loadConfig({ path: globalCfg }).apiToken).toBe("process-wide");
+    expect(loadConfig({ path: globalCfg }).apiToken).toBe("process-wide");
+    writeJson(globalCfg, { apiTokenEnv: "BLANK_TOKEN" });
+    expect(loadConfig({ path: globalCfg }).disabled).toBe(false);
+    expect(loadConfig({ path: globalCfg }).apiToken).toBe("process-wide");
+    const said = warn.mock.calls.map((c) => c[1]);
+    expect(said.filter((m) => m.includes("NOT_SET_ANYWHERE"))).toHaveLength(1);
+    expect(said.filter((m) => m.includes("BLANK_TOKEN"))).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it("works in paths and banks sections", () => {
+    const work = join(root, "work");
+    const cfg = resolveConfig({
+      apiTokenEnv: "PERSONAL_TOKEN",
+      paths: { [work]: { apiUrl: "https://work.example.com", apiTokenEnv: "WORK_TOKEN" } },
+      banks: { "bank-b": { apiTokenEnv: "WORK_TOKEN" }, "bank-c": { apiTokenEnv: "NOPE_UNSET" } },
+    });
+    expect(cfg.apiToken).toBe("personal");
+    expect(applyBankConfig(cfg, "bank-a", join(work, "repo")).cfg.apiToken).toBe("work");
+    expect(applyBankConfig(cfg, "bank-a", join(root, "home", "repo")).cfg.apiToken).toBe(
+      "personal"
+    );
+    expect(applyBankConfig(cfg, "bank-b").cfg.apiToken).toBe("work");
+    // A missing variable inside a section keeps the token the section inherited.
+    expect(applyBankConfig(cfg, "bank-c").cfg.apiToken).toBe("personal");
+  });
+});
