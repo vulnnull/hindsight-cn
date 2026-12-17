@@ -141,7 +141,20 @@ function nearestExistingDir(directory: string): string {
 /** Basename of a directory, or "unknown" — never the empty string. `basename("/")` is "", which
  *  would otherwise produce a bank id like `coding-agent::` that names nothing. */
 function dirName(directory: string): string {
-  return (directory && basename(directory)) || "unknown";
+  return (directory && nfc(basename(directory))) || "unknown";
+}
+
+/**
+ * NFC form of a name or path, used wherever one becomes a bank id or tag or is compared against a
+ * configured path. macOS hands the same folder over in two byte forms: Claude Code passes the cwd
+ * precomposed (NFC), Codex passes it as stored on disk, often decomposed (NFD). Unnormalized, one
+ * folder named `Çalışma` became two banks that look identical (#7268). NFC because that is what
+ * Claude Code already sends, so the NFC spelling keeps its bank byte for byte; only NFD spellings
+ * move. Paths handed to the filesystem are left as given: APFS matches either form, but a Linux
+ * filesystem compares bytes, so rewriting a path there could point it at a folder that is not there.
+ */
+export function nfc(s: string): string {
+  return s.normalize("NFC");
 }
 
 /**
@@ -178,7 +191,7 @@ function mainWorktreeRoot(directory: string, sessionRoot = ""): ProjectRoot {
 function gitProjectName(directory: string, resolveWorktrees: boolean, sessionRoot = ""): string {
   if (resolveWorktrees) {
     const projectRoot = mainWorktreeRoot(directory, sessionRoot);
-    if (projectRoot.status === "resolved") return basename(projectRoot.root);
+    if (projectRoot.status === "resolved") return nfc(basename(projectRoot.root));
     // The fallback below is right for a directory outside any repository and WRONG for a failed
     // probe inside one — for a linked worktree it names the worktree instead of the repo, forking
     // it into a bank of its own, forever and silently (#3950). Refuse to guess instead.
@@ -210,6 +223,9 @@ export function isWithin(
   configured: string,
   platform: NodeJS.Platform = process.platform
 ): boolean {
+  // Either side may arrive in NFD on macOS (see `nfc`); compare the same spelling.
+  directory = nfc(directory);
+  configured = nfc(configured);
   if (platform === "win32") {
     directory = directory.toLowerCase();
     configured = configured.toLowerCase();

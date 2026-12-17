@@ -34,6 +34,22 @@ describe("buildRetainStamp", () => {
     });
   });
 
+  it("stamps {project} and {gitProject} in NFC whichever form the folder arrived in (#7268)", () => {
+    const name = "\u00c7al\u0131\u015fma";
+    const root = mkdtempSync(join(tmpdir(), "hs-stamp-nfc-"));
+    try {
+      const dir = join(root, name.normalize("NFD"));
+      mkdirSync(dir);
+      const stamp = buildRetainStamp(
+        { retainTags: ["p:{project}", "g:{gitProject}"] },
+        ctx({ directory: dir, sessionRoot: dir, stampBranch: false })
+      );
+      expect(stamp.tags).toEqual([`p:${name}`, `g:${name}`]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("leaves the branch out of imported history and outside a repository", () => {
     expect(buildRetainStamp({}, ctx({ stampBranch: false })).metadata).toEqual({});
     const plain = mkdtempSync(join(tmpdir(), "hs-stamp-plain-"));

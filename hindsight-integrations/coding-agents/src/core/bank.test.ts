@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // id derived from it. Real repositories are covered by bank-bare-hub / bank-missing-dir.
 vi.mock("./git-layout", () => ({ probeGitLayout: vi.fn() }));
 
-import { deriveBankId, isWithin } from "./bank";
+import { bankProjectName, deriveBankId, isOptedIn, isWithin, pathSection } from "./bank";
 import { probeGitLayout } from "./git-layout";
 
 const mockProbe = vi.mocked(probeGitLayout);
@@ -153,5 +153,50 @@ describe("isWithin", () => {
     expect(isWithin("/Work/App", "/work/app", "win32")).toBe(true);
     expect(isWithin("/Work/App-other", "/work/app", "win32")).toBe(false);
     expect(isWithin("/Work/App/src", "/work/app", "linux")).toBe(false);
+  });
+});
+
+// #7268: macOS hands one folder over in two byte forms. Claude Code sends NFC, Codex the on-disk
+// NFD; both must land on the one bank, match the same configured paths, and keep the NFC name.
+describe("Unicode normalization (#7268)", () => {
+  const NAME_NFC = "\u00c7al\u0131\u015fma"; // Çalışma, precomposed
+  const NAME_NFD = NAME_NFC.normalize("NFD"); // C + U+0327, s + U+0327, ...
+  const nfcDir = `/Users/me/${NAME_NFC}`;
+  const nfdDir = `/Users/me/${NAME_NFD}`;
+  beforeEach(() => {
+    mockProbe.mockReturnValue({ status: "absent" });
+  });
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("is a real difference in bytes", () => {
+    expect(NAME_NFD).not.toBe(NAME_NFC);
+  });
+
+  it("derives the NFC bank id from either spelling, outside and inside git", () => {
+    expect(deriveBankId({}, nfcDir)).toBe(`coding-agent::${NAME_NFC}`);
+    expect(deriveBankId({}, nfdDir)).toBe(`coding-agent::${NAME_NFC}`);
+    expect(deriveBankId({ bankIdTemplate: "{project}" }, nfdDir)).toBe(NAME_NFC);
+    mockProbe.mockReturnValue(inRepo(`${nfdDir}/.git`));
+    expect(deriveBankId({}, nfdDir)).toBe(`coding-agent::${NAME_NFC}`);
+    expect(bankProjectName({}, nfdDir)).toBe(NAME_NFC);
+  });
+
+  it("leaves an ASCII and an already-NFC name byte for byte as before", () => {
+    expect(deriveBankId({}, "/Users/me/plain-repo")).toBe("coding-agent::plain-repo");
+    expect(Buffer.from(deriveBankId({}, nfcDir))).toEqual(Buffer.from(`coding-agent::${NAME_NFC}`));
+  });
+
+  it("matches mapPathToBank, optInPaths and paths entries written in the other form", () => {
+    for (const [configured, live] of [
+      [nfcDir, nfdDir],
+      [nfdDir, nfcDir],
+    ]) {
+      expect(deriveBankId({ mapPathToBank: { [configured]: "work" } }, `${live}/src`)).toBe("work");
+      expect(isOptedIn({ optInOnly: true, optInPaths: [configured] }, live)).toBe(true);
+      expect(pathSection({}, { [configured]: "section" }, live)).toBe("section");
+      expect(isWithin(live, configured, "linux")).toBe(true);
+    }
   });
 });
