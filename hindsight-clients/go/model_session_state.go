@@ -20,6 +20,7 @@ var _ MappedNullable = &SessionState{}
 // SessionState struct for SessionState
 type SessionState struct {
 	Files []FileChange `json:"files,omitempty"`
+	ThoughtQuery NullableString `json:"thought_query,omitempty"`
 }
 
 // NewSessionState instantiates a new SessionState object
@@ -72,6 +73,48 @@ func (o *SessionState) SetFiles(v []FileChange) {
 	o.Files = v
 }
 
+// GetThoughtQuery returns the ThoughtQuery field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *SessionState) GetThoughtQuery() string {
+	if o == nil || IsNil(o.ThoughtQuery.Get()) {
+		var ret string
+		return ret
+	}
+	return *o.ThoughtQuery.Get()
+}
+
+// GetThoughtQueryOk returns a tuple with the ThoughtQuery field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *SessionState) GetThoughtQueryOk() (*string, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.ThoughtQuery.Get(), o.ThoughtQuery.IsSet()
+}
+
+// HasThoughtQuery returns a boolean if a field has been set.
+func (o *SessionState) HasThoughtQuery() bool {
+	if o != nil && o.ThoughtQuery.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetThoughtQuery gets a reference to the given NullableString and assigns it to the ThoughtQuery field.
+func (o *SessionState) SetThoughtQuery(v string) {
+	o.ThoughtQuery.Set(&v)
+}
+// SetThoughtQueryNil sets the value for ThoughtQuery to be an explicit nil
+func (o *SessionState) SetThoughtQueryNil() {
+	o.ThoughtQuery.Set(nil)
+}
+
+// UnsetThoughtQuery ensures that no value is present for ThoughtQuery, not even an explicit nil
+func (o *SessionState) UnsetThoughtQuery() {
+	o.ThoughtQuery.Unset()
+}
+
 func (o SessionState) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -84,6 +127,9 @@ func (o SessionState) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	if o.Files != nil {
 		toSerialize["files"] = o.Files
+	}
+	if o.ThoughtQuery.IsSet() {
+		toSerialize["thought_query"] = o.ThoughtQuery.Get()
 	}
 	return toSerialize, nil
 }

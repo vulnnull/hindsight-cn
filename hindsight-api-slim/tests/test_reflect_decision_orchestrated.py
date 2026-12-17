@@ -183,7 +183,7 @@ async def test_a_follow_up_turns_other_calls_run_with_its_round():
     follow_up = LLMToolCallResult(
         tool_calls=[
             LLMToolCall(id="r", name="recall", arguments={"query": "Alice's new address"}),
-            LLMToolCall(id="e", name="expand", arguments={"memory_ids": ["mem-1"], "depth": "chunk"}),
+            LLMToolCall(id="e", name="expand", arguments={"memory_ids": ["mem-1"]}),
         ],
         finish_reason="tool_calls",
     )

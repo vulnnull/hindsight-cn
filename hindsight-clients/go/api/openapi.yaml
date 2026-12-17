@@ -13735,9 +13735,6 @@ components:
           format: int64
           title: Started At Ms
           type: integer
-        detail:
-          nullable: true
-          type: string
       required:
       - duration_ms
       - scope
@@ -16241,6 +16238,24 @@ components:
         repeat_of: 6
         steps: 8
         moment: moment
+        trace:
+          quote_score: 7.457744773683766
+          question: question
+          answer: answer
+          reflect_ms: 1
+          context: context
+          memories:
+          - id: id
+            text: text
+          - id: id
+            text: text
+          steps:
+          - kind: kind
+            ms: 6
+            detail: ""
+          - kind: kind
+            ms: 6
+            detail: ""
         at: 2000-01-23T04:56:07.000+00:00
         started_at: 2000-01-23T04:56:07.000+00:00
         turn_seq: 4
@@ -16305,6 +16320,8 @@ components:
         thought:
           nullable: true
           type: string
+        trace:
+          $ref: '#/components/schemas/ThoughtTrace'
         steps:
           nullable: true
           type: integer
@@ -17931,9 +17948,6 @@ components:
           format: int64
           title: Started At Ms
           type: integer
-        detail:
-          nullable: true
-          type: string
       required:
       - duration_ms
       - scope
@@ -18570,6 +18584,7 @@ components:
           content: Content_1
           timestamp: 2000-01-23T04:56:07.000+00:00
         state:
+          thought_query: thought_query
           files:
           - path: path
             removed: 0
@@ -18747,6 +18762,24 @@ components:
           repeat_of: 6
           steps: 8
           moment: moment
+          trace:
+            quote_score: 7.457744773683766
+            question: question
+            answer: answer
+            reflect_ms: 1
+            context: context
+            memories:
+            - id: id
+              text: text
+            - id: id
+              text: text
+            steps:
+            - kind: kind
+              ms: 6
+              detail: ""
+            - kind: kind
+              ms: 6
+              detail: ""
           at: 2000-01-23T04:56:07.000+00:00
           started_at: 2000-01-23T04:56:07.000+00:00
           turn_seq: 4
@@ -18761,6 +18794,24 @@ components:
           repeat_of: 6
           steps: 8
           moment: moment
+          trace:
+            quote_score: 7.457744773683766
+            question: question
+            answer: answer
+            reflect_ms: 1
+            context: context
+            memories:
+            - id: id
+              text: text
+            - id: id
+              text: text
+            steps:
+            - kind: kind
+              ms: 6
+              detail: ""
+            - kind: kind
+              ms: 6
+              detail: ""
           at: 2000-01-23T04:56:07.000+00:00
           started_at: 2000-01-23T04:56:07.000+00:00
           turn_seq: 4
@@ -19243,6 +19294,7 @@ components:
       title: SessionSettings
     SessionState:
       example:
+        thought_query: thought_query
         files:
         - path: path
           removed: 0
@@ -19266,6 +19318,10 @@ components:
           maxItems: 500
           nullable: true
           type: array
+        thought_query:
+          maxLength: 1000
+          nullable: true
+          type: string
       title: SessionState
     SessionSummary:
       example:
@@ -20247,7 +20303,7 @@ components:
         detail: ""
       properties:
         kind:
-          description: "search, or the model call's scope (e.g. decision_pick, final)."
+          description: "search, or the model call's scope (e.g. round_query, final)."
           title: Kind
           type: string
         ms:
@@ -20255,8 +20311,7 @@ components:
           type: integer
         detail:
           default: ""
-          description: "The search's query and how many memories it found, or the\
-            \ decision."
+          description: "For a search: its query and how many memories it found."
           title: Detail
           type: string
       required:

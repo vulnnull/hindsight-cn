@@ -270,3 +270,26 @@ async def test_a_replayed_conversation_is_remembered_at_its_own_date(client, llm
     assert [(r.text, r.mentioned_at) for r in recalled.results] == [
         ("Caroline painted a lake sunrise | Involving: Caroline", "2023-05-08T13:56:00+00:00")
     ]
+
+
+async def test_a_clients_thought_query_is_asked_at_every_check(client, llm, decided_bank, settled):
+    """A client adds to the watcher's question through the append's ``state.thought_query``: the check
+    asks it (the thought's trace shows the question), and reflect reads it."""
+    reflect_loop(llm, answer=NOTE, query="parse_quantity")
+    extra = "Report recorded decisions verbatim; what the code does now is never a decision."
+    session = f"tq-{uuid.uuid4().hex[:8]}"
+    await client.sessions.append_session(
+        decided_bank,
+        session,
+        SessionAppendRequest(
+            session=SessionOptions(thoughts=True, document=False),
+            messages=[SessionMessage.from_dict({"id": "1", "role": "user", "content": REQUEST})],
+            state=SessionState(thought_query=extra),
+            turn_end=True,
+        ),
+    )
+    s = await _session_once(client, decided_bank, session, lambda s: s.thoughts, "note")
+    (note,) = s.thoughts
+    assert note.text == NOTE
+    assert note.trace is not None and note.trace.question.endswith(f"\n\nAlso: {extra}")
+    assert any(extra in call.all_text for call in llm.calls), "reflect was asked the client's addition"

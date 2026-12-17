@@ -2935,7 +2935,6 @@
     "roleUser": "Nutzer",
     "roleAgent": "Agent",
     "stepKind": {
-      "decision_pick": "Entscheidungsmodell: wählte die Erinnerungen aus",
       "decision_prune": "Entscheidungsmodell: verwarf unpassende Erinnerungen",
       "decision_evidence_sufficiency": "Entscheidungsmodell: reichen die Belege?",
       "reflect": "Modellaufruf",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "Modellaufruf: schrieb die Antwort neu",
       "closing_done": "Modellaufruf: fertig",
       "round_query": "Den Moment in eine Suche übersetzt",
-      "abstain_answer": "Den Gedanken geschrieben",
       "decision_rank": "Entscheidungsmodell: Erinnerungen gereiht"
     },
     "flow": {

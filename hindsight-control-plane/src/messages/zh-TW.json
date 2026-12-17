@@ -2935,7 +2935,6 @@
     "roleUser": "使用者",
     "roleAgent": "代理",
     "stepKind": {
-      "decision_pick": "決策模型：選出要保留的記憶",
       "decision_prune": "決策模型：去掉不相關的記憶",
       "decision_evidence_sufficiency": "決策模型：證據夠嗎？",
       "reflect": "模型呼叫",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "模型呼叫：改寫回答",
       "closing_done": "模型呼叫：完成",
       "round_query": "把時刻轉成一次搜尋",
-      "abstain_answer": "寫下了想法",
       "decision_rank": "決策模型：替記憶排序"
     },
     "flow": {

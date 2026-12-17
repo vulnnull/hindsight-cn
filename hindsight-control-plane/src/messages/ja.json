@@ -2935,7 +2935,6 @@
     "roleUser": "ユーザー",
     "roleAgent": "エージェント",
     "stepKind": {
-      "decision_pick": "判定モデル：残す記憶を選んだ",
       "decision_prune": "判定モデル：合わない記憶を除いた",
       "decision_evidence_sufficiency": "判定モデル：根拠は十分か？",
       "reflect": "モデル呼び出し",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "モデル呼び出し：回答を書き直した",
       "closing_done": "モデル呼び出し：完了",
       "round_query": "モーメントを検索に変換",
-      "abstain_answer": "ソートを作成",
       "decision_rank": "判定モデル：記憶を順位付け"
     },
     "flow": {

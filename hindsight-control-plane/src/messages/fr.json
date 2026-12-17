@@ -2935,7 +2935,6 @@
     "roleUser": "Utilisateur",
     "roleAgent": "Agent",
     "stepKind": {
-      "decision_pick": "Modèle de décision : a choisi les souvenirs à garder",
       "decision_prune": "Modèle de décision : a écarté les souvenirs hors sujet",
       "decision_evidence_sufficiency": "Modèle de décision : les preuves suffisent-elles ?",
       "reflect": "Appel au modèle",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "Appel au modèle : a réécrit la réponse",
       "closing_done": "Appel au modèle : terminé",
       "round_query": "A transformé le moment en recherche",
-      "abstain_answer": "A écrit la pensée",
       "decision_rank": "Modèle de décision : a classé les souvenirs"
     },
     "flow": {

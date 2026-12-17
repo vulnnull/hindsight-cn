@@ -39,19 +39,3 @@ async def expand_chunks(*, conn, fq_table: Callable[[str], str], chunk_ids: list
         chunk_ids,
     )
     return {row["chunk_id"]: row for row in chunks}
-
-
-async def expand_documents(
-    *, conn, fq_table: Callable[[str], str], bank_id: str, document_ids: list[str]
-) -> dict[str, Any]:
-    """document id -> ``id, original_text, retain_params`` for the documents that exist."""
-    docs = await conn.fetch(
-        f"""
-            SELECT id, original_text, retain_params
-            FROM {fq_table("documents")}
-            WHERE id = ANY($1) AND bank_id = $2
-            """,
-        document_ids,
-        bank_id,
-    )
-    return {row["id"]: row for row in docs}

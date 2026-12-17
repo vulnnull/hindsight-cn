@@ -151,7 +151,7 @@ TOOL_EXPAND = {
     "type": "function",
     "function": {
         "name": "expand",
-        "description": "Get more context for one or more memories. Memory hierarchy: memory -> chunk -> document.",
+        "description": "Get the text a memory was extracted from (its chunk), for one or more memories.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -164,13 +164,8 @@ TOOL_EXPAND = {
                     "items": {"type": "string"},
                     "description": "Array of memory IDs from recall results (batch multiple for efficiency)",
                 },
-                "depth": {
-                    "type": "string",
-                    "enum": ["chunk", "document"],
-                    "description": "chunk: surrounding text chunk, document: full source document",
-                },
             },
-            "required": ["reason", "memory_ids", "depth"],
+            "required": ["reason", "memory_ids"],
         },
     },
 }

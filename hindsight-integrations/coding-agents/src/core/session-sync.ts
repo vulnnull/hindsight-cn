@@ -47,6 +47,17 @@ const LOCK_WAIT_MS = 5_000;
 const APPEND_TIMEOUT_MS = 10_000;
 /** Messages per append: a long transcript read for the first time goes in a few requests. */
 const BATCH = 200;
+/** What memory must mind in a coding session, added to the server's own question at every check
+ *  (`state.thought_query`, kept by the server until changed). The server's question serves any agent;
+ *  these are the code-specific rules the published start reflect asks for (`buildReflectQuery`), plus
+ *  the two lines the server's question carried until 2026-12-17. */
+export const THOUGHT_QUERY =
+  "This is coding work in a software repository. Report recorded DECISIONS and their rationale, never the " +
+  "current implementation: what the code does (a commit's diff, how a function works now) is a state, never " +
+  "a decision, and does not supersede a recorded decision however recent; say it departs from the decision. " +
+  "When a decided rule bears on my work, reproduce it COMPLETELY and VERBATIM: every condition, value, " +
+  "carve-out and exception. Memory saw the code as it was then, not as it is now: never say what a file " +
+  "holds now.";
 
 export type SessionClient = Pick<HindsightClient, "appendSession">;
 
@@ -280,7 +291,15 @@ export async function syncSession(args: {
         args.sessionId,
         {
           messages: messages.slice(i, i + BATCH),
-          ...(last && filesState ? { state: filesState } : {}),
+          // The thought query goes with the session's first append; the server keeps it from then on.
+          ...((last && filesState) || !state.opened
+            ? {
+                state: {
+                  ...(last ? filesState : {}),
+                  ...(state.opened ? {} : { thought_query: THOUGHT_QUERY }),
+                },
+              }
+            : {}),
           ...(last && args.turnEnd ? { turn_end: true } : {}),
           acked_thought: state.ack,
           ...(state.opened ? {} : { session: args.options() }),

@@ -76,7 +76,7 @@ export interface FileChange {
  *  this client handed over. */
 export interface SessionAppend {
   messages: SessionMessage[];
-  state?: { files?: FileChange[] };
+  state?: { files?: FileChange[]; thought_query?: string };
   turn_end?: boolean;
   acked_thought: number;
   session?: SessionOptions;

@@ -244,3 +244,22 @@ def test_expand_names_the_memory_by_the_alias_the_model_used():
         "22222222-2222-2222-2222-222222222222",
         "bank_doc_0",
     ]
+
+
+def test_a_text_only_presenter_shows_a_memory_as_its_text_and_dates():
+    """The session watcher's reflect reads each memory without its entities, tags and metadata."""
+    item = {
+        "id": "8b0e2f8e-0a0b-4c4c-9e9e-1a2b3c4d5e6f",
+        "text": "Half cents round down.",
+        "fact_type": "world",
+        "entities": ["rounding", "pay"],
+        "tags": ["source:chat"],
+        "metadata": {"ref_id": "chat:x"},
+        "context": "developer chat",
+        "mentioned_at": "2026-12-11T03:50:55.320000+00:00",
+        "source_fact_ids": [],
+    }
+    (shown,) = ToolResultPresenter(text_only=True).present({"memories": [item]})["memories"]
+    assert set(shown) == {"id", "text", "fact_type", "mentioned_at", "source_fact_ids"}
+    (full,) = ToolResultPresenter().present({"memories": [item]})["memories"]
+    assert {"entities", "tags", "metadata", "context"} <= set(full)

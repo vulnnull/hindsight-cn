@@ -7,7 +7,6 @@ Implements hierarchical retrieval:
 3. recall - Raw facts as ground truth
 """
 
-import json
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -110,21 +109,6 @@ def _prune_nulls(d: dict[str, Any]) -> dict[str, Any]:
     emitting ``None``.
     """
     return {k: v for k, v in d.items() if v is not None and v != "" and v != [] and v != {}}
-
-
-def _document_metadata_from_retain_params(retain_params: Any) -> dict[str, Any] | None:
-    """Return document metadata stored under retain_params.metadata."""
-    if isinstance(retain_params, str):
-        try:
-            retain_params = json.loads(retain_params)
-        except json.JSONDecodeError:
-            return None
-
-    if not isinstance(retain_params, dict):
-        return None
-
-    metadata = retain_params.get("metadata")
-    return metadata if isinstance(metadata, dict) else None
 
 
 async def tool_search_mental_models(
@@ -637,14 +621,18 @@ async def tool_expand(
     conn: "DatabaseConnection",
     bank_id: str,
     memory_ids: list[str],
-    depth: str,
     *,
     tags: list[str] | None,
     tags_match: TagsMatch,
     tag_groups: list[TagGroup] | None,
 ) -> dict[str, Any]:
     """
-    Expand multiple memories to get chunk or document context.
+    Expand multiple memories to the chunk each was extracted from.
+
+    A chunk, never the whole source document: a document can be a commit whose diff deletes
+    dozens of files or a long chat, and one ``depth="document"`` read put 83k tokens into a
+    reflect's answer call for a 284-token answer (sde-bench listmerge, 2026-12-17). The chunk
+    holds the text the memory was extracted from, which is what the answer needs.
 
     The reader's tag filter applies twice (#5030): a memory outside it reads as not
     found, and a visible memory's chunk or document is returned only when that
@@ -656,13 +644,12 @@ async def tool_expand(
         conn: Database connection
         bank_id: Bank identifier
         memory_ids: List of memory unit IDs
-        depth: "chunk" or "document"
         tags: The reader's tag filter (same as the recall it expands)
         tags_match: How ``tags`` is matched
         tag_groups: The reader's compound tag filter, already fuzzy-resolved
 
     Returns:
-        Dict with results array, each containing memory, chunk, and optionally document data
+        Dict with results array, each containing the memory and its chunk
     """
     if not memory_ids:
         return {"error": "memory_ids is required and must not be empty"}
@@ -719,32 +706,13 @@ async def tool_expand(
     memories = [{**dict(m), "chunk_id": None, "document_id": None} if m["id"] in withheld_ids else m for m in memories]
     memory_map = {row["id"]: row for row in memories}
 
-    # Collect chunk_ids and document_ids for batch fetching
+    # Batch fetch the chunks through the store, which owns the `chunks` rows as well as the memories.
     chunk_ids = [m["chunk_id"] for m in memories if m["chunk_id"]]
-    doc_ids_from_chunks: set[str] = set()
-    doc_ids_direct: set[str] = set()
-
-    # Batch fetch all chunks, and the documents behind them — both through the store, which
-    # owns the `chunks` and `documents` rows as well as the memories.
     chunk_map: dict[str, Any] = {}
     if chunk_ids:
         chunk_map = await _store.expand_chunks(
             conn=conn, fq_table=fq_table, bank_id=bank_id, memories=memories, chunk_ids=chunk_ids
         )
-        if depth == "document":
-            doc_ids_from_chunks = {c["document_id"] for c in chunk_map.values() if c["document_id"]}
-
-    # Collect direct document IDs (memories without chunks)
-    if depth == "document":
-        for m in memories:
-            if not m["chunk_id"] and m["document_id"]:
-                doc_ids_direct.add(cast(str, m["document_id"]))
-
-    # Batch fetch all documents
-    doc_map: dict[str, Any] = {}
-    all_doc_ids = list(doc_ids_from_chunks | doc_ids_direct)
-    if all_doc_ids:
-        doc_map = await _store.expand_documents(conn=conn, fq_table=fq_table, bank_id=bank_id, document_ids=all_doc_ids)
 
     # Build results
     results: list[dict[str, Any]] = []
@@ -777,8 +745,7 @@ async def tool_expand(
         }
 
         if memory["id"] in withheld_ids:
-            # Said outright so the agent stops asking, rather than retrying a depth that will
-            # never answer.
+            # Said outright so the agent stops asking, rather than retrying.
             item["source_withheld"] = "The source of this memory is outside the current tag scope."
 
         # Add chunk if available
@@ -794,24 +761,6 @@ async def tool_expand(
                     "mentioned_at": mentioned_at,
                 }
             )
-            # Add document if depth=document
-            if depth == "document" and chunk["document_id"] in doc_map:
-                doc = doc_map[chunk["document_id"]]
-                item["document"] = {
-                    "id": doc["id"],
-                    "full_text": doc["original_text"],
-                    "metadata": _document_metadata_from_retain_params(doc["retain_params"]),
-                    "retain_params": doc["retain_params"],
-                }
-        elif memory["document_id"] and depth == "document" and memory["document_id"] in doc_map:
-            # No chunk, but has document_id
-            doc = doc_map[cast(str, memory["document_id"])]
-            item["document"] = {
-                "id": doc["id"],
-                "full_text": doc["original_text"],
-                "metadata": _document_metadata_from_retain_params(doc["retain_params"]),
-                "retain_params": doc["retain_params"],
-            }
 
         results.append(item)
 

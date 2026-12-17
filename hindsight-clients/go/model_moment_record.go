@@ -38,6 +38,7 @@ type MomentRecord struct {
 	RepeatReason NullableString `json:"repeat_reason,omitempty"`
 	RepeatOf NullableInt32 `json:"repeat_of,omitempty"`
 	Thought NullableString `json:"thought,omitempty"`
+	Trace NullableThoughtTrace `json:"trace,omitempty"`
 	Steps NullableInt32 `json:"steps,omitempty"`
 }
 
@@ -538,6 +539,48 @@ func (o *MomentRecord) UnsetThought() {
 	o.Thought.Unset()
 }
 
+// GetTrace returns the Trace field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *MomentRecord) GetTrace() ThoughtTrace {
+	if o == nil || IsNil(o.Trace.Get()) {
+		var ret ThoughtTrace
+		return ret
+	}
+	return *o.Trace.Get()
+}
+
+// GetTraceOk returns a tuple with the Trace field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *MomentRecord) GetTraceOk() (*ThoughtTrace, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.Trace.Get(), o.Trace.IsSet()
+}
+
+// HasTrace returns a boolean if a field has been set.
+func (o *MomentRecord) HasTrace() bool {
+	if o != nil && o.Trace.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetTrace gets a reference to the given NullableThoughtTrace and assigns it to the Trace field.
+func (o *MomentRecord) SetTrace(v ThoughtTrace) {
+	o.Trace.Set(&v)
+}
+// SetTraceNil sets the value for Trace to be an explicit nil
+func (o *MomentRecord) SetTraceNil() {
+	o.Trace.Set(nil)
+}
+
+// UnsetTrace ensures that no value is present for Trace, not even an explicit nil
+func (o *MomentRecord) UnsetTrace() {
+	o.Trace.Unset()
+}
+
 // GetSteps returns the Steps field value if set, zero value otherwise (both if not set or set to explicit null).
 func (o *MomentRecord) GetSteps() int32 {
 	if o == nil || IsNil(o.Steps.Get()) {
@@ -620,6 +663,9 @@ func (o MomentRecord) ToMap() (map[string]interface{}, error) {
 	}
 	if o.Thought.IsSet() {
 		toSerialize["thought"] = o.Thought.Get()
+	}
+	if o.Trace.IsSet() {
+		toSerialize["trace"] = o.Trace.Get()
 	}
 	if o.Steps.IsSet() {
 		toSerialize["steps"] = o.Steps.Get()

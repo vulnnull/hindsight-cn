@@ -20,6 +20,7 @@ import json
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
+from hindsight_client_api.models.thought_trace import ThoughtTrace
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -40,8 +41,9 @@ class MomentRecord(BaseModel):
     repeat_reason: Optional[StrictStr] = None
     repeat_of: Optional[StrictInt] = None
     thought: Optional[StrictStr] = None
+    trace: Optional[ThoughtTrace] = None
     steps: Optional[StrictInt] = None
-    __properties: ClassVar[List[str]] = ["at", "seen_at", "started_at", "trigger", "moment", "turn_seq", "from_seq", "outcome", "ms", "thought_number", "repeat_reason", "repeat_of", "thought", "steps"]
+    __properties: ClassVar[List[str]] = ["at", "seen_at", "started_at", "trigger", "moment", "turn_seq", "from_seq", "outcome", "ms", "thought_number", "repeat_reason", "repeat_of", "thought", "trace", "steps"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -82,6 +84,9 @@ class MomentRecord(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # override the default output from pydantic by calling `to_dict()` of trace
+        if self.trace:
+            _dict['trace'] = self.trace.to_dict()
         # set to None if seen_at (nullable) is None
         # and model_fields_set contains the field
         if self.seen_at is None and "seen_at" in self.model_fields_set:
@@ -127,6 +132,11 @@ class MomentRecord(BaseModel):
         if self.thought is None and "thought" in self.model_fields_set:
             _dict['thought'] = None
 
+        # set to None if trace (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace is None and "trace" in self.model_fields_set:
+            _dict['trace'] = None
+
         # set to None if steps (nullable) is None
         # and model_fields_set contains the field
         if self.steps is None and "steps" in self.model_fields_set:
@@ -157,6 +167,7 @@ class MomentRecord(BaseModel):
             "repeat_reason": obj.get("repeat_reason"),
             "repeat_of": obj.get("repeat_of"),
             "thought": obj.get("thought"),
+            "trace": ThoughtTrace.from_dict(obj["trace"]) if obj.get("trace") is not None else None,
             "steps": obj.get("steps")
         })
         return _obj

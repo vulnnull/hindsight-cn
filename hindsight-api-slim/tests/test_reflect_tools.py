@@ -18,7 +18,6 @@ from hindsight_api.engine.reflect.agent import (
     _resolve_tool_arg_ceiling,
 )
 from hindsight_api.engine.reflect.tools import (
-    _document_metadata_from_retain_params,
     tool_expand,
     tool_search_mental_models,
 )
@@ -160,7 +159,6 @@ async def test_tool_expand_pairs_each_memory_id_with_its_own_memory() -> None:
         conn=conn,
         bank_id="test-reflect-expand-pairing",
         memory_ids=["not-a-uuid", str(first), str(second)],
-        depth="chunk",
         tags=None,
         tags_match="any",
         tag_groups=None,
@@ -191,7 +189,6 @@ async def test_tool_expand_reports_a_trailing_invalid_memory_id() -> None:
         conn=conn,
         bank_id="test-reflect-expand-trailing-invalid",
         memory_ids=[str(memory_id), "bad"],
-        depth="chunk",
         tags=None,
         tags_match="any",
         tag_groups=None,
@@ -200,79 +197,6 @@ async def test_tool_expand_reports_a_trailing_invalid_memory_id() -> None:
     assert result["count"] == 2
     assert [item["memory_id"] for item in result["results"]] == [str(memory_id), "bad"]
     assert "Invalid memory_id format" in result["results"][1]["error"]
-
-
-@pytest.mark.asyncio
-# Seeds memories through a mocked connection, which a store-owned bank never reads — the
-# memories read routes to the store and finds nothing. The store-backed equivalent is
-# tests/test_reflect_expand_store_reads.py, which goes through a real retain.
-@pytest.mark.memory_backend_incompatible
-async def test_tool_expand_document_depth_reads_metadata_from_retain_params() -> None:
-    """Document expansion must work after documents.metadata has been dropped."""
-    bank_id = "test-reflect-expand-retain-params-metadata"
-    memory_id = uuid.uuid4()
-    document_id = "doc-reflect-expand"
-    chunk_id = "chunk-reflect-expand"
-    conn = _FakeReflectConnection(bank_id, memory_id, document_id, chunk_id)
-
-    result = await tool_expand(
-        conn=conn,
-        bank_id=bank_id,
-        memory_ids=[str(memory_id)],
-        depth="document",
-        tags=None,
-        tags_match="any",
-        tag_groups=None,
-    )
-
-    assert result["count"] == 1
-    document = result["results"][0]["document"]
-    assert document["metadata"] == {"source": "regression-test"}
-    assert document["retain_params"] == {"metadata": {"source": "regression-test"}}
-
-
-@pytest.mark.asyncio
-# Seeds memories through a mocked connection, which a store-owned bank never reads — the
-# memories read routes to the store and finds nothing. The store-backed equivalent is
-# tests/test_reflect_expand_store_reads.py, which goes through a real retain.
-@pytest.mark.memory_backend_incompatible
-async def test_tool_expand_document_depth_without_chunk_reads_metadata_from_retain_params() -> None:
-    """Direct document expansion follows the same metadata source contract."""
-    bank_id = "test-reflect-expand-direct-retain-params-metadata"
-    memory_id = uuid.uuid4()
-    document_id = "doc-reflect-expand-direct"
-    conn = _FakeReflectConnection(bank_id, memory_id, document_id, chunk_id=None)
-
-    result = await tool_expand(
-        conn=conn,
-        bank_id=bank_id,
-        memory_ids=[str(memory_id)],
-        depth="document",
-        tags=None,
-        tags_match="any",
-        tag_groups=None,
-    )
-
-    assert result["count"] == 1
-    document = result["results"][0]["document"]
-    assert document["metadata"] == {"source": "regression-test"}
-    assert document["retain_params"] == {"metadata": {"source": "regression-test"}}
-
-
-def test_document_metadata_from_retain_params_accepts_json_strings() -> None:
-    """asyncpg JSONB codecs may return retain_params as a dict or JSON string."""
-    retain_params = '{"metadata": {"source": "json-string"}}'
-
-    assert _document_metadata_from_retain_params(retain_params) == {"source": "json-string"}
-
-
-@pytest.mark.parametrize(
-    "retain_params",
-    [None, [], "not json", {"metadata": ["not", "a", "dict"]}],
-)
-def test_document_metadata_from_retain_params_ignores_invalid_values(retain_params) -> None:
-    """Malformed retain_params should not break reflect expansion."""
-    assert _document_metadata_from_retain_params(retain_params) is None
 
 
 async def _unexpected_tool_call(*_args):
@@ -699,7 +623,7 @@ def test_ceiling_shares_the_remaining_context_budget(remaining, calls, expected)
 @pytest.mark.parametrize("bad_ids", [True, None, 3])
 async def test_expand_with_non_list_memory_ids_is_a_tool_error(bad_ids) -> None:
     """A non-list memory_ids is a tool error the model can retry, not a failed reflect (#5953)."""
-    args = {"memory_ids": bad_ids, "depth": "chunk"}
+    args = {"memory_ids": bad_ids}
     result = await _execute_tool(
         "expand",
         args,
@@ -713,14 +637,14 @@ async def test_expand_with_non_list_memory_ids_is_a_tool_error(bad_ids) -> None:
     )
 
     assert result == {"error": "expand requires memory_ids"}
-    assert _summarize_input("expand", args, _LIMITS, _CEILING) == "(memory_ids=[0 ids], depth=chunk)"
+    assert _summarize_input("expand", args, _LIMITS, _CEILING) == "(memory_ids=[0 ids])"
 
 
 @pytest.mark.asyncio
 async def test_expand_with_a_bare_string_memory_id_expands_that_id() -> None:
     captured: dict[str, object] = {}
 
-    async def expand(memory_ids: list[str], depth: str) -> dict[str, object]:
+    async def expand(memory_ids: list[str]) -> dict[str, object]:
         captured["memory_ids"] = memory_ids
         return {"results": []}
 

@@ -2935,7 +2935,6 @@
     "roleUser": "用户",
     "roleAgent": "代理",
     "stepKind": {
-      "decision_pick": "决策模型：选出要保留的记忆",
       "decision_prune": "决策模型：去掉不相关的记忆",
       "decision_evidence_sufficiency": "决策模型：证据够吗？",
       "reflect": "模型调用",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "模型调用：改写回答",
       "closing_done": "模型调用：完成",
       "round_query": "把时刻转成一次搜索",
-      "abstain_answer": "写下了想法",
       "decision_rank": "决策模型：给记忆排序"
     },
     "flow": {

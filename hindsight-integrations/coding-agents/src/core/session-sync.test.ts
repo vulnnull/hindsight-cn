@@ -14,6 +14,7 @@ import {
   sessionsUnsupported,
   syncSession,
   type SessionClient,
+  THOUGHT_QUERY,
 } from "./session-sync";
 import { NOTE_CREDIT, NOTE_DISMISS, NOTE_LEAD, noteCredit, noteDismiss } from "./live";
 import type { Config } from "./config";
@@ -220,9 +221,10 @@ describe("syncSession", () => {
       [],
       ["u2a:0", "u2b:0"],
     ]);
-    // An edit ran and the tree changed: the changed files ride along.
+    // The first append carries the coding rules for the server's thoughts; an edit ran and the tree
+    // changed: the changed files ride along.
     expect(appends.map((a) => a.state)).toEqual([
-      undefined,
+      { thought_query: THOUGHT_QUERY },
       undefined,
       { files: [{ path: "units.py", added: 1, removed: 0 }] },
     ]);
@@ -243,7 +245,7 @@ describe("syncSession", () => {
     await syncSession({ ...base(s, client), files });
     // Unchanged since the last send: not sent again.
     expect(appends.map((a) => a.state)).toEqual([
-      undefined,
+      { thought_query: THOUGHT_QUERY },
       { files: [{ path: "units.py", added: 1, removed: 0 }] },
       undefined,
     ]);

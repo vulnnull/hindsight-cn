@@ -107,8 +107,9 @@ CHECKING_STALE_S = 300
 REFLECT_MAX_TOKENS = 600
 # A check that has not answered by then gives up: its note would reach an agent that has long moved
 # on. Reflect's own limit is 300 s; in beta checks on a loaded machine took p90 97 s, p99 209 s, and
-# four ran the full 300 s.
-CHECK_TIMEOUT_S = 60
+# four ran the full 300 s. 60 s until 2026-12-17: once a check ran the full reflect loop, 4 of 50
+# checks of a seven-task sde-bench round hit it, each a thought lost.
+CHECK_TIMEOUT_S = 120
 # A source sentence backing a note this weakly (W.quote_score) is not quoted: see _source_of.
 MIN_QUOTE_SCORE = 3
 # A turn that leaves this many turns unsaved without ending is saved anyway: in beta an agent working
@@ -518,7 +519,7 @@ def _trace_steps(result: Any) -> list[TraceStep]:
         query = str((t.input or {}).get("query") or "")[:200]
         steps.append((t.started_at_ms, TraceStep(kind=t.tool, ms=t.duration_ms, detail=f"{query} -> {found} found")))
     for c in result.llm_trace:
-        steps.append((c.started_at_ms, TraceStep(kind=c.scope, ms=c.duration_ms, detail=(c.detail or "")[:300])))
+        steps.append((c.started_at_ms, TraceStep(kind=c.scope, ms=c.duration_ms)))
     return [step for _, step in sorted(steps, key=lambda x: x[0])]
 
 
@@ -673,6 +674,8 @@ class SessionService:
             await self.turns.append(conn, bank_id, session_id, turns, index_tool_output=settings.index_tool_output)
             if settings.thoughts and request.state is not None and request.state.files is not None:
                 W.read_files(state, request.state.files)
+            if settings.thoughts and request.state is not None and request.state.thought_query is not None:
+                state.thought_query = request.state.thought_query
             # A turn end is named after the last message it ends, so one sent again with nothing new
             # in between (a retry, two hooks at the end of one turn) counts once.
             turns_since_save = int(row["turns_since_save"])
@@ -1111,24 +1114,28 @@ class SessionService:
             )
         aside = [n.text for n in aside_notes]
         context = W.situation(goal, m, list(state.sent), aside, state.request_file, list(state.earlier_goals))
+        asked = W.question(state)
         text, error = "", None
         memories: list[TraceMemory] = []
         steps: list[TraceStep] = []
         started_at = _now()
         t0 = time.monotonic()
         try:
-            # Observations only: a bank's mental models are long synthesized pages, written for
-            # people, that the check never needed.
+            # What reflect reads, mental models aside: observations, facts and source documents, each
+            # memory as its text and dates. It read observations only until 2026-12-17; replayed on
+            # seven sde-bench regressions, those alone missed decisions that sat only in the raw facts
+            # and source documents (listmerge). Mental models stay out: a coding bank's pages are long
+            # project summaries that held none of those rules, pasted whole into every answer call.
             result = await asyncio.wait_for(
                 self._engine.reflect_async(
                     bank_id=bank_id,
-                    query=W.QUESTION,
+                    query=asked,
                     context=context,
                     budget=Budget.LOW,
                     max_tokens=REFLECT_MAX_TOKENS,
-                    fact_types=["observation"],
-                    exclude_mental_models=True,
                     abstain=True,
+                    exclude_mental_models=True,
+                    evidence_text_only=True,
                     # Reflect's own bar for every check: a stricter one for requests (0.5, from beta's
                     # rule-only heads-ups) was dropped with the open question, which should lean to speaking.
                     request_context=rc,
@@ -1192,6 +1199,18 @@ class SessionService:
             # A held-back thought is not in the notes: its words are kept here, so it can be read.
             thought=text[:1000] if repeat else None,
             ms=int((time.monotonic() - t0) * 1000),
+            # A check that sent nothing keeps its steps too: a silence that should have spoken (the
+            # first check of a request, 2026-12-17) could not be read without them.
+            trace=None
+            if outcome == "thought"
+            else ThoughtTrace(
+                question=asked,
+                context=context[:4000],
+                steps=steps,
+                memories=memories,
+                answer=text,
+                reflect_ms=reflect_ms,
+            ),
         )
 
         backend = await self._engine._get_backend()
@@ -1253,7 +1272,7 @@ class SessionService:
                         source=source.source if source else None,
                         # Every step that made the note, so a reader can follow it (notes are few).
                         trace=ThoughtTrace(
-                            question=W.QUESTION,
+                            question=asked,
                             context=context[:4000],
                             steps=steps,
                             memories=memories,

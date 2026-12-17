@@ -2935,7 +2935,6 @@
     "roleUser": "Usuario",
     "roleAgent": "Agente",
     "stepKind": {
-      "decision_pick": "Modelo de decisión: eligió los recuerdos a conservar",
       "decision_prune": "Modelo de decisión: descartó recuerdos que no encajan",
       "decision_evidence_sufficiency": "Modelo de decisión: ¿basta la evidencia?",
       "reflect": "Llamada al modelo",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "Llamada al modelo: reescribió la respuesta",
       "closing_done": "Llamada al modelo: terminó",
       "round_query": "Convirtió el momento en una búsqueda",
-      "abstain_answer": "Escribió el pensamiento",
       "decision_rank": "Modelo de decisión: ordenó los recuerdos"
     },
     "flow": {
