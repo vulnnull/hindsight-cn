@@ -193,6 +193,26 @@ describe("RuntimeCore", () => {
     expect(reflect.mock.calls[0][0]).toContain("why does upload retry fail?");
   });
 
+  it("reflects on the user's words, not a host's context lines or injectQueryStrip matches (#7063)", async () => {
+    const client = {
+      listDocumentIds: vi.fn(async () => new Set(["git:existing"])),
+      listPages: vi.fn(async () => ({ items: [] })),
+      reflect: vi.fn(async () => "a memory"),
+    } as unknown as HindsightClient;
+    const runtime = new RuntimeCore(
+      client,
+      "bank-1",
+      resolveConfig({ injectQueryStrip: ["^\\[Payload:.*$"] })
+    );
+    await runtime.onPrompt(
+      `session-7063-${randomUUID()}`,
+      '[Orca: your other chats]\n<<<\nchat:1 "x"\n>>>\n[Payload: {}]\n\nwhy does upload retry fail?'
+    );
+    const goal = vi.mocked(client.reflect).mock.calls[0][0];
+    expect(goal).not.toMatch(/Orca|Payload|chat:1/);
+    expect(goal).toContain("why does upload retry fail?");
+  });
+
   it("shows the recall toast as plain text, without the terminal's color codes (#6257)", async () => {
     const client = {
       listDocumentIds: vi.fn(async () => new Set(["git:existing"])),

@@ -162,6 +162,11 @@ export interface RawConfig {
    *  ~500-token bound. A long question makes a slow reranker on a CPU-only server spend the whole
    *  `injectTimeoutMs`, so memory never arrives (#5089). */
   injectQueryMaxChars?: number;
+  /** Regexes (applied with the `g` and `m` flags) removed from the prompt before it becomes the
+   *  reflect goal or the page-search/recall query, for host banners the built-in cleaning does not
+   *  know (#7063). Default none. When they leave nothing, the prompt is used as it came. Invalid
+   *  ones are dropped with a warning. The text that is retained is not affected. File-only. */
+  injectQueryStrip?: string[];
   /** Reflect budget for the `hindsight_reflect` tool: "low" | "mid" | "high" (default "high").
    *  Drop to "mid"/"low" on a large bank where high-budget synthesis exceeds the server's wall
    *  timeout. The automatic session-start reflect is NOT affected — it always uses "low" to fit
@@ -434,6 +439,8 @@ export interface Config {
   injectTimeoutMs: number;
   /** Positive integer, or undefined for no extra cap — see RawConfig.injectQueryMaxChars. */
   injectQueryMaxChars: number | undefined;
+  /** Valid regex sources only — see RawConfig.injectQueryStrip. */
+  injectQueryStrip: string[];
   reflectBudget: "low" | "mid" | "high";
   autoInject: AutoInject;
   autoInjectEveryTurns: number;
@@ -728,6 +735,27 @@ function resolvePageSearchMinScores(
   return Object.keys(out).length ? out : undefined;
 }
 
+/** The valid `injectQueryStrip` regexes; each bad one is dropped on its own, with a warning. */
+function resolveInjectQueryStrip(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    log.warn("config", "ignoring injectQueryStrip — expected a list of regexes");
+    return [];
+  }
+  return raw.filter((re): re is string => {
+    try {
+      if (typeof re === "string" && re) {
+        new RegExp(re, "gm");
+        return true;
+      }
+    } catch {
+      /* warned below */
+    }
+    log.warn("config", `injectQueryStrip: invalid regex ${JSON.stringify(re)}, ignored`);
+    return false;
+  });
+}
+
 /** Apply defaults to a raw (file) config. Pure — the single place the defaults live. */
 export type AutoInject = "reflect" | "pages" | "recall" | "none" | "thoughts";
 const AUTO_INJECT_MODES: readonly AutoInject[] = ["reflect", "pages", "recall", "none", "thoughts"];
@@ -840,6 +868,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
       raw.injectQueryMaxChars && raw.injectQueryMaxChars >= 1
         ? Math.floor(raw.injectQueryMaxChars)
         : undefined,
+    injectQueryStrip: resolveInjectQueryStrip(raw.injectQueryStrip),
     reflectBudget: resolveReflectBudget(raw),
     autoInject: resolveAutoInject(raw),
     autoInjectEveryTurns: Math.max(0, Math.floor(raw.autoInjectEveryTurns || 0)),

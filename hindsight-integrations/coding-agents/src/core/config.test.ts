@@ -828,3 +828,13 @@ describe("pageSearchMinScores", () => {
     warn.mockRestore();
   });
 });
+
+describe("injectQueryStrip (#7063)", () => {
+  it("defaults to none and drops invalid entries", () => {
+    expect(resolveConfig({}).injectQueryStrip).toEqual([]);
+    expect(
+      resolveConfig({ injectQueryStrip: ["^ok$", "(", 3, ""] as any }).injectQueryStrip
+    ).toEqual(["^ok$"]);
+    expect(resolveConfig({ injectQueryStrip: "^ok$" as any }).injectQueryStrip).toEqual([]);
+  });
+});

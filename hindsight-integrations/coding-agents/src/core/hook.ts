@@ -30,7 +30,7 @@ import { applyBankConfig, loadConfig, isLive } from "./config";
 import { diag, diagFilePath, readHookEvent } from "./diag";
 import { describeError, log, setLogLevel } from "./log";
 import { startBackgroundSeed } from "./seed";
-import { stripInjectedMemory } from "./transcript-util";
+import { promptQuery, stripInjectedMemory } from "./transcript-util";
 import type { ClientOpts } from "./hindsight";
 import { HindsightClient, ReflectError } from "./hindsight";
 import { brandWord } from "./brand";
@@ -582,7 +582,9 @@ export async function runHook(
 
   const output = await buildHookOutput({
     harness: spec.harness,
-    prompt,
+    // Searched with the user's words, not a host's banner ahead of them (#7063). The journal and the
+    // live session above keep the prompt as said: what is retained does not change.
+    prompt: promptQuery(prompt, cfg.injectQueryStrip),
     cfg,
     client,
     cacheFile,

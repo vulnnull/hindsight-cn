@@ -34,7 +34,7 @@ import { buildRetainStamp } from "./retain-stamp";
 import { buildSessionStartContext } from "./session-start";
 import { syncCompanionSkill } from "./skill-sync";
 import { buildHookOutput } from "./hook";
-import { stripInjectedMemory } from "./transcript-util";
+import { promptQuery, stripInjectedMemory } from "./transcript-util";
 import {
   fileCursorStore,
   readSessionCache,
@@ -228,7 +228,8 @@ export class RuntimeCore {
     }
     const output = await buildHookOutput({
       harness: this.harness,
-      prompt,
+      // Same query cleaning as runHook (#7063).
+      prompt: promptQuery(prompt, this.cfg.injectQueryStrip),
       cfg: this.cfg,
       client: this.client,
       cacheFile,

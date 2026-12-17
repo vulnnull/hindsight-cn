@@ -17,13 +17,34 @@ export const TOOL_TEXT_CAP = 2000;
  *                         Claude reader already drops, so this is insurance against it moving
  *    <hindsight_knowledge>, <hindsight_knowledge_refresh>  the pre-rename names of the page
  *                         preamble tags, still in transcripts recorded before it. Remove in 2.x.
+ *    <t3_code_instructions>, <runtime_info>, <assistant_citations>  T3 Code wraps the user's turn
+ *                         in these; left in, they became the head of the recall query (#7063)
  *  Tag-structural, not content-guessing. The block is removed and any surrounding text KEPT — a
  *  message that is nothing but a wrapper then renders empty and is dropped as a no-content turn. */
 const MEMORY_TAG_RE =
-  /<(hook_prompt|task-notification|system-reminder|hindsight_memory|hindsight_memories|hindsight_bank|relevant_memories|user_feedback|hindsight_pages|hindsight_page_refresh|hindsight_knowledge|hindsight_knowledge_refresh)\b[\s\S]*?<\/\1>/g;
+  /<(hook_prompt|task-notification|system-reminder|hindsight_memory|hindsight_memories|hindsight_bank|relevant_memories|user_feedback|hindsight_pages|hindsight_page_refresh|hindsight_knowledge|hindsight_knowledge_refresh|t3_code_instructions|runtime_info|assistant_citations)\b[\s\S]*?<\/\1>/g;
 
 export function stripInjectedMemory(s: string): string {
   return s.replace(MEMORY_TAG_RE, "");
+}
+
+/** A host's own context line ahead of the user's words, e.g. `[T3 Code: …]` or `[Orca: your other
+ *  chats …]`, with the `<<<` … `>>>` quoted block Orca puts under it. Not tag-shaped, so it is not
+ *  in MEMORY_TAG_RE; and it is only dropped from the search query, not from retained text. */
+const HOST_LINE_RE = /^\[(?:T3 Code|Orca):[^\n]*(?:\n<<<\n[\s\S]*?\n>>>[^\n]*)?$/gm;
+
+/**
+ * What a prompt searches memory with: the prompt without injected memory, host wrappers and host
+ * context lines, and without anything the user's `injectQueryStrip` regexes match (each applied
+ * with the `g` and `m` flags; config has already dropped invalid ones). Hosts
+ * such as T3 Code and Orca put thousands of characters ahead of the user's words, so the
+ * length-capped query never reached the request (#7063). When nothing is left — the whole prompt
+ * was wrapper — it falls back to the prompt as given, so a search still runs.
+ */
+export function promptQuery(prompt: string, strip: readonly string[] = []): string {
+  let q = stripInjectedMemory(prompt).replace(HOST_LINE_RE, "");
+  for (const re of strip) q = q.replace(new RegExp(re, "gm"), "");
+  return q.trim() || prompt.trim();
 }
 
 export function truncate(s: string, max = TOOL_TEXT_CAP): string {

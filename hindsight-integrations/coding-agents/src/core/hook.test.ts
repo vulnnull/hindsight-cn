@@ -1089,6 +1089,20 @@ describe("runHook prompt cleaning (#6488)", () => {
     expect(query).toContain("why does upload retry fail?");
   });
 
+  it("searches with the user's words under a T3 Code wrapper, and journals the prompt as said (#7063)", async () => {
+    const client = await run(
+      "<t3_code_instructions>\nhost rules\n</t3_code_instructions>\n[T3 Code: 2 files attached]\n\nwhy does upload retry fail?"
+    );
+    const [query] = vi.mocked(client.reflect).mock.calls[0];
+    expect(query).not.toContain("T3 Code");
+    expect(query).toContain("why does upload retry fail?");
+    // Retained text only loses the tag-shaped wrapper, as every transcript reader does.
+    const journal = readJournalTranscript(journalPath(spec.harness, "s1"));
+    expect(journal.map((t) => t.content)).toEqual([
+      "[T3 Code: 2 files attached]\n\nwhy does upload retry fail?",
+    ]);
+  });
+
   it("a prompt made only of injected tags is skipped", async () => {
     const client = await run("<system-reminder>only host text</system-reminder>");
     expect(existsSync(journalPath(spec.harness, "s1"))).toBe(false);
