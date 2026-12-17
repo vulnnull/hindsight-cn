@@ -792,3 +792,24 @@ describe("autoInject thoughts", () => {
     );
   });
 });
+
+describe("pageSearchMinScores", () => {
+  it("is unset by default and keeps only numeric semantic/keyword floors, warning on the rest", () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    expect(resolveConfig({}).pageSearchMinScores).toBeUndefined();
+    expect(
+      resolveConfig({ pageSearchMinScores: { semantic: 0.4, reranker: 0.3, keyword: "x" } as any })
+        .pageSearchMinScores
+    ).toEqual({ semantic: 0.4 });
+    // Page search 400s on `final`, so a floor left with nothing valid sends nothing.
+    expect(resolveConfig({ pageSearchMinScores: { final: 0.9 } as any }).pageSearchMinScores).toBe(
+      undefined
+    );
+    expect(warn.mock.calls.map((c) => c[1])).toEqual([
+      expect.stringContaining("pageSearchMinScores.reranker"),
+      expect.stringContaining("pageSearchMinScores.keyword"),
+      expect.stringContaining("pageSearchMinScores.final"),
+    ]);
+    warn.mockRestore();
+  });
+});

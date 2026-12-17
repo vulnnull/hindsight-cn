@@ -155,6 +155,9 @@ export interface ClientOpts {
   /** Pages one page search returns. Default `DEFAULT_PAGE_SEARCH_LIMIT`. Lives on the
    *  client so every caller — the hook's injection and the MCP tool — shares one value. */
   pageSearchLimit?: number;
+  /** Score floors every page search sends as `min_scores` (config `pageSearchMinScores`). Absent
+   *  = no floor, the server's own default. */
+  pageSearchMinScores?: PageSearchMinScores;
   /** Recall-body overrides, merged key-by-key over `DEFAULT_RECALL_OPTIONS`. Passed through to
    *  the API as given (`types`, `max_tokens`, `budget`, …); `query` is never overridable. */
   recallOptions?: Record<string, unknown>;
@@ -183,6 +186,13 @@ export interface ClientOpts {
  *  memories that carry no tags at all. */
 export const TAGS_MATCH_MODES = ["any", "all", "any_strict", "all_strict"] as const;
 export type TagsMatch = (typeof TAGS_MATCH_MODES)[number];
+
+/** The `min_scores` floors page search accepts (#7576): only these two, since it runs no reranker
+ *  and its `final` score is a rank, not a relevance. Each prunes only its own search arm. */
+export interface PageSearchMinScores {
+  semantic?: number;
+  keyword?: number;
+}
 
 export interface RetainOpts {
   timestamp?: string; // when the content occurred (temporal ranking)
@@ -513,6 +523,7 @@ export class HindsightClient {
   readonly maxParallelRetains: number;
   readonly observationScopes: ObservationScopes;
   readonly pageSearchLimit: number;
+  private readonly pageSearchMinScores?: PageSearchMinScores;
   readonly recallOptions: Record<string, unknown>;
   /** The tag filter recall and reflect send: `{}` when no recallTags are configured. */
   private readonly tagFilter: { tags?: string[]; tags_match?: TagsMatch };
@@ -530,6 +541,7 @@ export class HindsightClient {
     this.maxParallelRetains = o.maxParallelRetains || DEFAULT_MAX_PARALLEL_RETAINS;
     this.observationScopes = o.observationScopes ?? DEFAULT_OBSERVATION_SCOPES;
     this.pageSearchLimit = o.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT;
+    this.pageSearchMinScores = o.pageSearchMinScores;
     // Merged once here, not per call, and copied rather than aliased: the default is a
     // module-level object, and handing every client the same reference makes one caller's
     // mutation everyone's.
@@ -1237,8 +1249,12 @@ export class HindsightClient {
     opts: { limit?: number; timeoutMs?: number } = {}
   ): Promise<{ id: string; name: string; source_query?: string; snippet: string }[]> {
     if (this.pagesSupported === false) throw new PagesUnavailableError();
-    const q = `?q=${encodeURIComponent(query)}&limit=${opts.limit ?? this.pageSearchLimit}`;
-    const r = await this.pagesReq("GET", `/search${q}`, undefined, [], opts.timeoutMs);
+    const q = new URLSearchParams({ q: query, limit: String(opts.limit ?? this.pageSearchLimit) });
+    // No `recallTags` here (#6967): seeded pages carry `knowledge:*` topic tags, not repo tags, so
+    // a repo filter would hide every one of them.
+    // A GET carries no body, so the floors ride JSON-encoded (#7576). Older servers ignore it.
+    if (this.pageSearchMinScores) q.set("min_scores", JSON.stringify(this.pageSearchMinScores));
+    const r = await this.pagesReq("GET", `/search?${q}`, undefined, [], opts.timeoutMs);
     // Routed through the same check as every other page endpoint. Without it a server with no
     // pages API parsed its own 404 body into zero hits and reported "nothing matched"
     // forever, which reads as an empty bank rather than a missing feature.

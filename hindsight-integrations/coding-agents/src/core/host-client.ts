@@ -73,6 +73,7 @@ export function resolveHostMemory(harness: string, directory: string): HostMemor
       maxParallelRetains: cfg.maxParallelRetains,
       observationScopes: cfg.observationScopes,
       pageSearchLimit: cfg.pageSearchLimit,
+      pageSearchMinScores: cfg.pageSearchMinScores,
       recallOptions: cfg.recallOptions,
       recallTags: resolveRecallTags(cfg.recallTags, { directory, harness, bankId }),
       recallTagsMatch: cfg.recallTagsMatch,

@@ -548,6 +548,7 @@ export async function runHook(
     maxParallelRetains: cfg.maxParallelRetains,
     observationScopes: cfg.observationScopes,
     pageSearchLimit: cfg.pageSearchLimit,
+    pageSearchMinScores: cfg.pageSearchMinScores,
     recallOptions: cfg.recallOptions,
     recallTags: resolveRecallTags(cfg.recallTags, {
       directory: cwd,

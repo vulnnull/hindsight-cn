@@ -24,6 +24,7 @@ import {
   DEFAULT_OBSERVATION_SCOPES,
   DEFAULT_PAGE_SEARCH_LIMIT,
   type ObservationScopes,
+  type PageSearchMinScores,
   TAGS_MATCH_MODES,
   type TagsMatch,
 } from "./hindsight";
@@ -180,6 +181,12 @@ export interface RawConfig {
    *  `autoInject: "pages"` injection, the reflect fallback, and the agent's
    *  `hindsight_search_pages` tool — the limit lives on the client so they can't drift. */
   pageSearchLimit?: number;
+  /** Score floors for page search, sent as its `min_scores`: `{"semantic": 0.5}` keeps only
+   *  pages whose vector similarity is at least 0.5, `{"keyword": 2}` sets a minimum BM25 score.
+   *  Each floor prunes only its own search arm. Only `semantic` and `keyword` apply (page search
+   *  has no reranker); any other key is dropped with a warning. Unset (the default) = no floor.
+   *  Same reach as `pageSearchLimit`: every page search. File-only, like `recallOptions`. */
+  pageSearchMinScores?: PageSearchMinScores;
   /** Recall-request overrides, merged key-by-key into the body every recall sends (the
    *  `autoInject: "recall"` source and the reflect fallback) — `{"types": ["world",
    *  "experience"], "max_tokens": 4000}`. Keys are the API's own recall parameters, passed
@@ -307,7 +314,8 @@ export interface RawConfig {
    *  `hindsight_reflect` tool — e.g. ["project:{gitProject}"]. Same placeholders as retainTags.
    *  The other half of a shared bank: retainTags records which repo a memory came from, this keeps
    *  another repo's memories out of this one's answers (#4226). Unset (the default) reads the
-   *  whole bank. Page search is not narrowed: the server cannot filter pages by tag yet (#6967). */
+   *  whole bank. Page search is not narrowed: seeded pages carry `knowledge:*` topic tags, not
+   *  repo tags, so a repo filter would hide them all (#6967). */
   recallTags?: string[];
   /** How `recallTags` match (default "any": memories with any of the tags, plus untagged ones,
    *  so knowledge shared across repos still answers). "any_strict"/"all_strict" leave out
@@ -413,6 +421,7 @@ export interface Config {
   autoInjectEveryTurns: number;
   writeTools: boolean;
   pageSearchLimit: number;
+  pageSearchMinScores?: PageSearchMinScores;
   recallOptions: Record<string, unknown>;
   keepToolInputs: Record<string, KeptToolInput>;
   toolGuideExtra?: string;
@@ -672,6 +681,34 @@ function resolveDefaultBankConfig(raw: RawConfig["defaultBankConfig"]): Record<s
   return out;
 }
 
+/**
+ * Validate `pageSearchMinScores`: only finite `semantic` / `keyword` numbers survive. Anything else
+ * is dropped with a warning instead of sent, because the server answers `reranker`/`final` (or a
+ * non-number) with a 400 and the whole search would fail. `undefined` when nothing is left.
+ */
+function resolvePageSearchMinScores(
+  raw: RawConfig["pageSearchMinScores"]
+): PageSearchMinScores | undefined {
+  const value: unknown = raw;
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    log.warn("config", 'ignoring pageSearchMinScores — expected an object like {"semantic": 0.5}');
+    return undefined;
+  }
+  const out: PageSearchMinScores = {};
+  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    if ((key === "semantic" || key === "keyword") && typeof v === "number" && Number.isFinite(v)) {
+      out[key] = v;
+    } else {
+      log.warn(
+        "config",
+        `ignoring pageSearchMinScores.${key}=${JSON.stringify(v)} — page search takes only numeric semantic and keyword floors`
+      );
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Apply defaults to a raw (file) config. Pure — the single place the defaults live. */
 export type AutoInject = "reflect" | "pages" | "recall" | "none" | "thoughts";
 const AUTO_INJECT_MODES: readonly AutoInject[] = ["reflect", "pages", "recall", "none", "thoughts"];
@@ -787,6 +824,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     autoInjectEveryTurns: Math.max(0, Math.floor(raw.autoInjectEveryTurns || 0)),
     writeTools: raw.writeTools !== false,
     pageSearchLimit: raw.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT,
+    pageSearchMinScores: resolvePageSearchMinScores(raw.pageSearchMinScores),
     // Same shape as retainMetadata: an object, or nothing. An array would spread into numeric
     // keys and reach the API as garbage, so it is rejected like any other non-object.
     recallOptions:

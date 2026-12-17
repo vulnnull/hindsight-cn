@@ -407,6 +407,39 @@ describe("HindsightClient page reads", () => {
     expect(calls[0].url).toContain("limit=7");
   });
 
+  it("searchPages sends the score floors but never the recall tags (#6967, #7576)", async () => {
+    const calls: any[] = [];
+    stubFetchRouted(calls, [
+      { match: (m, u) => m === "GET" && u.includes("/pages/search"), json: { results: [] } },
+    ]);
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "shared",
+      recallTags: ["project:a", "team"],
+      recallTagsMatch: "any_strict",
+      pageSearchMinScores: { semantic: 0.5, keyword: 2 },
+    });
+    await c.searchPages("components");
+    const q = new URL(calls[0].url).searchParams;
+    expect(q.get("q")).toBe("components");
+    // Seeded pages carry knowledge:* tags, not repo tags: a repo filter would hide them all.
+    expect(q.has("tags")).toBe(false);
+    expect(q.has("tags_match")).toBe(false);
+    expect(JSON.parse(q.get("min_scores")!)).toEqual({ semantic: 0.5, keyword: 2 });
+  });
+
+  it("searchPages sends no tags and no floors when none are configured", async () => {
+    const calls: any[] = [];
+    stubFetchRouted(calls, [
+      { match: (m, u) => m === "GET" && u.includes("/pages/search"), json: { results: [] } },
+    ]);
+    await new HindsightClient({ apiUrl: "http://x", bank: "repo-a" }).searchPages("components");
+    const q = new URL(calls[0].url).searchParams;
+    expect(q.has("tags")).toBe(false);
+    expect(q.has("tags_match")).toBe(false);
+    expect(q.has("min_scores")).toBe(false);
+  });
+
   it("getPage resolves the id shape searchPages hands back", async () => {
     const calls: any[] = [];
     stubFetchRouted(calls, [
