@@ -810,6 +810,14 @@ def _event_timestamp() -> str:
     return event_time.isoformat(timespec="seconds")
 
 
+def _stamped(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Session messages with Hermes' event time on each one that has none: without it the server dates a
+    turn when it receives it, which is not when it happened under a configured or shifted Hermes clock,
+    and the per-turn retain this replaces always sent the event time."""
+    now = _event_timestamp()
+    return [m if isinstance(m.get("timestamp"), str) else {**m, "timestamp": now} for m in messages]
+
+
 def _mint_document_id(session_id: str) -> str:
     """Per-process document id: reusing session_id alone overwrote the document on
     /resume (the reloaded session's first retain replaced the stored content)."""
@@ -2677,7 +2685,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._session_turn += 1
         self._turn_started = True
         try:
-            link.append([{"id": f"t{self._session_turn}:0", "role": "user", "content": message}])
+            link.append(_stamped([{"id": f"t{self._session_turn}:0", "role": "user", "content": message}]))
         except Exception as exc:
             logger.warning("Hindsight session: prompt not sent: %s", exc)
 
@@ -2706,7 +2714,7 @@ class HindsightMemoryProvider(MemoryProvider):
             {"role": "user", "content": user_content},
             {"role": "assistant", "content": assistant_content},
         ]
-        batch = turn_messages(turn, self._session_turn, self._sent_calls)
+        batch = _stamped(turn_messages(turn, self._session_turn, self._sent_calls))
         self._sent_calls = set()
         try:
             try:
@@ -2736,7 +2744,7 @@ class HindsightMemoryProvider(MemoryProvider):
             # Short: Hermes waits on this hook before the agent sees the result. A call not sent now
             # still reaches the session with the turn's end.
             link.append(
-                tool_call_messages(self._session_turn, tool_call_id, tool_name, args, result),
+                _stamped(tool_call_messages(self._session_turn, tool_call_id, tool_name, args, result)),
                 timeout=_TOOL_RESULT_SEND_TIMEOUT_S,
             )
             self._sent_calls.add(tool_call_id)

@@ -7,6 +7,7 @@ requests (body, ids, acknowledgement) are what is asserted.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -76,7 +77,14 @@ def test_a_turn_streams_as_openai_messages_and_is_not_retained_twice(provider, s
     assert start["path"] == "/v1/default/banks/team/sessions/session-1"
     assert start["session"]["metadata"]["harness"] == "hermes" and start["session"]["thoughts"] is True
     assert start["session"]["document"] is True  # auto_retain on: the session saves the turns
-    assert start["messages"] == [{"id": "t1:0", "role": "user", "content": "Fix the rounding"}]
+    (sent,) = start["messages"]
+    assert {k: sent[k] for k in ("id", "role", "content")} == {
+        "id": "t1:0",
+        "role": "user",
+        "content": "Fix the rounding",
+    }
+    # Every message carries Hermes' event time: undated, the server would date it on arrival.
+    assert all(datetime.fromisoformat(m["timestamp"]).utcoffset() is not None for m in [sent, *turn["messages"]])
     # The turn from its user message on; the user message keeps the id the turn start sent.
     assert [m["id"] for m in turn["messages"]] == ["t1:0", "t1:1", "t1:2", "t1:3"]
     assert turn["messages"][1]["tool_calls"][0]["function"]["name"] == "terminal"
