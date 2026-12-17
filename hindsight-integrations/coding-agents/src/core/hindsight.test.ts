@@ -1154,3 +1154,107 @@ describe("localIsoTimestamp", () => {
     expect(localIsoTimestamp(at(0, 2026, 1, 2, 3, 4))).toBe("2026-01-02T03:04:00+00:00");
   });
 });
+
+// #7286: an auth proxy (Cloudflare Access) answers an expired token with a 302 to its login page on
+// ANOTHER host. fetch followed it and got a 200 HTML page, so a retain "succeeded" and the session
+// was marked saved. Real servers, because `redirected`/`url` only come from a real redirect.
+describe("HindsightClient redirects", () => {
+  type Seen = { path: string; token: string | undefined };
+  async function stubs(
+    api: (seen: Seen, loginUrl: string) => { status: number; location?: string }
+  ) {
+    const seen: Seen[] = [];
+    const login = createServer((_q, res) => {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      res.end("<html>Sign in</html>");
+    });
+    await new Promise<void>((r) => login.listen(0, r));
+    // 127.0.0.1 vs localhost: the same machine, but a different HOST as far as the client knows.
+    const loginUrl = `http://localhost:${(login.address() as AddressInfo).port}/cdn-cgi/access/login`;
+    const apiServer = createServer((q, res) => {
+      const s = { path: q.url ?? "", token: q.headers["cf-access-token"] as string | undefined };
+      seen.push(s);
+      const { status, location } = api(s, loginUrl);
+      res.writeHead(status, {
+        "Content-Type": "application/json",
+        ...(location ? { Location: location } : {}),
+      });
+      res.end(status === 200 ? JSON.stringify({ operation_id: "op-1" }) : "");
+    });
+    await new Promise<void>((r) => apiServer.listen(0, "127.0.0.1", r));
+    const apiUrl = `http://127.0.0.1:${(apiServer.address() as AddressInfo).port}`;
+    const close = () => {
+      login.close();
+      apiServer.close();
+    };
+    return { apiUrl, seen, close };
+  }
+
+  it("throws instead of reading another host's login page as a successful retain", async () => {
+    const { apiUrl, close } = await stubs((_s, loginUrl) => ({ status: 302, location: loginUrl }));
+    try {
+      const client = new HindsightClient({ apiUrl, bank: "b" });
+      await expect(client.retain("transcript", "ctx", "doc", [], "conversation")).rejects.toThrow(
+        /redirected to http:\/\/localhost:\d+ and never reached Hindsight/
+      );
+      expect(client.opIds).toEqual([]);
+    } finally {
+      close();
+    }
+  });
+
+  it("still follows a redirect on the same host", async () => {
+    const { apiUrl, seen, close } = await stubs((s) =>
+      s.path.startsWith("/moved") ? { status: 200 } : { status: 307, location: `/moved${s.path}` }
+    );
+    try {
+      const client = new HindsightClient({ apiUrl, bank: "b" });
+      await client.retain("transcript", "ctx", "doc", [], "conversation");
+      expect(client.opIds).toEqual(["op-1"]);
+      expect(seen.map((s) => s.path)).toEqual([
+        "/v1/default/banks/b/memories",
+        "/moved/v1/default/banks/b/memories",
+      ]);
+    } finally {
+      close();
+    }
+  });
+
+  it("re-runs the header command on a login redirect and retries once with the fresh value", async () => {
+    const { apiUrl, seen, close } = await stubs((s, loginUrl) =>
+      s.token === "fresh" ? { status: 200 } : { status: 302, location: loginUrl }
+    );
+    const asked: boolean[] = [];
+    try {
+      const client = new HindsightClient({
+        apiUrl,
+        bank: "b",
+        headersProvider: async (refresh) => {
+          asked.push(refresh);
+          return { "cf-access-token": refresh ? "fresh" : "expired" };
+        },
+      });
+      await client.retain("transcript", "ctx", "doc", [], "conversation");
+      expect(client.opIds).toEqual(["op-1"]);
+      expect(asked).toEqual([false, true]);
+      expect(seen.map((s) => s.token)).toEqual(["expired", "fresh"]);
+    } finally {
+      close();
+    }
+  });
+
+  it("re-runs the header command on a 403, and does not retry when the value did not change", async () => {
+    const { apiUrl, seen, close } = await stubs(() => ({ status: 403 }));
+    try {
+      const client = new HindsightClient({
+        apiUrl,
+        bank: "b",
+        headersProvider: async () => ({ "cf-access-token": "same" }),
+      });
+      await expect(client.req("GET", `${apiUrl}/thing`)).rejects.toThrow(/403/);
+      expect(seen).toHaveLength(1);
+    } finally {
+      close();
+    }
+  });
+});

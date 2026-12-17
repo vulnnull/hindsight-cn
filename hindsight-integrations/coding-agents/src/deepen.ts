@@ -43,6 +43,7 @@ import { getHarness, HARNESS_NAMES } from "./harness/registry";
 import { diag } from "./core/diag";
 import { buildRetainStamp } from "./core/retain-stamp";
 import { describeError, log as plog, setLogLevel } from "./core/log";
+import { commandHeaders } from "./core/header-command";
 
 const DIFF_BATCH = 50; // per-run cap on per-commit diff ingestion (bounded session cost)
 
@@ -131,6 +132,7 @@ async function main() {
       apiUrl: API_URL,
       apiToken: API_TOKEN,
       headers: cfg.apiHeaders,
+      headersProvider: commandHeaders(cfg.apiHeadersCommand),
       bank: FINAL_BANK!,
       // Names the repository in every seeded page's query, so page synthesis can tell this
       // project's decisions from those of a dependency it merely discusses (#3476).

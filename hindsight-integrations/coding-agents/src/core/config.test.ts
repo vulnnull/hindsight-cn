@@ -95,6 +95,14 @@ describe("apiHeaders (#6651)", () => {
     expect(resolveConfig(raw as never).apiHeaders).toEqual({ "CF-Access-Client-Id": "id" });
     expect(resolveConfig({ apiHeaders: ["x"] } as never).apiHeaders).toEqual({});
   });
+
+  it("apiHeadersCommand (#7286) defaults to none and keeps only string commands", () => {
+    expect(resolveConfig({}).apiHeadersCommand).toEqual({});
+    const raw = { apiHeadersCommand: { "cf-access-token": "cloudflared access token", n: 1 } };
+    expect(resolveConfig(raw as never).apiHeadersCommand).toEqual({
+      "cf-access-token": "cloudflared access token",
+    });
+  });
 });
 
 describe("recallTags (#4226)", () => {

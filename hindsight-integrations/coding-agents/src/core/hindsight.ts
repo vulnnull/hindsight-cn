@@ -187,11 +187,18 @@ export interface ClientOpts {
    *  `apiToken` alone is a construction-time snapshot: a long-lived host (dsh, Cline, Kilo, the
    *  MCP server, any persistent plugin) kept signing with it forever, so enabling auth or rotating
    *  the key mid-session 401'd every call until the host restarted (#3600). Consulted only on a
-   *  401, so the happy path never touches the filesystem. See `core/host-client.ts`. */
+   *  401/403 or an off-host redirect, so the happy path never touches the filesystem. See
+   *  `core/host-client.ts`. */
   tokenProvider?: () => string | undefined;
   /** Extra headers sent with every request (config `apiHeaders`, e.g. a Cloudflare Access service
    *  token, #6651). The plugin's own `Authorization` wins over one set here when a token is set. */
   headers?: Record<string, string>;
+  /** Headers whose values come from running commands (config `apiHeadersCommand`, e.g. a
+   *  short-lived Cloudflare Access SSO token, #7286), applied over `headers`. Called with
+   *  `refresh: false` before each request (the provider caches) and `refresh: true` after a
+   *  401/403 or a redirect to another host, so an expired value is replaced and the request
+   *  replayed once. See `core/header-command.ts`. */
+  headersProvider?: (refresh: boolean) => Promise<Record<string, string>>;
   /** How long one request may spend waiting out rate limits (HTTP 429) before it throws
    *  `RateLimitedError`. Default 0: a hook answers to its host's deadline and must fail fast.
    *  Background work that has nobody waiting on it (deepen) sets this, because a 429 it does not
@@ -522,6 +529,12 @@ function signalOnlyDispatcher(timeoutMs = CONNECT_TIMEOUT_MS): unknown {
   );
 }
 
+/** fetch followed a redirect that left the API's host: whatever answered is not Hindsight. Compared
+ *  by hostname so an http -> https upgrade (port 80 -> 443) still counts as the same server. */
+function offHostRedirect(r: Response, url: string): boolean {
+  return r.redirected && new URL(r.url).hostname !== new URL(url).hostname;
+}
+
 export class HindsightClient {
   readonly apiUrl: string;
   /** The credential the NEXT request will sign with — NOT the one the config file holds. The two
@@ -529,6 +542,7 @@ export class HindsightClient {
   private token: string | undefined;
   private readonly tokenProvider?: () => string | undefined;
   private readonly extraHeaders: Record<string, string>;
+  private readonly headersProvider?: (refresh: boolean) => Promise<Record<string, string>>;
   readonly bank: string;
   readonly project?: string;
   private readonly pageScope?: string;
@@ -552,6 +566,7 @@ export class HindsightClient {
     this.token = o.apiToken;
     this.tokenProvider = o.tokenProvider;
     this.extraHeaders = o.headers ?? {};
+    this.headersProvider = o.headersProvider;
     this.bank = o.bank;
     this.project = o.project;
     this.pageScope = o.pageScope;
@@ -575,7 +590,7 @@ export class HindsightClient {
     return this.token;
   }
 
-  private headers(): Record<string, string> {
+  private headers(fromCommands: Record<string, string>): Record<string, string> {
     // `identity`: the server gzips bodies >= 1 KB, and some hosts (DSH runs plugins on its own
     // fetch) hand back the compressed bytes undecoded, so `.json()` dies on the gzip magic (#4868).
     const h: Record<string, string> = {
@@ -583,6 +598,7 @@ export class HindsightClient {
       "Accept-Encoding": "identity",
       "User-Agent": USER_AGENT,
       ...this.extraHeaders,
+      ...fromCommands,
     };
     if (this.token) {
       // Header names are case-insensitive: a configured `authorization` would otherwise travel
@@ -615,10 +631,15 @@ export class HindsightClient {
    * failing forever, which is how #3600 read from the outside: hooks worked, in-session tools did
    * not.
    *
-   * On a 401 the credential is re-resolved and the request replayed ONCE (its body is already a
-   * string, so replay is exact). A 401 means the server did nothing, so replaying is side-effect
-   * free even for retain. The retry shares the caller's `signal`, deliberately: one deadline still
-   * bounds the whole call.
+   * On a 401 or 403 the credential and the command headers are re-resolved and the request
+   * replayed ONCE if either changed (its body is already a string, so replay is exact). Neither
+   * status means the server did anything, so replaying is side-effect free even for retain. The
+   * retry shares the caller's `signal`, deliberately: one deadline still bounds the whole call.
+   *
+   * A redirect to ANOTHER host is treated the same way, then thrown if it persists. An auth proxy
+   * (Cloudflare Access) answers an expired token with a 302 to its login page; fetch followed it
+   * and got a 200 HTML page, which every caller read as success, so a session save was marked done
+   * and the transcript lost (#7286). Same-host redirects (http -> https) are still followed.
    */
   private async fetchWithAuth(
     url: string,
@@ -633,16 +654,38 @@ export class HindsightClient {
     // dispatcher does for undici; the signal still aborts on time. `timeout` is a Bun RequestInit
     // extension; other runtimes ignore the extra field.
     const bunTimeout = init.signal && "Bun" in globalThis ? { timeout: false as const } : {};
+    let fromCommands = (await this.headersProvider?.(false)) ?? {};
     const send = () =>
       fetch(url, {
         ...init,
-        headers: this.headers(),
+        headers: this.headers(fromCommands),
         ...bunTimeout,
         ...(dispatcher ? { dispatcher } : {}),
       } as RequestInit);
-    const r = await send();
-    if (r.status !== 401 || !this.refreshToken()) return r;
-    return send();
+    let r = await send();
+    // 403 too, not only 401: an auth proxy rejects a stale header with 403. The cost on a real
+    // permission 403 is one re-run of the header command (cached otherwise) and no retry, since
+    // nothing changed.
+    if (r.status === 401 || r.status === 403 || offHostRedirect(r, url)) {
+      const tokenChanged = this.refreshToken();
+      const fresh = (await this.headersProvider?.(true)) ?? {};
+      const headersChanged = JSON.stringify(fresh) !== JSON.stringify(fromCommands);
+      if (tokenChanged || headersChanged) {
+        fromCommands = fresh;
+        await r.body?.cancel(); // free the connection; the retry replaces this answer
+        r = await send();
+      }
+    }
+    if (offHostRedirect(r, url)) {
+      await r.body?.cancel();
+      throw new Error(
+        `${init.method ?? "GET"} ${url.split("?")[0]} was redirected to ${new URL(r.url).origin} ` +
+          "and never reached Hindsight — most likely an auth proxy (e.g. Cloudflare Access) " +
+          "sending an expired or missing credential to its login page. Check apiHeaders / " +
+          "apiHeadersCommand in ~/.hindsight/coding-agent.json"
+      );
+    }
+    return r;
   }
 
   /** A 401 with no `Authorization` header is a different failure from a rejected key, and the

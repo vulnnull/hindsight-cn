@@ -71,9 +71,15 @@ export interface RawConfig {
   mcpServerName?: string;
   /** Extra HTTP headers sent with every request to the Hindsight API, e.g. the
    *  `CF-Access-Client-Id` / `CF-Access-Client-Secret` pair of a Cloudflare Access service token
-   *  for a server behind Access (#6651). Fixed values: the plugin never runs a command to get them.
+   *  for a server behind Access (#6651). Fixed values; `apiHeadersCommand` runs commands for ones that expire.
    *  `Authorization` stays the plugin's own when `apiToken` is set. File-only, like the other maps. */
   apiHeaders?: Record<string, string>;
+  /** Headers whose values come from commands, as a map of header name to shell command; each
+   *  command's trimmed stdout is the value. For a credential that expires mid-session, e.g. an
+   *  SSO-only Cloudflare Access app: `{"cf-access-token": "cloudflared access token -app=<url>"}`
+   *  (#7286). Run on the first request and again after a 401/403 or a redirect to another host,
+   *  then the request is retried once. Applied over `apiHeaders`. File-only, like the other maps. */
+  apiHeadersCommand?: Record<string, string>;
   /** Daemon mode: port the local daemon listens on (default 9077).
    *  NOT 8888 — that is the conventional port for a server you run yourself, and a daemon must
    *  never squat on it. A healthy server already on this port is adopted rather than restarted. */
@@ -402,6 +408,7 @@ export interface Config {
   apiUrl: string;
   apiToken?: string;
   apiHeaders: Record<string, string>;
+  apiHeadersCommand: Record<string, string>;
   apiPort: number;
   /** Undefined = never told the daemon to auto-exit; see RawConfig above. */
   daemonIdleTimeout?: number;
@@ -794,6 +801,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : (raw.apiUrl ?? CLOUD_URL),
     apiToken: raw.apiToken || undefined,
     apiHeaders: resolveApiHeaders(raw.apiHeaders),
+    apiHeadersCommand: resolveApiHeaders(raw.apiHeadersCommand),
     apiPort,
     daemonIdleTimeout: raw.daemonIdleTimeout,
     daemonProfile: raw.daemonProfile || DEFAULT_DAEMON_PROFILE,
@@ -979,7 +987,7 @@ function applyLayer(raw: RawConfig, layer: RawConfig, harness?: string): RawConf
  * containers, CI, and secret managers that inject `HINDSIGHT_API_TOKEN` rather than writing a
  * credential to disk.
  *
- * The map-valued settings (apiHeaders, mapPathToBank, harnesses, banks, retainMetadata, recallOptions,
+ * The map-valued settings (apiHeaders, apiHeadersCommand, mapPathToBank, harnesses, banks, retainMetadata, recallOptions,
  * pages, customPages, defaultBankConfig, keepToolInputs) are deliberately
  * absent: they are structures whose whole point is per-repo/per-harness/per-key branching, which
  * does not survive flattening into one env var. They stay file-only.

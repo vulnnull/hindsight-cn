@@ -56,6 +56,7 @@ import {
 import { appendJournalTurn, journalPath } from "./turn-journal";
 import { resolveRecallTags } from "./retain-stamp";
 import { notesKey, startSync } from "./live-entry";
+import { commandHeaders } from "./header-command";
 
 export interface HookEventFields {
   prompt?: string;
@@ -553,6 +554,7 @@ export async function runHook(
     apiUrl: cfg.apiUrl,
     apiToken: cfg.apiToken,
     headers: cfg.apiHeaders,
+    headersProvider: commandHeaders(cfg.apiHeadersCommand),
     bank: bankId,
     maxParallelRetains: cfg.maxParallelRetains,
     observationScopes: cfg.observationScopes,

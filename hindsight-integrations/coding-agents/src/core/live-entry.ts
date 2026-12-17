@@ -29,6 +29,7 @@ import { describeError } from "./log";
 import { sessionRootDir, stashPendingContext, takePendingContext } from "./session-cache";
 import { SESSION_HARNESSES } from "./session-events";
 import { sessionOptions, sessionsUnsupported, syncSession, type SyncResult } from "./session-sync";
+import { commandHeaders } from "./header-command";
 
 const EVENT_ENV = "HINDSIGHT_LIVE_EVENT";
 
@@ -114,6 +115,7 @@ export async function syncHarnessSession(
       apiUrl: cfg.apiUrl,
       apiToken: cfg.apiToken,
       headers: cfg.apiHeaders,
+      headersProvider: commandHeaders(cfg.apiHeadersCommand),
       bank: bankId,
     }),
     eventsOf,

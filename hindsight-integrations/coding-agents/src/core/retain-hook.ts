@@ -19,6 +19,7 @@ import { REQUEST_BUDGET_MS, retainLiveSession } from "./chat";
 import { applyBankConfig, loadConfig, usesSessionsApi } from "./config";
 import { DAEMON_WAIT_RETAIN_MS, ensureDaemon } from "./daemon";
 import { diag, readHookEvent } from "./diag";
+import { commandHeaders } from "./header-command";
 import { describeError, log, setLogLevel } from "./log";
 import type { Config } from "./config";
 import type { ClientOpts } from "./hindsight";
@@ -289,6 +290,7 @@ export async function replayOrphanedSessions(args: {
       apiUrl: cfg.apiUrl,
       apiToken: cfg.apiToken,
       headers: cfg.apiHeaders,
+      headersProvider: commandHeaders(cfg.apiHeadersCommand),
       bank: bankId,
       maxParallelRetains: cfg.maxParallelRetains,
       observationScopes: cfg.observationScopes,
@@ -475,6 +477,7 @@ export async function runRetainHook(
       apiUrl: cfg.apiUrl,
       apiToken: cfg.apiToken,
       headers: cfg.apiHeaders,
+      headersProvider: commandHeaders(cfg.apiHeadersCommand),
       bank: bankId,
       maxParallelRetains: cfg.maxParallelRetains,
       observationScopes: cfg.observationScopes,

@@ -48,6 +48,7 @@ import {
   stashPendingContext,
   writeSessionCache,
 } from "./session-cache";
+import { commandHeaders } from "./header-command";
 
 /** Minimal client shape `buildSessionStartContext` needs. */
 interface SeedContextClient {
@@ -568,6 +569,7 @@ export async function runSessionStartHook(
       apiUrl: cfg.apiUrl,
       apiToken: cfg.apiToken,
       headers: cfg.apiHeaders,
+      headersProvider: commandHeaders(cfg.apiHeadersCommand),
       bank: bankId,
       // The repository the pages are scoped to, by the rule deepen.ts and the long-lived hosts use:
       // only a bank that is this repo's own, not one mapPathToBank or a `banks.<id>.bank` rename

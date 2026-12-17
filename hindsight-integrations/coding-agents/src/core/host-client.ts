@@ -18,6 +18,7 @@ import { applyBankConfig, loadConfig, type Config } from "./config";
 import { bankProjectName, deriveBankIdOrSkip } from "./bank";
 import { HindsightClient } from "./hindsight";
 import { resolveRecallTags } from "./retain-stamp";
+import { commandHeaders } from "./header-command";
 
 /** A host's resolved memory: the config for THIS workspace, the bank it resolved to, and a client
  *  bound to both. */
@@ -76,6 +77,7 @@ export function resolveHostMemory(
       apiUrl: cfg.apiUrl,
       apiToken: cfg.apiToken,
       headers: cfg.apiHeaders,
+      headersProvider: commandHeaders(cfg.apiHeadersCommand),
       bank: bankId,
       // Names the repo in the initiative pages this host captures, as the seeded pages do.
       project,
