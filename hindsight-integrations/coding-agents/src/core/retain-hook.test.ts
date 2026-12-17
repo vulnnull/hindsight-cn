@@ -478,6 +478,77 @@ describe("buildRetain", () => {
       expect(call[0].split("\n")).toHaveLength(2);
   });
 
+  it("appends after a reply the host wrote to the transcript only after the Stop hook ran (#7347)", async () => {
+    const line = (type: "user" | "assistant", content: string, timestamp: string) =>
+      JSON.stringify({ type, timestamp, message: { role: type, content } });
+    const lines = [line("user", "What is 2 + 2?", "2026-12-12T10:00:00.000Z")];
+    const retain = vi.fn().mockResolvedValue(undefined);
+    const args = {
+      harness: "claude-code",
+      sessionId: "sess-late-reply",
+      transcriptPath: file,
+      cursors: memoryCursorStore(),
+      client: { retain, bank: "test-bank", supportsAppendRetain: async () => true },
+    };
+
+    // Stop 1: the reply is only in the hook's payload, so buildRetain stamps it with its own clock.
+    writeFileSync(file, lines.join("\n"));
+    await buildRetain({ ...args, lastAssistantMessage: "4." });
+
+    // The host then writes the same reply under the time it was produced, and the session goes on.
+    lines.push(
+      line("assistant", "4.", "2026-12-12T10:00:02.000Z"),
+      line("user", "And 3 + 3?", "2026-12-12T10:01:00.000Z"),
+      line("assistant", "6.", "2026-12-12T10:01:02.000Z")
+    );
+    writeFileSync(file, lines.join("\n"));
+    await buildRetain({ ...args, lastAssistantMessage: "6." });
+
+    expect(retain).toHaveBeenCalledTimes(2);
+    const [content, , , , , options] = retain.mock.calls[1];
+    expect(options.updateMode).toBe("append");
+    expect(
+      content.split("\n").map((turn: string) => (JSON.parse(turn) as TransportTurn).content)
+    ).toEqual(["And 3 + 3?", "6."]);
+  });
+
+  it("appends only the new turns when the session moves to a new file after a late reply (#7347)", async () => {
+    const line = (type: "user" | "assistant", content: string, timestamp: string) =>
+      JSON.stringify({ type, timestamp, message: { role: type, content } });
+    const question = line("user", "What is 2 + 2?", "2026-12-12T10:00:00.000Z");
+    const retain = vi.fn().mockResolvedValue(undefined);
+    const args = {
+      harness: "claude-code",
+      sessionId: "sess-late-reply-new-file",
+      cursors: memoryCursorStore(),
+      client: { retain, bank: "test-bank", supportsAppendRetain: async () => true },
+    };
+
+    writeFileSync(file, question);
+    await buildRetain({ ...args, transcriptPath: file, lastAssistantMessage: "4." });
+
+    // The resumed session copies the earlier turns into its own file, the reply under the host's
+    // time. Read as a file of unknown turns, it would be appended whole, the first turns twice.
+    const resumed = join(root, "resumed.jsonl");
+    writeFileSync(
+      resumed,
+      [
+        question,
+        line("assistant", "4.", "2026-12-12T10:00:02.000Z"),
+        line("user", "And 3 + 3?", "2026-12-12T10:01:00.000Z"),
+        line("assistant", "6.", "2026-12-12T10:01:02.000Z"),
+      ].join("\n")
+    );
+    await buildRetain({ ...args, transcriptPath: resumed, lastAssistantMessage: "6." });
+
+    expect(retain).toHaveBeenCalledTimes(2);
+    const [content, , , , , options] = retain.mock.calls[1];
+    expect(options.updateMode).toBe("append");
+    expect(
+      content.split("\n").map((turn: string) => (JSON.parse(turn) as TransportTurn).content)
+    ).toEqual(["And 3 + 3?", "6."]);
+  });
+
   it("removes Desktop startup from the retained document, preserves conversation, then appends normally", async () => {
     const startup =
       "<recommended_plugins>Use available tools.</recommended_plugins>\n" +

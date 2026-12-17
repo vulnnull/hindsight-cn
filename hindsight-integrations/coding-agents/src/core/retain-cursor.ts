@@ -186,10 +186,31 @@ export const MAX_CURSOR_OPS = 8;
  * changed. Hashing the whole prefix costs O(prefix) per retain, far less than the replace it avoids
  * — the same bytes through a digest instead of over the network — and it streams, so nothing here
  * materializes a second copy of the transcript.
+ *
+ * Timestamps are left out: they can settle after we wrote the turn. A Stop hook that runs before the
+ * host flushed the final reply stamps that reply with its own clock (core/retain-hook.ts), and the
+ * next Stop reads the host's earlier time, which replaced the whole session over one turn whose
+ * text never changed (#7347).
  */
 export function fingerprintTurns(turns: TransportTurn[], count: number): string {
+  return hashTurns(turns, count, ({ role, content }) => [role, content]);
+}
+
+/** The fingerprint cursors carry from 0.9.1 and before, timestamps included. Still accepted, so an
+ *  upgrade does not replace every session in flight once.
+ *  ponytail: cursors live per session in the temp dir, so this only matters for sessions open across
+ *  the upgrade; drop it a release or two later (costs one replace for any session still that old). */
+function timestampedFingerprint(turns: TransportTurn[], count: number): string {
+  return hashTurns(turns, count, (turn) => turn);
+}
+
+function hashTurns(
+  turns: TransportTurn[],
+  count: number,
+  identity: (turn: TransportTurn) => unknown
+): string {
   const h = createHash("sha1").update(String(count));
-  for (let i = 0; i < count; i++) h.update("\n" + JSON.stringify(turns[i]));
+  for (let i = 0; i < count; i++) h.update("\n" + JSON.stringify(identity(turns[i])));
   return h.digest("hex");
 }
 
@@ -228,7 +249,9 @@ export function planRetain(
   const seen = cursor.paths ?? [];
   const newFile = Boolean(opts.path && seen.length && !seen.includes(opts.path));
   const continues =
-    cursor.turns <= turns.length && fingerprintTurns(turns, cursor.turns) === cursor.fingerprint;
+    cursor.turns <= turns.length &&
+    (fingerprintTurns(turns, cursor.turns) === cursor.fingerprint ||
+      timestampedFingerprint(turns, cursor.turns) === cursor.fingerprint);
   // Not a continuation of what we wrote — a shorter transcript, or a differing prefix — means the
   // file was rewritten (an edited or redacted turn, a truncated rollout), so replace.
   if (!continues) return newFile ? { mode: "append", fromTurn: 0 } : { mode: "replace" };

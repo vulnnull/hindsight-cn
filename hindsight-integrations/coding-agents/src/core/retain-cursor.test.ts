@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { TransportTurn } from "./chat";
 import {
@@ -33,6 +34,18 @@ describe("planRetain", () => {
   it("appends only the turns added since the last write", () => {
     const all = turns(5);
     expect(planRetain(all, cursorFor(all, 3), SUPPORTED)).toEqual({ mode: "append", fromTurn: 3 });
+  });
+
+  it("keeps appending to a session whose cursor an earlier version wrote", () => {
+    // Up to 0.9.1 the fingerprint covered the timestamps too. Replacing every session once after
+    // the upgrade would send each whole transcript to the model again.
+    const all = turns(5).map((t) => ({ ...t, timestamp: "2026-12-12T10:00:00.000Z" }));
+    const hash = createHash("sha1").update("3");
+    for (const t of all.slice(0, 3)) hash.update("\n" + JSON.stringify(t));
+    const cursor = { turns: 3, fingerprint: hash.digest("hex"), bank: BANK };
+    expect(planRetain(all, cursor, SUPPORTED)).toEqual({ mode: "append", fromTurn: 3 });
+    const edited = [{ ...all[0], content: "edited" }, ...all.slice(1)];
+    expect(planRetain(edited, cursor, SUPPORTED)).toEqual({ mode: "replace" });
   });
 
   it("replaces the whole document on the first write of a session", () => {
@@ -200,6 +213,22 @@ describe("fingerprintTurns", () => {
     expect(fingerprintTurns([...all, turn(99)], 3)).toBe(fingerprintTurns(all, 3));
     const edited = [turn(0), { role: "user", content: "edited" }, ...turns(3, 2)];
     expect(fingerprintTurns(edited, 3)).not.toBe(fingerprintTurns(all, 3));
+  });
+
+  it("ignores a turn's timestamp: the host may settle it after we wrote the turn (#7347)", () => {
+    const stamped = turns(3).map((t) => ({ ...t, timestamp: "2026-12-12T10:00:02.000Z" }));
+    const settled = turns(3).map((t) => ({ ...t, timestamp: "2026-12-12T10:00:00.000Z" }));
+    expect(fingerprintTurns(stamped, 3)).toBe(fingerprintTurns(settled, 3));
+  });
+
+  it("tells a role change from a content change", () => {
+    const user = [{ role: "user", content: "hi" }];
+    expect(fingerprintTurns(user, 1)).not.toBe(
+      fingerprintTurns([{ role: "assistant", content: "hi" }], 1)
+    );
+    expect(fingerprintTurns(user, 1)).not.toBe(
+      fingerprintTurns([{ role: "user", content: "hi!" }], 1)
+    );
   });
 
   it("distinguishes prefixes of different length", () => {
