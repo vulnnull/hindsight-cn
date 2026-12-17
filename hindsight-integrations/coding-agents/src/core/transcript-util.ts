@@ -102,6 +102,21 @@ export type KeptToolInput = string | { field: string; match?: string };
 // different rules in one process.
 let keptToolInputs = new Map<string, { field: string; match?: RegExp }>();
 
+// ponytail: module-level like keptToolInputs, set once per process by loadConfig — every save path
+// (core/chat.ts) filters through sendable(), so none needs the config passed in.
+let retainActions = true;
+
+export function setRetainActions(on: boolean): void {
+  retainActions = on;
+}
+
+/** The turns a save sends: all of them, or without the `role:"action"` tool lines when
+ *  `retainActions` is off (#7588). Only what is SENT is filtered — the cursor and the usage report
+ *  still count the transcript's own turns. */
+export function sendable<T extends { role: string }>(turns: T[]): T[] {
+  return retainActions ? turns : turns.filter((t) => t.role !== "action");
+}
+
 /** Rules are already validated by config normalization; the regex is compiled once here. */
 export function setKeptToolInputs(rules: Record<string, KeptToolInput>): void {
   keptToolInputs = new Map(

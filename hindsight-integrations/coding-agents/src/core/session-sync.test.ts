@@ -252,6 +252,16 @@ describe("syncSession", () => {
     expect(files).toHaveBeenCalledTimes(2);
   });
 
+  it("sends no tool calls or output with sendTools: false, but still the files they changed (#7588)", async () => {
+    const s = session();
+    const { client, appends } = server();
+    appendFileSync(s.transcript, prompt("u1", "Fix units.") + edit("u2", "t1"));
+    appendFileSync(s.transcript, reply("u3", "Done."));
+    await syncSession({ ...base(s, client), sendTools: false });
+    expect(appends[0].messages.map((m) => m.id)).toEqual(["u1:0", "u3:0"]);
+    expect(appends[0].state?.files).toEqual([{ path: "units.py", added: 1, removed: 0 }]);
+  });
+
   it("keeps a half-written last line for the next sync", async () => {
     const s = session();
     const { client, appends } = server();

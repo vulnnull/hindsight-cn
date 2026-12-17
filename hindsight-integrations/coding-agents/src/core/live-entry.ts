@@ -131,6 +131,8 @@ export async function syncHarnessSession(
     ...(ev.prompt ? { prompt: { text: ev.prompt } } : {}),
     turnEnd,
     ...(ev.reply ? { reply: ev.reply } : {}),
+    // The live session follows the tool calls, so "thoughts" keeps sending them.
+    sendTools: cfg.retainActions || isLive(cfg, harness),
   });
   return r.unsupported ? null : r;
 }

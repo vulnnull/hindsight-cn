@@ -231,6 +231,9 @@ export async function syncSession(args: {
    *  ends (Claude Code writes it after Stop runs), and it is the message that credits memory. */
   reply?: string;
   files?: (cwd: string) => FileChange[];
+  /** false = tool calls and their output are not sent (`retainActions`, #7588): the server would
+   *  save each call as an action line. The files they changed still go as `state`. */
+  sendTools?: boolean;
 }): Promise<SyncResult> {
   const none: SyncResult = { notes: [], unsupported: false };
   mkdirSync(args.dir, { recursive: true });
@@ -281,16 +284,21 @@ export async function syncSession(args: {
       }
     }
 
+    const sent =
+      args.sendTools === false
+        ? messages.filter((m) => m.role !== "tool" && !m.tool_calls?.length)
+        : messages;
+
     const notes: SessionThought[] = [];
     let checking = false;
     // At least one append, even with nothing new: it is also how notes written since are fetched.
     // The files and the turn end go with the last one, after every message they follow.
-    for (let i = 0; i === 0 || i < messages.length; i += BATCH) {
-      const last = i + BATCH >= messages.length;
+    for (let i = 0; i === 0 || i < sent.length; i += BATCH) {
+      const last = i + BATCH >= sent.length;
       const r = await args.client.appendSession(
         args.sessionId,
         {
-          messages: messages.slice(i, i + BATCH),
+          messages: sent.slice(i, i + BATCH),
           // The thought query goes with the session's first append; the server keeps it from then on.
           ...((last && filesState) || !state.opened
             ? {

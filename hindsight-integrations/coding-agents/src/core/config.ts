@@ -18,7 +18,7 @@ import { DEFAULT_SEED_LIMIT } from "./seed";
 import { isOptedIn, meetsGitRepoRequirement, pathSection } from "./bank";
 import { log } from "./log";
 import { parseSessionContext, type SessionContextRef } from "./session-context";
-import { type KeptToolInput, setKeptToolInputs } from "./transcript-util";
+import { type KeptToolInput, setKeptToolInputs, setRetainActions } from "./transcript-util";
 import { SESSION_HARNESSES } from "./session-events";
 import {
   DEFAULT_OBSERVATION_SCOPES,
@@ -129,6 +129,12 @@ export interface RawConfig {
    *  (Hermes, 2026-12-17). A server with sessions off answers 404 on the first sync, and the session
    *  is then written back per turn. `autoInject: "thoughts"` uses the sessions API whatever this says. */
   sessionsApi?: boolean;
+  /** false = leave tool calls (the `role:"action"` lines) out of every saved session: the Stop
+   *  write-back, its appends, the history import, and the sessions API's saves. What was said is kept;
+   *  a long Codex session was ~77% action lines (#7588). Default true. Process-wide, like
+   *  `keepToolInputs`: set it globally or under `harnesses.<name>`, not per bank. With
+   *  `autoInject: "thoughts"` tool calls still go to the session, which follows them. */
+  retainActions?: boolean;
   /** Codex only: don't write back a session whose rollout says another client started it, e.g.
    *  ["Claude Code"] for jobs Claude Code's Codex plugin delegates — the parent session already
    *  holds the brief and the result (#5507). Matched against each rollout's own
@@ -432,6 +438,7 @@ export interface Config {
   disabled: boolean;
   retainSessions: boolean;
   sessionsApi: boolean;
+  retainActions: boolean;
   skipOriginators: string[];
   maxParallelRetains: number;
   reflectTimeoutMs: number;
@@ -850,6 +857,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     disabled: raw.disabled ?? false,
     retainSessions: raw.retainSessions ?? true, // write sessions back by default, every harness
     sessionsApi: raw.sessionsApi ?? true,
+    retainActions: raw.retainActions !== false,
     manageBankConfig: raw.manageBankConfig ?? true,
     retainExtractionMode: RETAIN_EXTRACTION_MODES.includes(raw.retainExtractionMode!)
       ? raw.retainExtractionMode!
@@ -1043,6 +1051,7 @@ const ENV_KEYS = {
   disabled: "HINDSIGHT_DISABLED",
   retainSessions: "HINDSIGHT_RETAIN_SESSIONS",
   sessionsApi: "HINDSIGHT_SESSIONS_API",
+  retainActions: "HINDSIGHT_RETAIN_ACTIONS",
   maxParallelRetains: "HINDSIGHT_MAX_PARALLEL_RETAINS",
   reflectTimeoutMs: "HINDSIGHT_REFLECT_TIMEOUT_MS",
   reflectToolTimeoutMs: "HINDSIGHT_REFLECT_TOOL_TIMEOUT_MS",
@@ -1093,6 +1102,7 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "retainSessions",
   "showHookNotices",
   "sessionsApi",
+  "retainActions",
   "autoReflect",
   "autoSeed",
   "codebaseSurvey",
@@ -1164,6 +1174,7 @@ export function loadConfig(opts: LoadOptions | string = {}): Config {
   if (!raw.harness && o.harness) raw.harness = o.harness;
   const cfg = resolveConfig(raw);
   setKeptToolInputs(cfg.keepToolInputs);
+  setRetainActions(cfg.retainActions);
   return cfg;
 }
 
@@ -1214,6 +1225,7 @@ const BANK_OVERRIDE_EXCLUDED = [
   // Applied once per process, before any bank is resolved (core/transcript-util.ts): a per-bank
   // rule could never take effect, so strip it rather than let it read as effective.
   "keepToolInputs",
+  "retainActions",
 ] as const;
 
 /**

@@ -10,7 +10,7 @@ import {
   usesSessionsApi,
 } from "./config";
 import { log } from "./log";
-import { toolTurn } from "./transcript-util";
+import { sendable, toolTurn } from "./transcript-util";
 
 let root: string;
 let globalCfg: string;
@@ -474,6 +474,23 @@ describe("environment fallback", () => {
     expect(applyBankConfig(cfg, "b").cfg.keepToolInputs).toEqual({ reply: "text" });
     loadConfig({ path: globalCfg, harness: "codex" }); // a harness with no rules turns them off
     expect(toolTurn("reply", { text: "hi" }).role).toBe("action");
+  });
+
+  it("retainActions: on by default; loading the file sets it per harness, never per bank (#7588)", () => {
+    const turns = [
+      { role: "user", content: "hi" },
+      { role: "action", content: "Bash ls" },
+    ];
+    writeJson(globalCfg, {
+      harnesses: { codex: { retainActions: false } },
+      banks: { b: { retainActions: true } },
+    });
+    const cfg = loadConfig({ path: globalCfg, harness: "codex" });
+    expect(sendable(turns)).toEqual([turns[0]]);
+    expect(applyBankConfig(cfg, "b").cfg.retainActions).toBe(false);
+    expect(loadConfig({ path: globalCfg, harness: "claude-code" }).retainActions).toBe(true);
+    expect(sendable(turns)).toEqual(turns);
+    expect(readEnvConfig({ HINDSIGHT_RETAIN_ACTIONS: "false" }).retainActions).toBe(false);
   });
 
   it("keepToolInputs: none by default; each bad rule is dropped on its own", () => {
