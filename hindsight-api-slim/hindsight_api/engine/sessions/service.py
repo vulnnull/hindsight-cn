@@ -52,7 +52,7 @@ from pydantic import BaseModel, TypeAdapter
 from ...config import get_config
 from ...extensions import BankReadOperation, BankWriteOperation
 from ...worker.exceptions import DeferOperation
-from ..db_utils import acquire_with_retry
+from ..db_utils import acquire_with_retry, escape_like
 from ..llm_wrapper import sanitize_value
 from ..schema import fq_table
 from . import watch as W
@@ -1680,9 +1680,8 @@ class SessionService:
         args: list[Any] = [bank_id]
         if q:
             # % and _ in the text are matched as themselves, not as wildcards.
-            escaped = q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            args.append(f"%{escaped}%")
-            where += f" AND (LOWER(session_id) LIKE ${len(args)} ESCAPE '\\'"
+            args.append(f"%{escape_like(q.lower())}%")
+            where += f" AND (LOWER(session_id) LIKE ${len(args)} ESCAPE '!'"
             # "#123" (or "123") also finds the session that got note 123: a note the agent showed
             # the user leads back to its conversation.
             if number := NOTE_SEARCH_RE.fullmatch(q.strip()):

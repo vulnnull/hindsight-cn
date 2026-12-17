@@ -28,7 +28,7 @@ from .._vector_index import (
 )
 from ..config import HindsightConfig, StaticConfigProxy, get_config
 from ..engine.db.ops_postgresql import create_index_without_queueing, pg_search_vector_expr
-from ..engine.db_utils import acquire_with_retry
+from ..engine.db_utils import acquire_with_retry, escape_like
 from ..engine.retain import timing as _timing
 from ..engine.schema import fq_table
 from ..engine.search.tags import TagGroup, TagsMatch, build_tag_groups_where_clause, build_tags_where_clause
@@ -724,8 +724,9 @@ class PostgresKnowledgeStore(KnowledgeStore):
         params: list[Any] = [bank_id]
         where = "bank_id = $1"
         if query:
-            params.append(f"%{query}%")
-            where += f" AND (document_id ILIKE ${len(params)} OR filename ILIKE ${len(params)})"  # fmt: skip
+            params.append(f"%{escape_like(query)}%")
+            like = f"ILIKE ${len(params)} ESCAPE '!'"
+            where += f" AND (document_id {like} OR filename {like})"
         if status:
             params.append(status)
             where += f" AND status = ${len(params)}"
@@ -1371,9 +1372,9 @@ class PostgresKnowledgeStore(KnowledgeStore):
 
     async def list_tags(self, bank_id: str, *, pattern: str | None, limit: int, offset: int) -> TagPage:
         # The same anchored ILIKE as memory-bank tag listing (engine/memories/pg/reads.py list_tags).
-        like = pattern.replace("*", "%") if pattern else None
+        like = escape_like(pattern).replace("*", "%") if pattern else None
         tags = f"SELECT unnest(tags) AS tag FROM {fq_table('kb_documents')} WHERE bank_id = $1"
-        match = "($2::text IS NULL OR tag ILIKE $2)"
+        match = "($2::text IS NULL OR tag ILIKE $2 ESCAPE '!')"
         async with acquire_with_retry(await self._pool()) as conn:
             total = await conn.fetchval(f"SELECT COUNT(DISTINCT tag) FROM ({tags}) t WHERE {match}", bank_id, like)
             rows = await conn.fetch(

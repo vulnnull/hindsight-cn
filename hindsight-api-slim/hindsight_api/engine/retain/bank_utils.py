@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from ..._vector_index import index_using_clause, per_bank_indexes_are_eager, uses_per_bank_vector_indexes
 from ...config import get_config
 from ...schema_context import get_current_schema
-from ..db_utils import acquire_with_retry, retry_with_backoff
+from ..db_utils import acquire_with_retry, escape_like, retry_with_backoff
 from ..response_models import DispositionTraits, id_problem
 from ..schema import fq_table
 
@@ -630,11 +630,13 @@ async def list_banks(pool, *, search_query: str | None = None) -> list:
         # the bank it reaches. Mid-migration that is the only id someone may know:
         # without this, the new id is live in the API but invisible in the picker.
         where_clause = (
-            "WHERE b.kind = 'memory' AND (UPPER(b.bank_id) LIKE UPPER($1) OR UPPER(COALESCE(b.name, '')) LIKE UPPER($2) "
+            "WHERE b.kind = 'memory' AND (UPPER(b.bank_id) LIKE UPPER($1) ESCAPE '!' "
+            "OR UPPER(COALESCE(b.name, '')) LIKE UPPER($2) ESCAPE '!' "
             f"OR EXISTS (SELECT 1 FROM {fq_table('bank_aliases')} a "
-            "WHERE a.bank_id = b.bank_id AND UPPER(a.alias) LIKE UPPER($3)))"
+            "WHERE a.bank_id = b.bank_id AND UPPER(a.alias) LIKE UPPER($3) ESCAPE '!'))"
         )
-        params = [f"%{search_query}%", f"%{search_query}%", f"%{search_query}%"]
+        like = f"%{escape_like(search_query)}%"
+        params = [like, like, like]
 
     from ..memories import sql_memories
 
@@ -656,8 +658,8 @@ async def list_banks(pool, *, search_query: str | None = None) -> list:
         if search_query:
             for alias_row in await conn.fetch(
                 f"SELECT bank_id, alias FROM {fq_table('bank_aliases')} "
-                "WHERE UPPER(alias) LIKE UPPER($1) ORDER BY alias",
-                f"%{search_query}%",
+                "WHERE UPPER(alias) LIKE UPPER($1) ESCAPE '!' ORDER BY alias",
+                f"%{escape_like(search_query)}%",
             ):
                 matched_aliases.setdefault(alias_row["bank_id"], []).append(alias_row["alias"])
 

@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from ...db_utils import escape_like
 from ...search.tags import (
     TagGroup,
     TagsMatch,
@@ -348,9 +349,9 @@ async def list_tags(
     params: list[Any] = [bank_id]
     pattern_clause = ""
     if pattern:
-        # '*' is the wildcard, matched case-insensitively — same anchored ILIKE semantics as before.
-        params.append(pattern.replace("*", "%"))
-        pattern_clause = f"AND {tag_col} ILIKE $2"
+        # '*' is the only wildcard, matched case-insensitively; '%' and '_' match themselves.
+        params.append(escape_like(pattern).replace("*", "%"))
+        pattern_clause = f"AND {tag_col} ILIKE $2 ESCAPE '!'"
     # A caller's forced tag scope: only memories it admits contribute tags or counts.
     groups = build_tag_groups_where_clause(tag_groups, len(params) + 1, table_alias=bank_prefix)
     params.extend(groups.params)

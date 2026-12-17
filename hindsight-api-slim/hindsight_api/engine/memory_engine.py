@@ -2027,7 +2027,7 @@ def _check_directive_priority(priority: int) -> None:
 #: timestamp — the two must not compare equal or a reconcile would skip a genuinely missing entry.
 _MISSING_FROM_INDEX = object()
 
-from .db_utils import acquire_with_retry, retry_with_backoff, use_or_acquire
+from .db_utils import acquire_with_retry, escape_like, retry_with_backoff, use_or_acquire
 from .storage import bank_storage_prefix
 
 
@@ -18205,8 +18205,8 @@ class MemoryEngine(MemoryEngineInterface):
             pattern_clause = ""
             params: list[Any] = [bank_id]
             if pattern:
-                sql_pattern = pattern.replace("*", "%")
-                pattern_clause = "AND tag ILIKE $2"
+                sql_pattern = escape_like(pattern).replace("*", "%")
+                pattern_clause = "AND tag ILIKE $2 ESCAPE '!'"
                 params.append(sql_pattern)
 
             # Get backend-specific SQL fragments for tag listing

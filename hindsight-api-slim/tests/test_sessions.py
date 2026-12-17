@@ -884,6 +884,23 @@ async def test_sessions_are_bank_scoped_and_listed_newest_first(memory, request_
     assert (await s.get(b, "same", request_context=request_context)).message_count == 2
 
 
+async def test_session_search_treats_like_wildcards_as_text(memory, request_context):
+    """ "%", "_" and "!" in q match themselves: "%" is not every session, "_" is not any char."""
+    bank, s = _bank(), memory.sessions
+    for session_id in ("my_chat", "my!chat", "myxchat"):
+        await s.append(
+            bank, session_id, _req({"id": "1", "role": "user", "text": "hi"}), request_context=request_context
+        )
+
+    async def found(q: str) -> list[str]:
+        return sorted(x.session_id for x in (await s.list(bank, q=q, request_context=request_context)).items)
+
+    assert await found("%") == []
+    assert await found("y_c") == ["my_chat"]
+    assert await found("y!c") == ["my!chat"]
+    assert await found("chat") == ["my!chat", "my_chat", "myxchat"]
+
+
 async def test_http_routes(api_client):
     bank = _bank()
     r = await api_client.post(

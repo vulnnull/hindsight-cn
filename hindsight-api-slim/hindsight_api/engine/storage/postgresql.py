@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel
 
-from ..db_utils import acquire_with_retry
+from ..db_utils import acquire_with_retry, escape_like
 from ..schema import fq_table_explicit as fq_table
 from .base import FileStorage
 
@@ -327,7 +327,7 @@ class PostgreSQLFileStorage(FileStorage):
         """Delete every file under ``prefix`` in PostgreSQL."""
         pool = self._pool_getter()
         # Escape LIKE's wildcards: keys carry percent-encoded segments.
-        pattern = prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        pattern = escape_like(prefix) + "%"
         async with acquire_with_retry(pool) as conn:
             result = await conn.execute(
                 f"DELETE FROM {fq_table('file_storage', self._schema)} WHERE storage_key LIKE $1 ESCAPE '!'",
