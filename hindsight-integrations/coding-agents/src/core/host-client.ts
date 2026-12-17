@@ -45,7 +45,10 @@ export function resolveHostConfig(
   const resolved = applyBankConfig(cfg0, bankId, directory);
   // The repository the bank is ABOUT, for page scoping — the same rule as deepen.ts: only a bank
   // that is this repo's, not one a `banks.<id>.bank` rename points several repos at (#4490).
-  const project = resolved.bankId === bankId ? bankProjectName(resolved.cfg, directory) : undefined;
+  const project =
+    resolved.bankId === bankId
+      ? bankProjectName(resolved.cfg, directory, undefined, harness)
+      : undefined;
   return { ...resolved, project };
 }
 

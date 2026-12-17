@@ -930,7 +930,7 @@ The pages and the tool guide are written for a code repository. Two settings cha
 or per bank under `banks.<id>`:
 
 - `pageScope` — every page question ends with a sentence saying what the page is about. On a bank
-  reached through `mapPathToBank`, that sentence asks the page to leave out facts about the tools and
+  reached through `mapPathToBank` or a `banks.<id>.bank` rename, that sentence asks the page to leave out facts about the tools and
   services the projects use. If those tools are your bank's subject, replace the sentence or drop it
   with `""`. Pages already seeded are rewritten on the next session.
 - `toolGuideMoments` — the moments the agent is told to search memory first. Replace them with your

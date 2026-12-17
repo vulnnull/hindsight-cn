@@ -570,7 +570,8 @@ export async function runSessionStartHook(
       // pages whenever deepen does not run (#6932); without a project it wrote the shared-bank
       // scope sentence, deepen wrote this repo's back, and every flip re-queued a refresh of every
       // page (#7051).
-      project: resolved.bankId === derived ? bankProjectName(cfg, cwd, sessionRoot) : undefined,
+      project:
+        resolved.bankId === derived ? bankProjectName(cfg, cwd, sessionRoot, harness) : undefined,
       maxParallelRetains: cfg.maxParallelRetains,
       observationScopes: cfg.observationScopes,
       // Seeds the pages itself when deepen does not run (no git history, gitIngest "none"), so

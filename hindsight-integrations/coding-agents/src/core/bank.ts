@@ -43,6 +43,7 @@ export interface BankConfig {
   resolveWorktrees?: boolean; // default true: worktrees share the main repo's bank
   optInOnly?: boolean; // memory runs ONLY where opted in (see isOptedIn)
   optInPaths?: string[]; // directories opted in, matched as prefixes
+  banks?: Record<string, { bank?: string }>; // only the `bank` rename is read here
 }
 
 const DEFAULT_BANK_NAME = "coding";
@@ -342,9 +343,10 @@ export function deriveBankId(
  * a static `bankId`, a `mapPathToBank` destination, a template keyed on `{channel}` — can collect
  * several repositories, and naming one of them after whichever session happened to run last is how
  * the seeded pages ended up flipping their scope sentence between repos on every session
- * start (#4146). Callers write this into per-BANK state, so it may only be answered when the bank
- * and the repository are the same unit; `undefined` means "this bank is not one repo's" and leaves
- * the caller to name it some other way.
+ * start (#4146). The same holds for a bank one repo derives natively while another directory is
+ * mapped or renamed onto it (#7058). Callers write this into per-BANK state, so it may only be
+ * answered when the bank and the repository are the same unit; `undefined` means "this bank is not
+ * one repo's" and leaves the caller to name it some other way.
  *
  * Deliberately failure-tolerant where `deriveBankId` refuses to guess: a probe that cannot name the
  * repository yields `undefined` rather than throwing, because the strict rule protects bank
@@ -353,7 +355,8 @@ export function deriveBankId(
 export function bankProjectName(
   config: BankConfig,
   directory: string,
-  sessionRoot?: string
+  sessionRoot?: string,
+  harness = "coding"
 ): string | undefined {
   if (mappedBank(config, directory, sessionRoot)) return undefined;
 
@@ -368,11 +371,37 @@ export function bankProjectName(
   try {
     // The IDENTICAL call `deriveBankId` makes for the placeholder, `resolveWorktrees` and
     // `sessionRoot` included — a second, subtly different derivation is the bug being fixed.
-    return gitProjectName(directory, config.resolveWorktrees ?? true, sessionRoot);
+    const name = gitProjectName(directory, config.resolveWorktrees ?? true, sessionRoot);
+    // A bank other directories are ALSO sent to is shared even when this one reaches it natively:
+    // answering here would make the native repo write its own scope sentence and the mapped one the
+    // shared sentence, re-queueing every page on each switch between them (#7058). Only consulted
+    // when some redirect exists, so a bank nothing points at keeps its sentence.
+    const shared = redirectedBankIds(config);
+    if (shared.size && shared.has(deriveBankId(config, directory, harness, sessionRoot)))
+      return undefined;
+    return name;
   } catch (error) {
     if (error instanceof BankResolutionError) return undefined;
     throw error;
   }
+}
+
+/** Every bank id something else is sent to: `mapPathToBank` destinations (after the single-hop
+ *  `banks.<id>.bank` rename `applyBankConfig` gives them) and every rename destination. */
+function redirectedBankIds(config: BankConfig): Set<string> {
+  const banks = config.banks ?? {};
+  const renameOf = (id: string): string | undefined => {
+    const to = banks[id]?.bank;
+    return typeof to === "string" && to && to !== id ? to : undefined;
+  };
+  const ids = new Set<string>();
+  for (const target of Object.values(config.mapPathToBank ?? {}))
+    ids.add(renameOf(target) ?? target);
+  for (const id of Object.keys(banks)) {
+    const to = renameOf(id);
+    if (to) ids.add(to);
+  }
+  return ids;
 }
 
 /**

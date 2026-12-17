@@ -75,7 +75,8 @@ const HARNESS = arg("harness") ?? cfg0.harness;
 // The repository name the seeded pages are scoped to — see the `project` option below.
 // `resolved0.bankId !== BANK` means a `banks.<id>.bank` rename redirected this run, and several
 // repos may be renamed onto one destination, so the repo cannot claim to name it.
-const PAGE_PROJECT = REPO && resolved0.bankId === BANK ? bankProjectName(cfg, REPO) : undefined;
+const PAGE_PROJECT =
+  REPO && resolved0.bankId === BANK ? bankProjectName(cfg, REPO, undefined, HARNESS) : undefined;
 const API_URL = arg("api-url") ?? cfg.apiUrl;
 const API_TOKEN = arg("api-token") ?? cfg.apiToken;
 const CONV = arg("conversations");
