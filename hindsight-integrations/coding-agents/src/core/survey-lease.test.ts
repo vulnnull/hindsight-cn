@@ -1,3 +1,4 @@
+import { spawn as realSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,7 +122,7 @@ describe("superviseSurvey", () => {
     const { child, spawn } = fakeAgent();
     const run = superviseSurvey({ lease, bin: "/bin/agent", args: ["-p", "x"] }, spawn);
     expect(spawn).toHaveBeenCalledWith("/bin/agent", ["-p", "x"], {
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
     });
     child.emit("exit", 0);
@@ -212,5 +213,45 @@ describe("superviseSurvey", () => {
     await run.done;
     expect(child.kill).toHaveBeenCalled();
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  // A failed survey used to log only "exited with code 1": the stderr that said why was ignored
+  // (#7155). Real processes here, since the point is how the pipe behaves.
+  it("logs the tail of a failed agent's stderr", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    try {
+      const script = `process.stderr.write("x".repeat(600) + "Not inside a trusted directory"); process.exit(1)`;
+      await superviseSurvey(
+        { lease: acquireLease(root, "k")!, bin: process.execPath, args: ["-e", script] },
+        realSpawn
+      ).done;
+      const [, msg] = warn.mock.calls[0];
+      expect(msg).toMatch(/exited with code 1: x+Not inside a trusted directory$/);
+      expect(msg.length).toBeLessThan(`${process.execPath} exited with code 1: `.length + 501);
+      expect(readdirSync(root)).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not wait on a grandchild that still holds the agent's stderr", async () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    // The agent leaves behind a child (as Codex leaves MCP servers) that inherits its stderr.
+    const script =
+      `const c = require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], ` +
+      `{ stdio: ["ignore", "ignore", "inherit"], detached: true }); console.error("pid:" + c.pid); process.exit(1)`;
+    const start = Date.now();
+    try {
+      await superviseSurvey(
+        { lease: acquireLease(root, "k")!, bin: process.execPath, args: ["-e", script] },
+        realSpawn
+      ).done;
+      expect(Date.now() - start).toBeLessThan(10_000);
+      expect(readdirSync(root)).toEqual([]);
+    } finally {
+      const pid = /pid:(\d+)/.exec(String(warn.mock.calls[0]?.[1]))?.[1];
+      if (pid) process.kill(Number(pid));
+      warn.mockRestore();
+    }
   });
 });

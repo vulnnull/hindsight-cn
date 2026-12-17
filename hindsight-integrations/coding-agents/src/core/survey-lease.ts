@@ -34,6 +34,10 @@ import {
 import { join } from "node:path";
 import { describeError, log } from "./log";
 
+/** How much of a failed survey agent's stderr reaches plugin.log. */
+const STDERR_TAIL_CHARS = 500;
+/** How long a failed agent's stderr may take to drain after it exits. */
+const STDERR_DRAIN_MS = 1_000;
 /** How often the supervisor refreshes its lease. */
 export const LEASE_HEARTBEAT_MS = 5_000;
 /** A lease not refreshed for this long belongs to a dead holder. Six missed heartbeats: generous
@@ -171,8 +175,16 @@ export function superviseSurvey(
     // The hook took the lease moments ago; if it is already gone, someone else is surveying.
     if (!heartbeatLease(spec.lease)) return resolve();
     let child: ChildProcess;
+    // The tail of the agent's stderr, logged when it fails: with stderr ignored, a failing survey
+    // left only "exited with code 1" in plugin.log and no way to tell why (#7155). The pipe runs
+    // between this detached supervisor and the agent only — the hook that spawned the supervisor
+    // holds no end of it, so it can't keep SessionStart waiting.
+    let stderrTail = "";
     try {
-      child = spawnFn(spec.bin, spec.args, { stdio: "ignore", windowsHide: true });
+      child = spawnFn(spec.bin, spec.args, {
+        stdio: ["ignore", "ignore", "pipe"],
+        windowsHide: true,
+      });
     } catch (e) {
       log.warn("survey", `${spec.bin} failed to launch: ${describeError(e)}`);
       releaseLease(spec.lease);
@@ -183,6 +195,9 @@ export function superviseSurvey(
       if (finished) return;
       finished = true;
       clearInterval(timer);
+      // The agent's own children (MCP servers) inherit this pipe and may outlive it; stop reading
+      // so they can't keep the supervisor — and with it the lease — alive.
+      child.stderr?.destroy();
       if (release) releaseLease(spec.lease);
       resolve();
     };
@@ -191,16 +206,33 @@ export function superviseSurvey(
       child.kill(); // the lease now belongs to another survey
       finish(false);
     }, spec.heartbeatMs ?? LEASE_HEARTBEAT_MS);
-    // The agent's output is ignored, so these lines are the only trace of a survey that never ran
-    // (#5710): an ENOENT here, or a config error that exits within a second.
+    // These lines are the only trace of a survey that never ran (#5710): an ENOENT here, or a
+    // config error that exits within a second — with the tail of its stderr.
     child.on("error", (e) => {
       log.warn("survey", `${spec.bin} failed to launch: ${describeError(e)}`);
       finish(true);
     });
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (d: string) => {
+      stderrTail = (stderrTail + d).slice(-STDERR_TAIL_CHARS);
+    });
     child.once("exit", (code, signal) => {
-      if (code !== 0 && !finished)
-        log.warn("survey", `${spec.bin} exited with ${code === null ? signal : `code ${code}`}`);
-      finish(true);
+      if (code === 0 || finished) return finish(true);
+      const report = () => {
+        if (finished) return;
+        const tail = stderrTail.trim();
+        log.warn(
+          "survey",
+          `${spec.bin} exited with ${code === null ? signal : `code ${code}`}` +
+            (tail ? `: ${tail}` : "")
+        );
+        finish(true);
+      };
+      // 'exit' can arrive before the last of stderr is read. Wait for the stream's end, but not
+      // for long: a grandchild still holding the pipe would otherwise keep it open indefinitely.
+      if (!child.stderr || child.stderr.readableEnded) return report();
+      child.stderr.once("end", report);
+      setTimeout(report, STDERR_DRAIN_MS).unref();
     });
     stop = () => {
       child.kill();

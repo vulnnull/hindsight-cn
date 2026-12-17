@@ -1341,7 +1341,11 @@ far per-commit deepening has got, the codebase survey's state (`surveyBaseline` 
 survey started from, `surveyDocs` counts the findings documents that have landed, 0–4 — a baseline
 with no findings retries automatically, at most three times per commit), and the extraction
 operations still in flight. A survey that was skipped (no survey for this agent, or its CLI not
-found), failed to launch or exited with an error leaves one `[survey]` line in the plugin log.
+found), failed to launch or exited with an error leaves one `[survey]` line in the plugin log; an
+error exit carries the last 500 characters of the CLI's stderr. If the survey keeps failing, or
+SessionStart stalls until its timeout while it starts (reported with desktop-hosted Codex on
+Windows), set `"codebaseSurvey": false` — git ingest, page injection and session write-back keep
+working without it.
 
 ### Resetting a repo's memory
 

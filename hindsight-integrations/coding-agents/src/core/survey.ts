@@ -284,10 +284,16 @@ function buildSurveyPlan(
       // self-contained (doesn't require the user's config.toml to already have hindsight). Model is
       // left to Codex's configured default — Codex model ids differ from Claude's, and the read-only
       // sandbox + the bounded prompt are the cost/safety controls (Codex has no per-run budget flag).
+      // `surveyModel` is NOT passed as `-m`: it defaults to "haiku", and a global value is a Claude
+      // model id, so forwarding it would fail every Codex survey that works today (#7155).
+      // `--skip-git-repo-check`: without it `codex exec` exits 1 in a directory Codex hasn't been
+      // told to trust ("Not inside a trusted directory"), and the survey never runs (#7155). The
+      // read-only sandbox, not the trust check, is what bounds what the survey can do.
       return {
         bin,
         args: [
           "exec",
+          "--skip-git-repo-check",
           "--sandbox",
           "read-only",
           "-c",
