@@ -156,3 +156,58 @@ async def test_real_model_reads_a_short_name_as_the_same_person():
             + " 'Marta' in the last fact is Marta Ruiz, Lumen's VP of Engineering."
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_real_model_keeps_an_older_repeat_out_of_the_earlier_states() -> None:
+    # Both observations were stated after both facts. The one the older fact repeats must not gain
+    # that fact as an earlier state; the one it contradicts must (#7302).
+    now = datetime.now(timezone.utc)
+    same, different = str(uuid.uuid4()), str(uuid.uuid4())
+    observations = {
+        same: "The team standup is at 9:30 every weekday.",
+        different: "The user's favorite framework is Svelte.",
+    }
+    pool = [
+        MemoryFact(id=oid, text=t, fact_type="observation", mentioned_at=now.isoformat())
+        for oid, t in observations.items()
+    ]
+    stated = now - timedelta(days=30)
+    repeat = {"id": uuid.uuid4(), "text": "The team's standup happens at 9:30 each weekday.", "mentioned_at": stated}
+    older = {"id": uuid.uuid4(), "text": "The user's favorite framework is React.", "mentioned_at": stated}
+
+    result = await _consolidate_batch_with_llm(
+        llm_config=LLMConfig.from_env(),
+        memories=[{**repeat, "tags": []}, {**older, "tags": []}],
+        union_observations=pool,
+        union_source_facts={},
+        config=_get_raw_config(),
+        closest={str(repeat["id"]): [same], str(older["id"]): [different]},
+    )
+
+    assert result.failed is False, "the consolidation batch call failed outright"
+    touched = {u.observation_id for u in result.updates}
+    writes = "\n".join(
+        [f"- CREATE: {c.text}" for c in result.creates]
+        + [f"- UPDATE of '{observations[u.observation_id]}' -> '{u.text}'" for u in result.updates]
+        + [f"- UNCHANGED: '{text}'" for oid, text in observations.items() if oid not in touched]
+    )
+    await assert_meets_criteria(
+        response=writes,
+        criteria=(
+            "1. The standup observation still says 9:30 every weekday, with no earlier, dated state added "
+            "to it (a bracket like '(YYYY-MM-DD HH:MM: ...)') and nothing saying the time changed. "
+            "2. The favorite-framework observation still says Svelte is the favorite, and records React "
+            "as an earlier state (a dated bracket after the text). "
+            "3. No CREATE presents React as the user's current favorite framework."
+        ),
+        context=(
+            "Existing observations, stated today: "
+            + "; ".join(observations.values())
+            + ". New facts, stated 30 days ago: "
+            + repeat["text"]
+            + " "
+            + older["text"]
+            + " The code appends an older fact that changes an observation as a dated bracket after its text."
+        ),
+    )

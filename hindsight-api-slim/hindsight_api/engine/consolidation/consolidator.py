@@ -1043,21 +1043,21 @@ class _FactBatchResponse(BaseModel):
         pool_text: dict[str, str],
         earlier_states: dict[str, str],
         stated_after: Callable[[str, str], bool],
-        marked: Callable[[str, str], bool],
     ) -> _ConsolidationBatchResponse:
         """The writes this answer stands for.
 
+        The model judges what a fact says against an observation; the code judges when.
         ``stated_after(fact_id, observation_id)``: the observation was stated after the fact — the
-        code compares the times, gemma-4 got them wrong both ways. ``marked``: the prompt told the
-        model so (``(stated after this fact)`` or ``newer_than_input_facts``). A marked change adds
-        the fact to the observation as its earlier state, in brackets after the current text, most
-        recent first and at most :data:`_MAX_EARLIER_STATES` of them, and the fact creates nothing — its ``new`` would restate that earlier state as
-        current. The code writes that note, not the model: asked for it, gemini-3.1-flash-lite
-        wrote an older rule as the removal of the newer one ("until it was removed"), or repeated
-        the whole observation. An unmarked change was written as if the fact were newer: the
-        observation keeps its text and only cites the fact. ``earlier_states`` holds the batch's
-        facts as such notes (their date and sentence, no words of ours: the observation keeps its
-        own language), in the order they were listed.
+        code compares the times, gemma-4 got them wrong both ways. The prompt does not tell the
+        model: told, gemma-4 filed an older fact that said the same as a later observation as its
+        earlier state (#7302). A change or end of an observation stated after the fact adds the
+        fact to the observation as its earlier state, in brackets after the current text, most
+        recent first and at most :data:`_MAX_EARLIER_STATES` of them, and the fact creates
+        nothing — its ``new`` would restate that earlier state as current. The code writes that
+        note, not the model: asked for it, gemini-3.1-flash-lite wrote an older rule as the removal
+        of the newer one ("until it was removed"), or repeated the whole observation.
+        ``earlier_states`` holds the batch's facts as such notes (their date and sentence, no words
+        of ours: the observation keeps its own language), in the order they were listed.
         """
         fact_ids = list(earlier_states)
         notes: dict[str, list[str]] = {}
@@ -1109,7 +1109,7 @@ class _FactBatchResponse(BaseModel):
                 earlier = updates.get(oid)
                 base = earlier.text if earlier is not None else current
                 later = stated_after(f.fact_id, oid)
-                if change.effect == "repeats" or (later and not marked(f.fact_id, oid)):
+                if change.effect == "repeats":
                     text = base
                 elif later:
                     history = True
@@ -3993,16 +3993,9 @@ async def _find_related_observations(
 def _build_observations_for_llm(
     observations: "list[MemoryFact]",
     source_facts: "dict[str, MemoryFact]",
-    newest_input_fact: "datetime | None" = None,
     tz: tzinfo = timezone.utc,
 ) -> list[dict[str, Any]]:
-    """Serialize MemoryFact observations into dicts for the consolidation LLM prompt.
-
-    An observation stated after every input fact gets ``newer_than_input_facts: true``: the batch
-    is then older news for it, and the prompt's TIME section says it keeps its current value. The
-    model is told the comparison instead of making it: gemini-3.1-flash-lite read 09:48 as later than
-    10:48, or let a fact worded "was updated" win over the times it had just compared (#5938).
-    """
+    """Serialize MemoryFact observations into dicts for the consolidation LLM prompt."""
     obs_list = []
     for obs in observations:
         # Rows written before #4799 may repeat an id thousands of times; show each source once.
@@ -4015,9 +4008,6 @@ def _build_observations_for_llm(
         for key in ("occurred_start", "occurred_end", "mentioned_at"):
             if shown := _prompt_time(getattr(obs, key), tz):
                 obs_data[key] = shown
-        said = _stated_at(obs.mentioned_at)
-        if newest_input_fact and said and said > newest_input_fact:
-            obs_data["newer_than_input_facts"] = True
         source_memories = []
         for sid in unique_ids:
             sf = source_facts.get(sid)
@@ -4178,7 +4168,6 @@ async def _consolidate_batch_with_llm(
     ordered = sorted(memories, key=lambda m: fact_time[str(m["id"])] or datetime.min.replace(tzinfo=timezone.utc))
     obs_said = {str(o.id): _stated_at(o.mentioned_at) for o in union_observations}
     fact_said = {str(m["id"]): _stated_at(m.get("mentioned_at")) for m in memories}
-    newest_fact = max((t for t in fact_said.values() if t), default=None)
     # The prompt names facts F1.. and observations O1..: the answer quotes an id in every entry,
     # and a uuid is ~20 tokens against 2. Mapped back right after the call.
     alias = {str(m["id"]): f"F{i}" for i, m in enumerate(ordered, 1)}
@@ -4190,9 +4179,6 @@ async def _consolidate_batch_with_llm(
 
     def stated_after(fid: str, oid: str) -> bool:
         return bool((ft := fact_said.get(fid)) and (ot := obs_said.get(oid)) and ot > ft)
-
-    def newer_than_every_fact(oid: str) -> bool:
-        return bool(newest_fact and (ot := obs_said.get(oid)) and ot > newest_fact)
 
     def blank_corrections(answer: _FactBatchResponse) -> list[str]:
         """A fact not older than an observation it changes or ends, with no new ``text`` (#6957).
@@ -4214,7 +4200,7 @@ async def _consolidate_batch_with_llm(
         ]
 
     if union_observations:
-        obs_list = _build_observations_for_llm(union_observations, union_source_facts, newest_fact, tz)
+        obs_list = _build_observations_for_llm(union_observations, union_source_facts, tz)
         for o in obs_list:
             o["id"] = _short(str(o["id"]))
         # One observation per line, no indentation: the pool is nearly all of a batch's
@@ -4236,12 +4222,7 @@ async def _consolidate_batch_with_llm(
         # gemma-4 updated the first one about the right service — its port — with a change of
         # owner, and left "owned by team Atlas" standing; it does not search, it scans.
         if ids := (closest or {}).get(str(m["id"])):
-            # The time comparison per pair, done here: gemma-4 compares dates badly.
-            ids = [
-                f"{_short(oid)} (stated after this fact)" if stated_after(str(m["id"]), oid) else _short(oid)
-                for oid in ids
-            ]
-            text += f"\n  closest existing observations: {', '.join(ids)}"
+            text += f"\n  closest existing observations: {', '.join(_short(oid) for oid in ids)}"
         return text
 
     facts_lines = "\n".join(_fact_line(m) for m in ordered)
@@ -4341,8 +4322,6 @@ async def _consolidate_batch_with_llm(
                     for m in ordered
                 },
                 stated_after,
-                # What the prompt marked: a fact's closest observations, and those newer than every fact.
-                lambda fid, oid: oid in (closest or {}).get(fid, ()) or newer_than_every_fact(oid),
             )
             creates = response.creates
             # The answer's schema carries no cap on new observations: enforce the scope's here.
