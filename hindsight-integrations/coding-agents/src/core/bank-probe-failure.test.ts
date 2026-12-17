@@ -6,7 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./git-layout", () => ({ probeGitLayout: vi.fn() }));
 
-import { BankResolutionError, deriveBankId, deriveBankIdOrSkip, isOptedIn } from "./bank";
+import {
+  BankResolutionError,
+  deriveBankId,
+  deriveBankIdOrSkip,
+  isOptedIn,
+  meetsGitRepoRequirement,
+} from "./bank";
 import { probeGitLayout } from "./git-layout";
 
 const mockProbe = vi.mocked(probeGitLayout);
@@ -59,6 +65,10 @@ describe("a git probe that could not complete", () => {
   it("leaves opt-in approval fail-closed rather than throwing", () => {
     expect(isOptedIn({ optInOnly: true, optInPaths: ["/home/me/dev"] }, WORKTREE)).toBe(true);
     expect(isOptedIn({ optInOnly: true, optInPaths: ["/elsewhere"] }, WORKTREE)).toBe(false);
+  });
+
+  it("keeps today's behaviour under requireGitRepo — only a clear 'no repository' turns it off", () => {
+    expect(meetsGitRepoRequirement({ requireGitRepo: true }, WORKTREE)).toBe(true);
   });
 });
 

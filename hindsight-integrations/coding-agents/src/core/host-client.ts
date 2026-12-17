@@ -31,9 +31,12 @@ export interface HostMemory {
  *  section for the bank that directory maps to, with `optInOnly` enforced. */
 export function resolveHostConfig(
   harness: string,
-  directory: string
+  directory: string,
+  /** Fields forced over the loaded config, for a caller that must ask "what if" (dsh's tool
+   *  template). Never a way to grant memory: the result is not used for a session. */
+  overrides: Partial<Config> = {}
 ): { cfg: Config; bankId: string; project?: string } {
-  const cfg0 = loadConfig({ harness });
+  const cfg0 = { ...loadConfig({ harness }), ...overrides };
   // A globally disabled plugin stops HERE, before bank derivation: `disabled` exists to be a
   // zero-overhead baseline — the same agent with no memory — not merely a silent one. Callers
   // return early on `cfg.disabled`, so the empty bank id never reaches a request.
@@ -60,8 +63,12 @@ export function resolveHostConfig(
  * the global switch and the per-bank opt-out. Building a client has no side effect: nothing is
  * sent until a caller asks for something.
  */
-export function resolveHostMemory(harness: string, directory: string): HostMemory {
-  const { cfg, bankId, project } = resolveHostConfig(harness, directory);
+export function resolveHostMemory(
+  harness: string,
+  directory: string,
+  overrides: Partial<Config> = {}
+): HostMemory {
+  const { cfg, bankId, project } = resolveHostConfig(harness, directory, overrides);
   return {
     cfg,
     bankId,

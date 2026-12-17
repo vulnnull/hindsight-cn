@@ -520,7 +520,11 @@ export async function runHook(
   cfg = resolved.cfg;
   const bankId = resolved.bankId;
   if (cfg.disabled) {
-    log.debug(spec.harness, "hook skipped: bank disabled via banks override", { bank: bankId });
+    log.debug(
+      spec.harness,
+      "hook skipped: memory off for this directory (disabled, optInOnly, requireGitRepo or a banks override)",
+      { bank: bankId }
+    );
     return;
   }
   // The live session on a session: the request goes to the session at once, so its heads-up

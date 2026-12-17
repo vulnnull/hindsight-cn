@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SEED_LIMIT } from "./seed";
-import { isOptedIn, pathSection } from "./bank";
+import { isOptedIn, meetsGitRepoRequirement, pathSection } from "./bank";
 import { log } from "./log";
 import { parseSessionContext, type SessionContextRef } from "./session-context";
 import { type KeptToolInput, setKeptToolInputs } from "./transcript-util";
@@ -106,6 +106,10 @@ export interface RawConfig {
    *  the repos beneath it, and each still gets its own dynamic bank. A `mapPathToBank` entry counts
    *  as opted in too, since routing a path to a named bank already declares that project. */
   optInPaths?: string[];
+  /** Run memory ONLY inside a git repository (default false). A directory git says is not in one
+   *  is inert, exactly like an unapproved one under `optInOnly` — unless it is under a
+   *  `mapPathToBank` entry. Keeps tools' scratch folders from each becoming a bank (#7452). */
+  requireGitRepo?: boolean;
   harness?: string; // runtime adapter (default "opencode")
   disabled?: boolean; // hard off-switch — inert plugin, for a no-memory baseline (default false)
   /** Session transcript write-back (default true; set false to opt out). Honored by every
@@ -407,6 +411,7 @@ export interface Config {
   resolveWorktrees?: boolean;
   optInOnly: boolean;
   optInPaths: string[];
+  requireGitRepo: boolean;
   harness: string;
   disabled: boolean;
   retainSessions: boolean;
@@ -799,6 +804,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     optInPaths: Array.isArray(raw.optInPaths)
       ? raw.optInPaths.filter((p): p is string => typeof p === "string" && p.trim() !== "")
       : [],
+    requireGitRepo: raw.requireGitRepo ?? false,
     harness: raw.harness ?? "opencode",
     disabled: raw.disabled ?? false,
     retainSessions: raw.retainSessions ?? true, // write sessions back by default, every harness
@@ -989,6 +995,7 @@ const ENV_KEYS = {
   resolveWorktrees: "HINDSIGHT_RESOLVE_WORKTREES",
   optInOnly: "HINDSIGHT_OPT_IN_ONLY",
   optInPaths: "HINDSIGHT_OPT_IN_PATHS",
+  requireGitRepo: "HINDSIGHT_REQUIRE_GIT_REPO",
   harness: "HINDSIGHT_HARNESS",
   disabled: "HINDSIGHT_DISABLED",
   retainSessions: "HINDSIGHT_RETAIN_SESSIONS",
@@ -1037,6 +1044,7 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "dynamicBankId",
   "resolveWorktrees",
   "optInOnly",
+  "requireGitRepo",
   "disabled",
   "retainSessions",
   "sessionsApi",
@@ -1156,6 +1164,7 @@ const BANK_OVERRIDE_EXCLUDED = [
   // only ever arrive too late to matter — strip them rather than let them read as effective.
   "optInOnly",
   "optInPaths",
+  "requireGitRepo",
   "harness",
   // Applied once per process, before any bank is resolved (core/transcript-util.ts): a per-bank
   // rule could never take effect, so strip it rather than let it read as effective.
@@ -1197,7 +1206,10 @@ function applyOverrides(
   // Rides the `disabled` gate every entry point already checks after bank resolution, rather than
   // adding a second thing eight call sites must remember — and that gate is known to stop the run
   // before anything creates a bank.
-  if (directory !== undefined && !isOptedIn(cfg, directory))
+  if (
+    directory !== undefined &&
+    (!isOptedIn(cfg, directory) || !meetsGitRepoRequirement(cfg, directory))
+  )
     return { cfg: { ...cfg, disabled: true }, bankId: resolvedId };
   const byPath = directory === undefined ? undefined : pathSection(cfg, cfg.paths, directory);
   if (byPath) {

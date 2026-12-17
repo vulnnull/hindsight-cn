@@ -171,6 +171,8 @@ export interface Workspace {
   /** Started by the first SESSION in this repo, then shared by every later one. */
   seeded?: Promise<void>;
   tools?: ToolSpec[];
+  /** Built only to name the tools (see `toolTemplate`): never runs a call. */
+  schemaOnly?: boolean;
 }
 
 /** `null` caches "memory is off for this repo" so a disabled bank isn't re-derived every turn. */
@@ -453,6 +455,19 @@ export function toolTemplate(launchDir: string): Workspace | undefined {
     const workspace = workspaceFor(dir);
     if (workspace) return workspace;
   }
+  // `requireGitRepo` (#7452): the launch directory is a profile folder, not a repo, and nothing
+  // says any configured path is one, so the loop above finds nothing even though every session in
+  // a repo has memory. The tool schemas do not depend on the directory being a repo, so build
+  // them as if it did not matter. Not cached in `workspaces` and flagged `schemaOnly`, so it can
+  // never serve a call: each call and each tool's visibility still go through the caller's own
+  // workspace, where the requirement holds.
+  if (cfg.requireGitRepo) {
+    const host = resolveHostMemory(HARNESS, launchDir, { requireGitRepo: false });
+    if (!host.cfg.disabled) {
+      const core = new RuntimeCore(host.client, host.bankId, host.cfg, HARNESS, launchDir);
+      return { core, root: launchDir, schemaOnly: true };
+    }
+  }
   return undefined;
 }
 
@@ -487,7 +502,11 @@ function registerTools(toolCtx: DshToolContext, fallbackRoot: string): void {
         },
         async execute(args: Record<string, unknown>, exec: DshToolRunContext): Promise<string> {
           // Bind to the caller's repository, not to whichever workspace happened to load first.
-          const workspace = exec?.agent ? workspaceForAgent(exec.agent) : template;
+          const workspace = exec?.agent
+            ? workspaceForAgent(exec.agent)
+            : template.schemaOnly
+              ? undefined
+              : template;
           if (!workspace) return "Hindsight memory is disabled for this workspace.";
           const bound = specsOf(workspace).find((candidate) => candidate.name === spec.name);
           if (!bound) return `Hindsight tool ${spec.name} is unavailable.`;

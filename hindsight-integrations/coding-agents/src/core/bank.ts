@@ -44,6 +44,7 @@ export interface BankConfig {
   optInOnly?: boolean; // memory runs ONLY where opted in (see isOptedIn)
   optInPaths?: string[]; // directories opted in, matched as prefixes
   banks?: Record<string, { bank?: string }>; // only the `bank` rename is read here
+  requireGitRepo?: boolean; // memory runs only inside a git repo or a mapPathToBank path (see meetsGitRepoRequirement)
 }
 
 const DEFAULT_BANK_NAME = "coding";
@@ -276,6 +277,29 @@ export function isOptedIn(config: BankConfig, directory: string): boolean {
     return true;
   const pathMap = config.mapPathToBank;
   return Boolean(pathMap && directories.some((candidate) => mapLookup(pathMap, candidate)));
+}
+
+/** Whether a directory is inside a git repository: "unknown" when the probe could not tell. */
+export function gitRepoStatus(directory: string): "repo" | "none" | "unknown" {
+  const projectRoot = mainWorktreeRoot(directory);
+  if (projectRoot.status === "resolved") return "repo";
+  return projectRoot.status === "absent" ? "none" : "unknown";
+}
+
+/**
+ * `requireGitRepo`: whether memory may run here, given that only repositories should get it (#7452).
+ * Without it every scratch folder a tool starts an agent in becomes a bank named after it.
+ *
+ * Probes on its own rather than through `lookupDirectories`, so it holds with `resolveWorktrees:
+ * false` too, where bank naming never asks git. A `mapPathToBank` entry still allows the directory:
+ * mapping a non-git folder is the deliberate way to give it memory. A probe that FAILED allows it
+ * too, keeping today's behaviour (bank resolution then skips the session itself) — only a clear
+ * "no repository here" turns memory off.
+ */
+export function meetsGitRepoRequirement(config: BankConfig, directory: string): boolean {
+  if (!config.requireGitRepo) return true;
+  if (config.mapPathToBank && directory && mapLookup(config.mapPathToBank, directory)) return true;
+  return gitRepoStatus(directory) !== "none";
 }
 
 /** The `paths.<prefix>` section for a directory, if any: longest prefix, checked against the
