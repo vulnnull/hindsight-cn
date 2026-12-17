@@ -3,13 +3,14 @@
  * window — and a run whose lease was taken over stops instead of ingesting alongside the new one.
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, unlinkSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { LEASE_HEARTBEAT_MS } from "./core/survey-lease";
 
 // Run the real entrypoint as its own process, bundled the way `git-stderr.test.ts` does it.
 let buildDir: string;
@@ -49,7 +50,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-function runDeepen(): {
+function runDeepen(url = apiUrl): {
   child: ChildProcess;
   output: () => string;
   exited: Promise<number | null>;
@@ -57,9 +58,17 @@ function runDeepen(): {
   let out = "";
   const child = spawn(
     process.execPath,
-    [deepen, "--repo", __dirname, "--bank", "lease-test", "--api-url", apiUrl],
+    [deepen, "--repo", __dirname, "--bank", "lease-test", "--api-url", url],
     // TMPDIR holds the lease root, HOME the config/logs: both isolated per test.
-    { env: { ...process.env, TMPDIR: home, HOME: home }, stdio: ["ignore", "pipe", "pipe"] }
+    {
+      env: {
+        ...process.env,
+        TMPDIR: home,
+        HOME: home,
+        HINDSIGHT_DIAG_FILE: join(home, "diag.jsonl"),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    }
   );
   children.push(child);
   child.stdout.on("data", (d) => (out += d));
@@ -99,3 +108,32 @@ it("a run whose lease was taken over stops", async () => {
   unlinkSync(await waitForLease());
   expect(await first.exited).toBe(0);
 }, 30_000);
+
+it("frees the lease and writes deepen_done before waiting for the bank to settle (#7237)", async () => {
+  // An API that accepts everything but always reports one active operation — another session's
+  // consolidation on a shared bank. The run must not hold the lease while it waits for it.
+  const busy = createServer((req, res) => {
+    req.resume().on("end", () => {
+      res.setHeader("content-type", "application/json");
+      res.end(req.url!.includes("/operations") ? '{"operations":[{"status":"pending"}]}' : "{}");
+    });
+  });
+  await new Promise<void>((r) => busy.listen(0, "127.0.0.1", r));
+  try {
+    const run = runDeepen(`http://127.0.0.1:${(busy.address() as AddressInfo).port}`);
+    for (let i = 0; i < 300 && !run.output().includes("lease released"); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(run.output()).toContain("lease released; waiting for 1 server-side op(s) to settle");
+    expect(readFileSync(join(home, "diag.jsonl"), "utf8")).toContain('"deepen_done"');
+    // Past a heartbeat tick: the stopped heartbeat must not exit the run mid-wait, the line is
+    // logged once while the count holds, and a second run gets the lease instead of skipping.
+    await new Promise((r) => setTimeout(r, LEASE_HEARTBEAT_MS + 1000));
+    expect(run.child.exitCode).toBeNull();
+    expect(run.output().match(/waiting for/g)).toHaveLength(1);
+    expect(readdirSync(leaseDir())).toEqual([]);
+  } finally {
+    busy.closeAllConnections();
+    busy.close();
+  }
+}, 60_000);

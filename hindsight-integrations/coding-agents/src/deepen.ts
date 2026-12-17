@@ -17,7 +17,8 @@
  *   5. drain this run's extractions, then create the pages if the bank has none —
  *      pages-last makes `syncStatus().synced` a real completion marker
  *
- * A per-bank heartbeat lease makes concurrent session starts a no-op.
+ * A per-bank heartbeat lease makes concurrent session starts a no-op. It is released once this
+ * run's own work drains, before the bounded wait for the whole bank to settle (#7237).
  */
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -109,13 +110,13 @@ const log = (m: string) => {
 // start and two runs ingested the same bank at once (#4569). Same lease as the survey's.
 const LEASE_ROOT = join(tmpdir(), "hindsight-coding-agent", "deepen");
 const lease = acquireLease(LEASE_ROOT, encodeURIComponent(FINAL_BANK ?? ""));
-if (lease) {
-  setInterval(() => {
-    // Lost the lease (the machine slept past the stale window and another run took it): stop
-    // here — deepen is resumable, the new holder finishes the work.
-    if (!heartbeatLease(lease)) process.exit(0);
-  }, LEASE_HEARTBEAT_MS).unref();
-}
+const heartbeat = lease
+  ? setInterval(() => {
+      // Lost the lease (the machine slept past the stale window and another run took it): stop
+      // here — deepen is resumable, the new holder finishes the work.
+      if (!heartbeatLease(lease)) process.exit(0);
+    }, LEASE_HEARTBEAT_MS).unref()
+  : undefined;
 
 async function main() {
   if (!lease) {
@@ -296,24 +297,7 @@ async function main() {
 
     await client.drain(client.opIds, "extraction");
 
-    // The drain above only covers operations THIS run enqueued — consolidation and the template's
-    // page refreshes run server-side on their own schedule. `synced` requires ZERO active ops, so
-    // wait (bounded) for the bank to fully settle before declaring the run complete.
-    const settleDeadline = Date.now() + 15 * 60 * 1000;
-    for (;;) {
-      const active = await client.activeOperations().catch(() => 0);
-      if (active === 0) break;
-      if (Date.now() > settleDeadline) {
-        log(`[deepen] ${active} server-side op(s) still active at settle timeout — proceeding`);
-        break;
-      }
-      log(`[deepen] waiting for ${active} server-side op(s) to settle …`);
-      await new Promise((r) => setTimeout(r, 5000));
-    }
-    // (pages need no separate pass: configureBank seeds them through the pages
-    // API every run, matched by name — syncStatus's `synced` stays sound because it also requires
-    // the gitlog seed present AND zero active extraction operations.)
-
+    // This run's own work is done: record it now, so `ms` is the run's time and not the wait below.
     const failures = chatFails + gitFails;
     diag("deepen", "deepen_done", {
       bank: FINAL_BANK,
@@ -324,6 +308,35 @@ async function main() {
     log(
       `\n✅ deepen complete in ${((Date.now() - t0) / 1000).toFixed(1)}s${failures ? ` (${failures} items failed to enqueue)` : ""}.`
     );
+
+    // The lease only stops a second run doing the same work, and that work ended with the drain
+    // above. Free it before the settle wait: the wait counts EVERY active op on the bank, other
+    // sessions' too, and holding the lease through it blocked each session start on a shared bank
+    // for up to 15 minutes (#7237). Stop the heartbeat first — it exits the process once the lease
+    // file is gone.
+    clearInterval(heartbeat);
+    releaseLease(lease);
+
+    // Consolidation and the template's page refreshes run server-side on their own schedule.
+    // `synced` requires ZERO active ops, so wait (bounded) for the bank to settle: foreground callers
+    // (installer import, e2e harness, benchmark) read "the process ended" as "the bank is quiet".
+    // (pages need no separate pass: configureBank seeds them through the pages API every run,
+    // matched by name — `synced` also requires the gitlog seed present.)
+    const settleDeadline = Date.now() + 15 * 60 * 1000;
+    let logged: number | undefined;
+    for (;;) {
+      const active = await client.activeOperations().catch(() => 0);
+      if (active === 0) break;
+      if (Date.now() > settleDeadline) {
+        log(`[deepen] ${active} server-side op(s) still active at settle timeout — proceeding`);
+        break;
+      }
+      // Once per change, not every poll: on a busy shared bank this line was most of plugin.log.
+      if (active !== logged)
+        log(`[deepen] lease released; waiting for ${active} server-side op(s) to settle …`);
+      logged = active;
+      await new Promise((r) => setTimeout(r, 5000));
+    }
   } finally {
     releaseLease(lease);
   }
