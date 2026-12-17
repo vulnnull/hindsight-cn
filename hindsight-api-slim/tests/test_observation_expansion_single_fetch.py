@@ -463,7 +463,10 @@ async def test_postgresql_candidates_probe_gin_once_per_connected_source():
     sql = " ".join(conn.fetch.await_args.args[0].split())
 
     assert "array_agg(" not in sql, "connected sources must not be collapsed into one probe array"
-    probe = sql[sql.index("candidate_ids AS (") : sql.index("candidates AS (")]
+    assert "candidates AS MATERIALIZED (" in sql, (
+        "inlined, candidates lets the scoring join plan as a nested loop over connected_sources (#7542)"
+    )
+    probe = sql[sql.index("candidate_ids AS (") : sql.index("candidates AS MATERIALIZED (")]
     assert "m.source_memory_ids @> ARRAY[cs.source_id]" in probe
     assert "OFFSET 0" in probe, "the fence keeps fact_type from being pushed into the probe"
     assert "fact_type" not in probe
