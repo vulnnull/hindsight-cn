@@ -203,10 +203,12 @@ All settings live in `~/.hindsight/cursor.json`. Every setting can also be overr
 | `retainMode` | `HINDSIGHT_RETAIN_MODE` | `"full-session"` | Retention strategy: `full-session` or `chunked` |
 | `retainEveryNTurns` | `HINDSIGHT_RETAIN_EVERY_N_TURNS` | `10` | Retain every N turns (1 = every turn) |
 | `retainOverlapTurns` | — | `2` | Overlap turns between chunks (chunked mode only) |
-| `retainToolCalls` | — | `false` | Include tool call messages in retained transcript |
+| `retainToolCalls` | — | `false` | Save the transcript as JSON messages instead of text. Tool inputs and results are not included in Cursor; see below |
 | `retainContext` | `HINDSIGHT_RETAIN_CONTEXT` | `"cursor"` | Source label for retained memories |
 | `retainTags` | — | `[]` | Tags applied to retained documents (supports `{session_id}` template) |
 | `retainMetadata` | — | `{}` | Extra metadata on retained documents |
+
+**About `retainToolCalls`:** the plugin turns Cursor's transcript into plain text before it is retained, so tool inputs and tool results never reach Hindsight. A tool call shows up only as a `[tool_use:<name>]` marker and its result as a bare `[tool_result]`. Turning `retainToolCalls` on only switches the saved transcript from the text format to JSON messages; it adds no tool data. This also means the results of Hindsight's own MCP tools (`recall`, `reflect`, ...) are never retained, so recalled memories are not stored a second time.
 
 ### LLM (Daemon Mode)
 
