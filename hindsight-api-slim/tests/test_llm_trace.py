@@ -1238,9 +1238,11 @@ async def test_real_llm_retain_and_consolidation_traced(memory_real_llm):
         assert "retain" in by_op, f"expected a retain trace, got operations: {list(by_op)}"
         assert "consolidation" in by_op, f"expected a consolidation trace, got operations: {list(by_op)}"
 
+        # A failed attempt is its own trace; one provider blip the retry recovered
+        # from must not fail the test (#7575). Check the successful attempt.
         for operation in ("retain", "consolidation"):
-            entry = by_op[operation][0]
-            assert entry["status"] == "success", f"{operation} trace not successful: {entry}"
+            entry = next((e for e in by_op[operation] if e["status"] == "success"), None)
+            assert entry is not None, f"{operation} has no successful trace: {by_op[operation]}"
             assert entry["provider"] == memory_real_llm._llm_config.provider
             assert entry["input_tokens"] and entry["input_tokens"] > 0, f"no input tokens for {operation}"
             assert entry["output_tokens"] and entry["output_tokens"] > 0, f"no output tokens for {operation}"
@@ -1249,8 +1251,8 @@ async def test_real_llm_retain_and_consolidation_traced(memory_real_llm):
 
         # The operations map to the memory_units they touched: retain to the
         # facts it created, consolidation to the source memories it consumed.
-        assert by_op["retain"][0]["metadata"].get("memory_ids"), "retain trace missing created memory_ids"
-        assert by_op["consolidation"][0]["metadata"].get("source_memory_ids"), (
+        assert any(e["metadata"].get("memory_ids") for e in by_op["retain"]), "retain trace missing created memory_ids"
+        assert any(e["metadata"].get("source_memory_ids") for e in by_op["consolidation"]), (
             "consolidation trace missing source_memory_ids"
         )
 

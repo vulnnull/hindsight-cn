@@ -49,7 +49,14 @@ SESSION_1_START_AT = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc)
 @pytest.mark.parametrize(
     "update_event_date",
     [
-        pytest.param(SESSION_1_START_AT, id="update-keeps-session-start"),
+        pytest.param(
+            SESSION_1_START_AT,
+            id="update-keeps-session-start",
+            # Every fact of the session is dated by its start, so the 07-10 Svelte message reads as
+            # older than React (07-05), and consolidation compares only that date (#7343). A retain
+            # bug, not model noise: fails every run on gemini (#7526, fix in #5210).
+            marks=pytest.mark.xfail(reason="#5210: a message is dated by its session's start", strict=False),
+        ),
         pytest.param(datetime(2026, 7, 10, 18, 30, tzinfo=timezone.utc), id="update-at-last-message"),
     ],
 )

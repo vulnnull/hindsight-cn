@@ -3099,21 +3099,26 @@ async def test_each_bank_has_its_own_vector_index_that_its_search_uses(api_clien
     once other banks' vectors crowded out the filtered ones)."""
     from hindsight_api.engine.db_utils import acquire_with_retry
     from hindsight_api.engine.schema import fq_table
+    from hindsight_api.knowledge.store import _bank_index
 
     other = f"kb-{uuid.uuid4().hex[:8]}"
     assert (await api_client.post(KB, json={"bank_id": other})).status_code == 200
     r = await api_client.post(f"{KB}/{kb}/ingest", json={"items": [{"document_id": "a", "text": "red key"}]})
     assert r.status_code == 200, r.text
 
-    # The catalog, directly: which indexes exist is a storage fact no API reports.
+    # The catalog, directly: which indexes exist is a storage fact no API reports. Looked up by
+    # name, never by definition: pg_indexes renders the definition of every index on the shared
+    # table, and another worker dropping its bank's index meanwhile fails that with "cache lookup
+    # failed for attribute" (#7552).
     async def indexes(bank_id: str) -> list[str]:
+        names = [_bank_index(table, bank_id) for table in ("kb_passages", "kb_passage_vectors")]
         async with acquire_with_retry(await memory._get_backend()) as conn:
             rows = await conn.fetch(
-                "SELECT indexname FROM pg_indexes WHERE tablename IN ('kb_passages', 'kb_passage_vectors') "
-                "AND indexdef LIKE '%hnsw%' AND indexdef LIKE $1",
-                f"%bank_id = '{bank_id}'%",
+                "SELECT c.relname FROM pg_class c JOIN pg_am a ON a.oid = c.relam "
+                "WHERE c.relname = ANY($1::text[]) AND a.amname = 'hnsw'",
+                names,
             )
-            return sorted(r["indexname"] for r in rows)
+            return sorted(r["relname"] for r in rows)
 
     names = await indexes(kb)
     assert len(names) == 2 and len(await indexes(other)) == 2 and set(names).isdisjoint(await indexes(other))
