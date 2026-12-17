@@ -338,7 +338,8 @@ async def _dedup_adjudicate(
         if not embs:
             return _DedupOutcome(best_id=None, merged_text="", should_merge=False)
         anchor_emb_str = str(embs[0])
-    tags_match = "all_strict" if tags else "any"
+    # Exactly this scope, like _find_related_observations: another scope's near-twin is not this one's to fold (#7546).
+    tags_match = "exact"
     # Dedup reads only the dense arm over observations — no keyword, no graph, no temporal window.
     # The keyword arm would rank every matching observation just to be thrown away, which on
     # large banks costs seconds per probe.
@@ -568,8 +569,8 @@ def _resolve_obs_tags_list(memory: dict[str, Any]) -> list[list[str]] | None:
     explicit list).
 
     ``shared`` resolves to ``[[]]`` — a single pass over the empty (untagged)
-    scope. The created observation carries no tags and recall/dedup match it with
-    ``tags_match="any"``, so every memory consolidates into one shared observation
+    scope. The created observation carries no tags and recall/dedup match the
+    untagged scope exactly, so every memory consolidates into one shared observation
     regardless of its own tags. Use it to deduplicate across volatile per-call
     provenance tags (e.g. per-session ids) without dropping those tags from the
     source facts.
@@ -3916,14 +3917,17 @@ async def _find_related_observations(
     """
     Find observations related to the given query using optimized recall.
 
-    SECURITY: Filters by tags using all_strict matching to prevent cross-tenant/cross-user
-    information leakage. Observations are only consolidated within the same tag scope.
+    Only observations of exactly this scope (``tags_match="exact"``): an observation's tags are
+    its scope, so a group must never see, update or delete another scope's observations. Matching
+    "at least these tags" let ``{a}`` rewrite ``{a, b}`` while the ``{a, b}`` group, holding a
+    different scope lock, rewrote it too, and one overwrote the other (#7546). The empty scope
+    matches untagged observations only.
 
     Uses max_tokens to naturally limit observations (no artificial count limit).
     Includes source memories with dates for LLM context.
 
     Args:
-        tags: Optional tags to filter observations (uses all_strict matching for security)
+        tags: The observation scope; matched exactly
         query_embedding: ``query`` already embedded with input_type="query"; None embeds it here.
 
     Returns:
@@ -3940,8 +3944,7 @@ async def _find_related_observations(
     if config is None:
         config = await memory_engine._config_resolver.resolve_full_config(bank_id, request_context)
 
-    # SECURITY: Use all_strict matching if tags provided to prevent cross-scope consolidation
-    tags_match = "all_strict" if tags else "any"
+    tags_match = "exact"
 
     # Create span for recall operation within consolidation
     tracer = get_tracer()
