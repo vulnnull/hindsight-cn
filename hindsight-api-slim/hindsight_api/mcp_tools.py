@@ -145,7 +145,7 @@ _KNOWLEDGE_TOOLS: frozenset[str] = frozenset(
     }
 )
 _ALL_TOOLS = _ALL_TOOLS | _KNOWLEDGE_TOOLS
-# Live session tools, hidden and refused while live sessions are not launched (HINDSIGHT_API_ENABLE_SESSIONS).
+# Live session tools, hidden and refused while live sessions are turned off (HINDSIGHT_API_ENABLE_SESSIONS).
 _SESSION_TOOLS: frozenset[str] = frozenset({"list_sessions", "search_sessions", "get_session"})
 
 
@@ -979,7 +979,7 @@ def _apply_bank_tool_filtering(mcp: FastMCP, memory: MemoryEngine, config: MCPTo
         # Knowledge tools are hidden when knowledge banks are off (checked per request, as the
         # HTTP routes do, so the flag can flip without a restart).
         hidden = _KNOWLEDGE_TOOLS if not get_config().enable_kb else frozenset()
-        # Session tools likewise, while live sessions are not launched (HINDSIGHT_API_ENABLE_SESSIONS).
+        # Session tools likewise, while live sessions are turned off (HINDSIGHT_API_ENABLE_SESSIONS).
         if not get_config().enable_sessions:
             hidden = hidden | _SESSION_TOOLS
 

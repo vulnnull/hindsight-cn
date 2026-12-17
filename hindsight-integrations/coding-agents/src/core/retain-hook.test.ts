@@ -1396,8 +1396,29 @@ describe("runRetainHook with the live session on a session", () => {
     expect(ev.retry_until).toBeGreaterThan(before);
   });
 
-  it("without the live session, writes back as before and never opens a session", async () => {
+  it("without the live session, the sessions API saves the turn: nothing is written back here", async () => {
+    rawConfig = { autoInject: "reflect" }; // sessionsApi on by default
+    let synced = 0;
+    syncAnswer = async () => {
+      synced++;
+      return { notes: [], unsupported: false };
+    };
+    const { retain, makeClient } = stubClient();
+    await runRetainHook(spec, makeClient);
+    expect(synced).toBe(1);
+    expect(retain).not.toHaveBeenCalled();
+  });
+
+  it("a server with sessions off (404) gets the turn written back, the turn it was found on included", async () => {
     rawConfig = { autoInject: "reflect" };
+    syncAnswer = async () => ({ notes: [], unsupported: true });
+    const { retain, makeClient } = stubClient();
+    await runRetainHook(spec, makeClient);
+    expect(retain).toHaveBeenCalledTimes(1);
+  });
+
+  it("with sessionsApi off, writes back as before and never opens a session", async () => {
+    rawConfig = { autoInject: "reflect", sessionsApi: false };
     let synced = 0;
     syncAnswer = async () => {
       synced++;

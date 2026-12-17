@@ -321,8 +321,9 @@ logger = logging.getLogger(__name__)
 
 
 def _require_sessions() -> None:
-    """Live sessions are not launched yet: their routes answer 404 unless HINDSIGHT_API_ENABLE_SESSIONS is
-    on. Read per request, as the knowledge-bank routes do, so the flag can flip without a restart."""
+    """Live sessions' routes answer 404 when HINDSIGHT_API_ENABLE_SESSIONS is off (clients then fall back
+    to retaining per turn). Read per request, as the knowledge-bank routes do, so the flag can flip
+    without a restart."""
     if not get_config().enable_sessions:
         raise HTTPException(status_code=404, detail="Sessions are not enabled on this server")
 

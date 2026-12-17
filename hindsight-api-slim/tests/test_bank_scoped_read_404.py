@@ -72,7 +72,7 @@ def _bank_scoped_read_paths(app) -> list[str]:
 
 @pytest.fixture
 def app(memory, monkeypatch):
-    # Session routes are scanned too: they are off by default until launched.
+    # Session routes are scanned too: pinned on, against a developer .env that turns them off.
     from hindsight_api.config import clear_config_cache
 
     monkeypatch.setenv("HINDSIGHT_API_ENABLE_SESSIONS", "true")

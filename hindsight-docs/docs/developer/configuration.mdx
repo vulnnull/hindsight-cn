@@ -2741,7 +2741,7 @@ A file over a limit fails with the limit's name in its error, and its stored cop
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `HINDSIGHT_API_ENABLE_KB` | Knowledge banks on or off. Off, their HTTP routes answer 404, reflect ignores linked knowledge banks and the control plane hides them. | `true` |
-| `HINDSIGHT_API_ENABLE_SESSIONS` | Live sessions on or off (not launched yet). Off, the sessions endpoints answer 404, the sessions MCP tools are hidden and the control plane hides the Sessions tab. | `false` |
+| `HINDSIGHT_API_ENABLE_SESSIONS` | Live sessions on or off. Off, the sessions endpoints answer 404 (the Hermes and coding-agent plugins then retain per turn), the sessions MCP tools are hidden and the control plane hides the Sessions tab. | `true` |
 | `HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER` | The one embedder for every knowledge bank; what it embeds decides which media types can be ingested. `local` (EmbeddingGemma 2 in-process: text, image, audio, video), `gemini` / `vertex` (Gemini Embedding 2), `voyage` (text, image, video), `cohere` (text, image), `openai` (any OpenAI-compatible `/v1/embeddings` server), `text` (a memory-bank embeddings provider, text only). | `local` |
 | `HINDSIGHT_API_KB_EMBEDDINGS_MODEL` | The model. Unset uses the provider's: `google/embeddinggemma-2`, `gemini-embedding-2`, `voyage-multimodal-3.5`, `embed-v4.0`. Required for `openai`. | - |
 | `HINDSIGHT_API_KB_EMBEDDINGS_API_KEY` | API key for the remote providers. | - |

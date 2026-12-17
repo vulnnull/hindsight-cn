@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import logging
 import threading
-import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -52,7 +51,7 @@ class SessionOptions(BaseModel):
     # The server's names: ``thoughts`` turns the watcher on, ``document`` saves the turns into memory.
     # This sent ``live`` / ``retain`` before, which the server never knew: no Hermes session got a
     # thought, and ``auto_retain: false`` still saved every turn.
-    thoughts: bool = True
+    thoughts: bool = False
     document: bool = True
     metadata: dict[str, str] = {}
     context: str | None = None
@@ -146,16 +145,11 @@ class SessionLink:
             self._pending += [n for n in notes if n.seq not in known]
         return AppendResult(supported=True, notes=notes, checking=reply.checking)
 
-    def take_notes(self, wait_s: float = 0.0) -> list[SessionThought]:
-        """The notes not handed over yet. With ``wait_s``, asks the session for up to that long while a
-        check is still running (the check of the prompt that was just sent): a note found in time
-        reaches the agent in this turn, not the next."""
-        deadline = time.monotonic() + wait_s
-        while True:
-            result = self.append()
-            if not result.supported or not result.checking or time.monotonic() >= deadline:
-                break
-            time.sleep(0.5)
+    def take_notes(self) -> list[SessionThought]:
+        """The notes not handed over yet: asks the session once (never waits for a running check; a
+        note not back yet reaches the agent on a later tool result or turn). A ``wait_s`` that polled
+        while a check ran was dropped: it only delayed replies for a note that rarely came in time."""
+        self.append()
         return self.pop_notes()
 
     def pop_notes(self) -> list[SessionThought]:

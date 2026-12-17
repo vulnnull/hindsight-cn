@@ -139,7 +139,7 @@ def _env(monkeypatch, name: str, value: str) -> None:
 
 @pytest.fixture(autouse=True)
 def _fresh_config(monkeypatch):
-    """Sessions on (they are off by default until launched), and a fresh config after each test."""
+    """Sessions on (the default, pinned against a developer .env), and a fresh config after each test."""
     from hindsight_api.config import clear_config_cache
 
     monkeypatch.setenv("HINDSIGHT_API_ENABLE_SESSIONS", "true")
@@ -148,12 +148,19 @@ def _fresh_config(monkeypatch):
     clear_config_cache()
 
 
-async def test_sessions_are_off_by_default_routes_answer_404_and_mcp_tools_refuse(memory, monkeypatch):
+def test_sessions_are_on_by_default(monkeypatch):
+    from hindsight_api.config import HindsightConfig
+
+    monkeypatch.delenv("HINDSIGHT_API_ENABLE_SESSIONS")
+    assert HindsightConfig.from_env().enable_sessions is True
+
+
+async def test_sessions_turned_off_routes_answer_404_and_mcp_tools_refuse(memory, monkeypatch):
     from hindsight_api.api import create_app
     from hindsight_api.config import clear_config_cache
     from hindsight_api.mcp_tools import _list_sessions, _ToolError
 
-    monkeypatch.delenv("HINDSIGHT_API_ENABLE_SESSIONS")
+    monkeypatch.setenv("HINDSIGHT_API_ENABLE_SESSIONS", "false")
     clear_config_cache()
     transport = httpx.ASGITransport(app=create_app(memory, initialize_memory=False))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:

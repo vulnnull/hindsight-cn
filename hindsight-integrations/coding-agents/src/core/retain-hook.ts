@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import { deriveBankIdOrSkip } from "./bank";
 import { REQUEST_BUDGET_MS, retainLiveSession } from "./chat";
-import { applyBankConfig, loadConfig, isLive } from "./config";
+import { applyBankConfig, loadConfig, usesSessionsApi } from "./config";
 import { DAEMON_WAIT_RETAIN_MS, ensureDaemon } from "./daemon";
 import { diag, readHookEvent } from "./diag";
 import { describeError, log, setLogLevel } from "./log";
@@ -365,8 +365,9 @@ export async function runRetainHook(
   const bankId = resolved.bankId;
   if (cfg.disabled) return; // per-bank opt-out (banks.<id> override)
 
-  // With autoInject "thoughts", a harness whose transcript the plugin reads streams the conversation
-  // into a Hindsight session (a server with sessions, core/session-sync.ts): the end of the turn goes to the session, and
+  // With `sessionsApi` (default) or autoInject "thoughts", a harness whose transcript the plugin reads streams the
+  // conversation into a Hindsight session (a server with sessions, core/session-sync.ts; one that answers 404
+  // is marked unsupported and written back per turn): the end of the turn goes to the session, and
   // the session saves the turn into this same `conversation:<session>` document — so nothing is
   // written back from here, and only usage is recorded (`retainSessions: false` reaches the session
   // as `document: false`, see sessionOptions; with no live session either there is nothing to stream).
@@ -374,12 +375,11 @@ export async function runRetainHook(
   // the document would get the turn twice when the session saves it later. With the memory
   // watcher, a note written after the agent's last tool call is handed over now as a reason to go
   // on, where the harness allows it, instead of waiting a turn.
-  const live = isLive(cfg, spec.harness);
   if (
     SESSION_HARNESSES[spec.harness] &&
     sessionId &&
-    // Only in "thoughts" mode: every other mode writes back exactly as before sessions existed.
-    live &&
+    // `sessionsApi` (default on) or "thoughts" mode; otherwise the turn is written back per turn below.
+    usesSessionsApi(cfg, spec.harness) &&
     // A client the user excluded (`skipOriginators`, e.g. `codex exec`) is not streamed either: the
     // session would save what the write-back below skips.
     !(transcriptPath && cfg.skipOriginators.includes(spec.originator?.(transcriptPath) ?? "")) &&
@@ -420,7 +420,9 @@ export async function runRetainHook(
     // sde-bench (2026-12-14, 408 tasks) that reopened half the runs after the agent had finished, at
     // 1.5 extra model calls a task: of 256 reopenings 37 were credited and 94 called wrong, since a
     // thought judged against work the agent has since finished is mostly stale.
-    if (synced || failed) {
+    // A server that answered 404 (sessions off, or older than them) took nothing: fall through and
+    // write this turn back like any other. Returning here lost the turn it was found on.
+    if ((synced && !synced.unsupported) || failed) {
       const notes = [
         takePendingContext(notesKey(spec.harness), sessionId),
         ...(synced?.notes ?? []),

@@ -338,8 +338,6 @@ def _server_env(stub_url: str, extra_env: dict[str, str] | None) -> dict[str, st
         {
             "HINDSIGHT_API_DATABASE_URL": DATABASE_URL,
             "HINDSIGHT_API_LOG_LEVEL": "info",
-            # Live sessions are off by default until launched; their story needs them.
-            "HINDSIGHT_API_ENABLE_SESSIONS": "true",
             # Everything the server does by default stays on, background work
             # included. A retain enqueues observation extraction and can trigger
             # consolidation, and those run in the worker after the request returns

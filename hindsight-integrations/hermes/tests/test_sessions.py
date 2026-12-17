@@ -51,7 +51,20 @@ def server():
 
 
 def _session_provider(provider, server):
-    return provider({"live_session": True, "api_url": server.url, "bank_id": "team"})
+    return provider({"sessions_api": True, "thoughts": True, "api_url": server.url, "bank_id": "team"})
+
+
+def test_without_thoughts_the_session_only_saves_one_append_per_turn(provider, server):
+    """The default with sessions_api on: no prompt or tool call sent mid-turn, no notes, the turn saved by the session."""
+    instance, fake = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    instance.on_turn_start(1, "Fix the rounding")
+    assert instance.on_tool_result("terminal", {"command": "ls"}, "pay.py", tool_call_id="c1") is None
+    instance.sync_turn("Fix the rounding", "Done.")
+    instance.shutdown()
+    (turn,) = server.bodies
+    assert turn["session"]["thoughts"] is False and turn["session"]["document"] is True
+    assert [m["id"] for m in turn["messages"]] == ["t1:0", "t1:1"] and turn["turn_end"] is True
+    assert fake.retains == []
 
 
 def test_a_turn_streams_as_openai_messages_and_is_not_retained_twice(provider, server):
@@ -124,9 +137,43 @@ def test_a_server_without_sessions_falls_back_to_the_per_turn_retain(provider, s
     assert len(fake.retains) == 1
 
 
-def test_with_live_session_off_nothing_reaches_the_sessions_endpoint(provider, server):
-    """The default: the tool hook passes results through, and the turn is retained per turn as before."""
+def test_the_sessions_api_is_on_by_default(provider, server, hermes_env):
+    """No sessions_api in the config: the turn goes to the session, not to a per-turn retain."""
+    import json
+
     instance, fake = provider({"api_url": server.url, "bank_id": "team"})
+    path = hermes_env / "hindsight" / "config.json"
+    path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if k != "sessions_api"}))
+    instance.initialize("session-2")
+    instance.sync_turn("hello", "hi")
+    instance.shutdown()
+    assert [b["path"] for b in server.bodies] == ["/v1/default/banks/team/sessions/session-2"]
+    assert fake.retains == []
+
+
+def test_a_server_with_sessions_off_falls_back_to_the_per_turn_retain(provider, server):
+    """A 404 from the sessions endpoint (sessions off on the server, or a server before them): this turn and
+    the next are retained per turn, and the endpoint is not asked again."""
+    server.status = 404
+    instance, fake = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    instance.sync_turn("hello", "hi")
+    instance.sync_turn("again", "hi again")
+    instance.shutdown()
+    assert len(server.bodies) == 1 and len(fake.retains) == 2
+
+
+def test_with_auto_retain_and_thoughts_off_no_session_is_opened(provider, server):
+    """The session would neither save nor check: nothing goes to it, and nothing is retained either."""
+    instance, fake = provider({"sessions_api": True, "auto_retain": False, "api_url": server.url, "bank_id": "team"})
+    instance.on_turn_start(1, "hello")
+    instance.sync_turn("hello", "hi")
+    instance.shutdown()
+    assert server.bodies == [] and fake.retains == []
+
+
+def test_with_sessions_api_off_nothing_reaches_the_sessions_endpoint(provider, server):
+    """The tool hook passes results through, and the turn is retained per turn as before."""
+    instance, fake = provider({"sessions_api": False, "api_url": server.url, "bank_id": "team"})
     instance.on_turn_start(1, "hello")
     assert instance.on_tool_result("terminal", {"command": "ls"}, "pay.py", tool_call_id="c1") is None
     instance.sync_turn("hello", "hi")
@@ -180,7 +227,9 @@ def test_tool_calls_stream_mid_turn_and_notes_ride_on_the_result_without_waiting
 
 
 def test_with_auto_retain_off_the_session_only_checks(provider, server):
-    instance, _ = provider({"live_session": True, "auto_retain": False, "api_url": server.url, "bank_id": "team"})
+    instance, _ = provider(
+        {"sessions_api": True, "thoughts": True, "auto_retain": False, "api_url": server.url, "bank_id": "team"}
+    )
     instance.on_turn_start(1, "Fix the rounding")
     instance.shutdown()
     start = server.bodies[0]

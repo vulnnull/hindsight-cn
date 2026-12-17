@@ -2,7 +2,13 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadConfig, applyBankConfig, readEnvConfig, resolveConfig } from "./config";
+import {
+  loadConfig,
+  applyBankConfig,
+  readEnvConfig,
+  resolveConfig,
+  usesSessionsApi,
+} from "./config";
 import { log } from "./log";
 import { toolTurn } from "./transcript-util";
 
@@ -743,6 +749,25 @@ describe("pageScope (#6526)", () => {
       toolGuideMoments: "• y",
     });
     expect(applyBankConfig(cfg, "other").cfg.pageScope).toBeUndefined();
+  });
+});
+
+describe("sessionsApi", () => {
+  it("is on by default where the plugin can stream a session, and off by HINDSIGHT_SESSIONS_API=false", () => {
+    expect(usesSessionsApi(resolveConfig({}), "claude-code")).toBe(true);
+    expect(usesSessionsApi(resolveConfig({}), "codex")).toBe(true);
+    expect(readEnvConfig({ HINDSIGHT_SESSIONS_API: "false" }).sessionsApi).toBe(false);
+    expect(usesSessionsApi(resolveConfig({ sessionsApi: false }), "claude-code")).toBe(false);
+  });
+
+  it("is not used where nothing streams one, or nothing would be saved", () => {
+    expect(usesSessionsApi(resolveConfig({}), "cursor-cli")).toBe(false);
+    expect(usesSessionsApi(resolveConfig({ retainSessions: false }), "claude-code")).toBe(false);
+  });
+
+  it("is always used by the live session, whatever sessionsApi says", () => {
+    const cfg = resolveConfig({ autoInject: "thoughts", sessionsApi: false, harness: "codex" });
+    expect(usesSessionsApi(cfg, "codex")).toBe(true);
   });
 });
 

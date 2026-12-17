@@ -110,7 +110,7 @@ export default function BankPage() {
   const view = (
     rawView === "knowledge" ? "pages" : rawView === "sessions" ? "documents" : rawView
   ) as NavItem;
-  // Live sessions are not launched yet: the server reports whether they are on.
+  // Live sessions can be turned off on the server (HINDSIGHT_API_ENABLE_SESSIONS): it reports whether they are on.
   const sessionsEnabled = features?.sessions ?? false;
   const documentsTab: DocumentsTab =
     sessionsEnabled && (rawView === "sessions" || searchParams.get("documentsTab") === "sessions")
