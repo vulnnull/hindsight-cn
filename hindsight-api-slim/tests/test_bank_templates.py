@@ -947,7 +947,7 @@ class TestDefaultBankTemplateEnvVar:
             "default_bank_template",
             {
                 "version": "1",
-                "bank": {"retain_chunk_size": raw.retain_max_completion_tokens},
+                "bank": {"retain_chunk_size": raw.retain_max_completion_tokens * 4},  # chars, ~4 per token
             },
         )
 

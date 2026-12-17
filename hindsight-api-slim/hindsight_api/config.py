@@ -2886,6 +2886,10 @@ def validate_retain_image_chunking_config(
     _validate_retain_chunking_int(retain_max_attachments_per_chunk_name, retain_max_attachments_per_chunk)
 
 
+# Rough characters per token for English text; used to compare a char-sized chunk to a token budget.
+_CHARS_PER_TOKEN = 4
+
+
 def validate_retain_completion_token_budget(
     *,
     llm_provider: str,
@@ -2897,15 +2901,21 @@ def validate_retain_completion_token_budget(
     retain_max_completion_tokens_name: str = "retain_max_completion_tokens",
     retain_chunk_size_name: str = "retain_chunk_size",
 ) -> None:
-    """Validate that retain LLM output capacity exceeds the configured chunk size."""
-    if llm_provider == "none" or retain_max_completion_tokens > retain_chunk_size:
+    """Validate that retain LLM output capacity can hold one chunk's worth of text.
+
+    The chunk size counts characters and the completion budget counts tokens, so the
+    chunk is converted at ~4 characters per token before comparing (#7278). Comparing
+    them raw demanded 12000 output tokens for a 12000-char (~3000-token) chunk.
+    """
+    chunk_tokens = -(-retain_chunk_size // _CHARS_PER_TOKEN)
+    if llm_provider == "none" or retain_max_completion_tokens > chunk_tokens:
         return
     raise ValueError(
         f"Invalid configuration: {retain_max_completion_tokens_name} "
         f"({retain_max_completion_tokens}) must be greater than "
-        f"{retain_chunk_size_name} ({retain_chunk_size}). "
+        f"{retain_chunk_size_name} ({retain_chunk_size} chars ≈ {chunk_tokens} tokens). "
         f"\n\nYou have two options to fix this:"
-        f"\n  1. Increase {retain_max_completion_tokens_name} to a value > {retain_chunk_size}"
+        f"\n  1. Increase {retain_max_completion_tokens_name} to a value > {chunk_tokens}"
         f"\n  2. Use a model that supports at least {retain_max_completion_tokens} output tokens"
         f"\n     (current model: {retain_llm_model or llm_model}, "
         f"provider: {retain_llm_provider or llm_provider})"

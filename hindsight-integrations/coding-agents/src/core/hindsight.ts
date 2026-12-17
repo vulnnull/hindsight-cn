@@ -19,6 +19,7 @@ import {
   pageTriggerDrifted,
   pageTriggerFor,
   pageTriggerPatch,
+  RETAIN_STRATEGIES,
   type RetainExtractionMode,
 } from "./missions";
 import { version as PKG_VERSION } from "../../package.json";
@@ -916,7 +917,26 @@ export class HindsightClient {
       if (!manifest) {
         this.log(`[bank] ${this.bank} already carries the coding structure — nothing to apply`);
       } else {
-        await this.req("POST", this.bankUrl("/import"), manifest);
+        const r = await this.req("POST", this.bankUrl("/import"), manifest, [400]);
+        if (r.status === 400) {
+          // Servers before #7278 compared the strategies' chunk size (characters) with their
+          // output-token cap, so a low cap rejects the whole import. Retry without the chunk
+          // sizes of the plugin's own strategies: they keep their missions and use the bank's
+          // chunk size. That sticks after a server upgrade (the manifest only adds what is
+          // missing), which costs bigger chunks, not a working bank.
+          const detail = await r.text();
+          const strategies = manifest.bank.retain_strategies as
+            | Record<string, Record<string, unknown>>
+            | undefined;
+          if (!strategies || !detail.includes("retain_chunk_size"))
+            throw new Error(`POST ${this.bankUrl("/import")} -> 400 ${detail}`);
+          this.log(
+            `[bank] ${this.bank} rejected the strategy chunk sizes, retrying without: ${detail}`
+          );
+          for (const name of Object.keys(RETAIN_STRATEGIES))
+            delete strategies[name]?.retain_chunk_size;
+          await this.req("POST", this.bankUrl("/import"), manifest);
+        }
         this.log(`[bank] applied to ${this.bank}: ${Object.keys(manifest.bank).sort().join(", ")}`);
       }
     }

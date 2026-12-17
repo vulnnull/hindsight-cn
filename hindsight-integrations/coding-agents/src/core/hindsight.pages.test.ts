@@ -1885,3 +1885,56 @@ describe("HindsightClient.configureBank — missions are seeded once (#2492)", (
     expect(calls.some((k) => k.method === "GET" && k.url.endsWith("/config"))).toBe(false);
   });
 });
+
+describe("HindsightClient.configureBank — server rejects the strategy chunk sizes (#7278)", () => {
+  function stubImport(calls: any[], rejectFirst: string) {
+    let imports = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: any) => {
+        const method = init?.method;
+        const body = init?.body ? JSON.parse(init.body) : undefined;
+        calls.push({ url, method, body });
+        if (method === "POST" && url.endsWith("/import") && imports++ === 0)
+          return { ok: false, status: 400, text: async () => rejectFirst } as any;
+        if (method === "GET" && url.endsWith("/config"))
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              overrides: { retain_strategies: { mine: { retain_chunk_size: 2000 } } },
+            }),
+          } as any;
+        return { ok: true, status: 200, json: async () => ({ ok: true }) } as any;
+      })
+    );
+  }
+
+  it("retries the import without the plugin's chunk sizes, keeping the user's", async () => {
+    const calls: any[] = [];
+    stubImport(
+      calls,
+      `{"detail":"Invalid retain strategy 'gitlog': retain_max_completion_tokens (4096) must be greater than retain_chunk_size (12000)."}`
+    );
+    const c = new HindsightClient({ apiUrl: "http://x", bank: "repo-a" });
+    await c.configureBankSettings();
+
+    const imports = calls.filter((k) => k.method === "POST" && k.url.endsWith("/import"));
+    expect(imports).toHaveLength(2);
+    expect(imports[0].body.bank.retain_strategies.gitlog.retain_chunk_size).toBe(12000);
+    const retried = imports[1].body.bank.retain_strategies;
+    for (const name of ["gitlog", "conversation", "document", "survey"]) {
+      expect(retried[name]).not.toHaveProperty("retain_chunk_size");
+      expect(retried[name].retain_extraction_mode).toBeDefined();
+    }
+    expect(retried.mine.retain_chunk_size).toBe(2000);
+  });
+
+  it("still fails on any other 400", async () => {
+    const calls: any[] = [];
+    stubImport(calls, `{"detail":"something else"}`);
+    const c = new HindsightClient({ apiUrl: "http://x", bank: "repo-a" });
+    await expect(c.configureBankSettings()).rejects.toThrow(/400 .*something else/);
+    expect(calls.filter((k) => k.url.endsWith("/import"))).toHaveLength(1);
+  });
+});

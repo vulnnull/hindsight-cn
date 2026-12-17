@@ -55,12 +55,12 @@ def setup_test_env():
 
 
 def test_retain_max_completion_tokens_must_be_greater_than_chunk_size():
-    """Test that RETAIN_MAX_COMPLETION_TOKENS > RETAIN_CHUNK_SIZE validation works."""
+    """RETAIN_MAX_COMPLETION_TOKENS must exceed the chunk's size in tokens (~chars / 4)."""
     from hindsight_api.config import HindsightConfig
 
-    # Set invalid config: max_completion_tokens <= chunk_size
+    # Set invalid config: 8000 chars ≈ 2000 tokens > 1000 completion tokens
     os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "1000"
-    os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "2000"
+    os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "8000"
     os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
 
     # Should raise ValueError with helpful message
@@ -73,19 +73,19 @@ def test_retain_max_completion_tokens_must_be_greater_than_chunk_size():
     assert "HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS" in error_message
     assert "1000" in error_message
     assert "HINDSIGHT_API_RETAIN_CHUNK_SIZE" in error_message
-    assert "2000" in error_message
+    assert "8000 chars ≈ 2000 tokens" in error_message
     assert "must be greater than" in error_message
     assert "You have two options to fix this:" in error_message
     assert "Increase HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS" in error_message
     assert "Use a model that supports" in error_message
 
 
-def test_retain_max_completion_tokens_equal_to_chunk_size_fails():
-    """Test that RETAIN_MAX_COMPLETION_TOKENS == RETAIN_CHUNK_SIZE also fails."""
+def test_retain_max_completion_tokens_equal_to_chunk_tokens_fails():
+    """A completion budget equal to the chunk's token size also fails."""
     from hindsight_api.config import HindsightConfig
 
-    # Set invalid config: max_completion_tokens == chunk_size
-    os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "3000"
+    # 3000 chars ≈ 750 tokens
+    os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "750"
     os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "3000"
     os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
 
@@ -95,6 +95,18 @@ def test_retain_max_completion_tokens_equal_to_chunk_size_fails():
 
     error_message = str(exc_info.value)
     assert "must be greater than" in error_message
+
+
+def test_completion_tokens_below_chunk_chars_succeed():
+    """A 4096-token cap fits a 12000-char (~3000-token) chunk: chars are not tokens (#7278)."""
+    from hindsight_api.config import HindsightConfig
+
+    os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "4096"
+    os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "12000"
+    os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
+
+    config = HindsightConfig.from_env()
+    assert config.retain_chunk_size == 12000
 
 
 def test_valid_retain_config_succeeds():
