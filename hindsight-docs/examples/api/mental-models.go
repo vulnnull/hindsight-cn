@@ -126,7 +126,7 @@ func main() {
 		Q("team communication").Limit(5).Execute()
 
 	for _, hit := range results.Results {
-		fmt.Printf("%.3f  %s: %s\n", hit.Score, hit.Name, hit.Snippet)
+		fmt.Printf("%.3f  %s: %s\n", hit.Scores.Final, hit.Name, hit.Snippet)
 	}
 	// [/docs:search-mental-models]
 

@@ -849,6 +849,7 @@ type ApiSearchPagesRequest struct {
 	tags *[]string
 	tagsMatch *string
 	tagGroups *string
+	minScores *string
 	authorization *string
 }
 
@@ -879,6 +880,12 @@ func (r ApiSearchPagesRequest) TagsMatch(tagsMatch string) ApiSearchPagesRequest
 // JSON-encoded compound tag filter, same shape as recall&#39;s &#x60;tag_groups&#x60;, e.g. &#x60;[{\&quot;or\&quot;:[{\&quot;tags\&quot;:[\&quot;user:kate\&quot;],\&quot;match\&quot;:\&quot;all_strict\&quot;},{\&quot;tags\&quot;:[\&quot;team\&quot;]}]}]&#x60;. Top-level groups are AND-ed, and AND-ed with &#x60;tags&#x60;.
 func (r ApiSearchPagesRequest) TagGroups(tagGroups string) ApiSearchPagesRequest {
 	r.tagGroups = &tagGroups
+	return r
+}
+
+// JSON-encoded score floors, same shape as recall&#39;s &#x60;min_scores&#x60;, e.g. &#x60;{\&quot;semantic\&quot;:0.5}&#x60;. Only &#x60;semantic&#x60; (minimum vector similarity, 0-1) and &#x60;keyword&#x60; (minimum BM25 score) apply here, and each prunes only its own search arm: a page the other arm found still comes back. Page search runs no reranker, so &#x60;reranker&#x60; or &#x60;final&#x60; is a 400. Omit for no score filtering.
+func (r ApiSearchPagesRequest) MinScores(minScores string) ApiSearchPagesRequest {
+	r.minScores = &minScores
 	return r
 }
 
@@ -962,6 +969,9 @@ func (a *PagesAPIService) SearchPagesExecute(r ApiSearchPagesRequest) (*PageSear
 	}
 	if r.tagGroups != nil {
 		parameterAddToHeaderOrQuery(localVarQueryParams, "tag_groups", r.tagGroups, "form", "")
+	}
+	if r.minScores != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "min_scores", r.minScores, "form", "")
 	}
 	// to determine the Content-Type header
 	localVarHTTPContentTypes := []string{}

@@ -17,6 +17,7 @@ import pytest
 
 from hindsight_api.engine import memory_engine as engine_mod
 from hindsight_api.engine.memory_engine import MemoryEngine
+from hindsight_api.engine.response_models import MinScores
 from hindsight_api.engine.retain import embedding_utils
 
 # Every assertion here reads the SQL this search emitted (`search.conn.queries`). A store that owns
@@ -85,6 +86,7 @@ def search(monkeypatch):
         query: str = "some query",
         ext: str = "native",
         bm25_selective_terms: bool = False,
+        min_scores: MinScores | None = None,
     ):
         async def fake_embed(embeddings, texts, *, input_type=None):
             return [embedding]
@@ -107,7 +109,7 @@ def search(monkeypatch):
         )
         resolved.clear()
         resolved["enable_text_search"] = enable_text_search
-        return await engine.search_pages("bank-1", query, request_context=object())
+        return await engine.search_pages("bank-1", query, min_scores=min_scores, request_context=object())
 
     return SimpleNamespace(run=run, conn=conn, engine=engine)
 
@@ -217,3 +219,72 @@ async def test_native_selective_terms_pruning(search, monkeypatch):
     assert received_args["max_terms"] == 20
     assert len(received_args["tokens"]) == 25
     assert search.conn.params[0] == ("[0.1, 0.2]", "bank-1", "selected | tokens")
+
+
+# min_scores (#6253): each floor gates only its own arm, on every path the search can take.
+
+
+@pytest.mark.asyncio
+async def test_unset_min_scores_emits_no_gate(search):
+    await search.run(enable_text_search=True, embedding=[0.1, 0.2])
+    sql = search.conn.queries[0]
+    assert "semantic >=" not in sql
+    assert "keyword >=" not in sql
+
+
+@pytest.mark.asyncio
+async def test_fused_floors_gate_only_their_own_arm(search):
+    await search.run(enable_text_search=True, embedding=[0.1, 0.2], min_scores=MinScores(semantic=0.4))
+    sql = search.conn.queries[0]
+    assert "(SELECT * FROM vec WHERE semantic >= 0.4) vec" in sql
+    assert "FROM bm WHERE" not in sql, "a semantic floor must leave the keyword arm alone"
+
+    search.conn.queries.clear()
+    await search.run(enable_text_search=True, embedding=[0.1, 0.2], min_scores=MinScores(keyword=0.05))
+    sql = search.conn.queries[0]
+    assert "(SELECT * FROM bm WHERE keyword >= 0.05) bm" in sql
+    assert "FROM vec WHERE" not in sql, "a keyword floor must leave the semantic arm alone"
+
+
+@pytest.mark.asyncio
+async def test_vector_only_path_applies_the_semantic_floor(search):
+    await search.run(enable_text_search=False, embedding=[0.1, 0.2], min_scores=MinScores(semantic=0.4, keyword=9.0))
+    sql = search.conn.queries[0]
+    assert "WHERE r.semantic >= 0.4" in sql
+    assert "keyword >=" not in sql  # no keyword arm ran, so there is nothing for that floor to prune
+
+
+@pytest.mark.asyncio
+async def test_bm25_only_path_applies_the_keyword_floor(search):
+    await search.run(enable_text_search=True, embedding=None, min_scores=MinScores(semantic=0.4, keyword=0.05))
+    sql = search.conn.queries[0]
+    assert "WHERE r.keyword >= 0.05" in sql
+    assert "semantic >=" not in sql
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("floors", [MinScores(reranker=0.5), MinScores(final=0.5), MinScores(semantic=0.4, final=0.1)])
+async def test_reranker_and_final_floors_are_refused(search, floors):
+    from hindsight_api.engine.memory_engine import OperationValidationError
+
+    with pytest.raises(OperationValidationError) as exc:
+        await search.run(enable_text_search=True, embedding=[0.1, 0.2], min_scores=floors)
+    assert exc.value.status_code == 400
+    assert "semantic and min_scores.keyword" in exc.value.reason
+    assert search.conn.queries == []
+
+
+@pytest.mark.asyncio
+async def test_store_owned_bank_refuses_floors(search, monkeypatch):
+    """A store that ranks pages itself hands back one fused score, with no per-arm score to put a
+    floor on, so a floor is refused rather than silently ignored."""
+    from hindsight_api.engine import memories
+    from hindsight_api.engine.memory_engine import OperationValidationError
+
+    store = SimpleNamespace(store_owned_for=lambda bank_id: True)
+    monkeypatch.setattr(memories, "get_memories", lambda: store)
+
+    with pytest.raises(OperationValidationError) as exc:
+        await search.run(enable_text_search=True, embedding=[0.1, 0.2], min_scores=MinScores(semantic=0.4))
+    assert exc.value.status_code == 400
+    assert "external store" in exc.value.reason

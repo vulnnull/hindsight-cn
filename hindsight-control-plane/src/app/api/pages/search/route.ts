@@ -22,6 +22,9 @@ export async function GET(request: NextRequest) {
     }
     const query = new URLSearchParams({ q, limit });
     appendTagFilter(query, readTagFilter(request.nextUrl.searchParams));
+    // JSON-encoded score floors ({"semantic": 0.5}), passed through as the dataplane takes them.
+    const minScores = request.nextUrl.searchParams.get("min_scores");
+    if (minScores) query.set("min_scores", minScores);
     const path = `/pages/search?${query}`;
     const response = await fetch(dataplaneBankUrl(bankId, path), {
       headers: getDataplaneHeaders(),

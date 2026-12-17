@@ -56,6 +56,11 @@ hindsight pages get-page "$BANK_ID" "$PAGE_ID"
 hindsight pages search "$BANK_ID" "how do we deploy" --limit 5
 # [/docs:search-pages]
 
+# [docs:search-score-floors]
+# Drop weak matches, so a query no page is about comes back empty
+hindsight pages search "$BANK_ID" "how do we deploy" --min-scores '{"semantic":0.5}'
+# [/docs:search-score-floors]
+
 # [docs:filter-by-tags]
 # Narrow the tree and search to pages carrying a tag (recall's tags / tags_match / tag_groups)
 hindsight pages tree "$BANK_ID" --tags type:runbook --tags-match any_strict

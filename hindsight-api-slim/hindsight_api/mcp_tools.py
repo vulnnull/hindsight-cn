@@ -2857,7 +2857,13 @@ async def _do_get_page_tree(memory: MemoryEngine, target_bank: str, request_cont
 
 
 async def _do_search_pages(
-    memory: MemoryEngine, target_bank: str, request_context: RequestContext, *, query: str, limit: int
+    memory: MemoryEngine,
+    target_bank: str,
+    request_context: RequestContext,
+    *,
+    query: str,
+    limit: int,
+    min_scores: dict | None = None,
 ) -> dict[str, Any]:
     """Shared implementation for the search_pages MCP tool variants.
 
@@ -2866,18 +2872,32 @@ async def _do_search_pages(
     results, not a validation round trip.
     """
     results = await memory.search_pages(
-        bank_id=target_bank, query=query, limit=max(1, min(limit, 50)), request_context=request_context
+        bank_id=target_bank,
+        query=query,
+        limit=max(1, min(limit, 50)),
+        min_scores=MinScores.model_validate(min_scores) if min_scores is not None else None,
+        request_context=request_context,
     )
     return {"results": results, "total": len(results)}
 
 
 async def _do_search_mental_models(
-    memory: MemoryEngine, target_bank: str, request_context: RequestContext, *, query: str, limit: int
+    memory: MemoryEngine,
+    target_bank: str,
+    request_context: RequestContext,
+    *,
+    query: str,
+    limit: int,
+    min_scores: dict | None = None,
 ) -> dict[str, Any]:
     """Shared implementation for the search_mental_models MCP tool variants. ``limit`` is clamped
     like search_pages'."""
     results = await memory.search_mental_models(
-        bank_id=target_bank, query=query, limit=max(1, min(limit, 50)), request_context=request_context
+        bank_id=target_bank,
+        query=query,
+        limit=max(1, min(limit, 50)),
+        min_scores=MinScores.model_validate(min_scores) if min_scores is not None else None,
+        request_context=request_context,
     )
     return {"results": results, "total": len(results)}
 
@@ -3085,8 +3105,10 @@ def _register_get_page_tree(mcp: FastMCP, memory: MemoryEngine, config: MCPTools
 def _register_search_pages(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig) -> None:
     """Register the search_pages tool."""
 
-    async def _run(target_bank: str, query: str, limit: int) -> Any:
-        return await _do_search_pages(memory, target_bank, _get_request_context(config), query=query, limit=limit)
+    async def _run(target_bank: str, query: str, limit: int, min_scores: dict | None) -> Any:
+        return await _do_search_pages(
+            memory, target_bank, _get_request_context(config), query=query, limit=limit, min_scores=min_scores
+        )
 
     if config.include_bank_id_param:
 
@@ -3094,6 +3116,7 @@ def _register_search_pages(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsC
         async def search_pages(
             query: str,
             limit: int = 10,
+            min_scores: dict | None = None,
             bank_id: str | None = None,
         ) -> str:
             """
@@ -3106,6 +3129,9 @@ def _register_search_pages(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsC
             Args:
                 query: What to search for
                 limit: Maximum pages to return (1-50, default: 10)
+                min_scores: Optional score floors as an object with "semantic" (minimum vector similarity,
+                    0-1) and/or "keyword" (minimum BM25 score), e.g. {"semantic": 0.5}. Each prunes only its
+                    own search arm. Omit for no filtering; "reranker"/"final" are not supported here.
                 bank_id: Optional bank (defaults to session bank). Use for cross-bank operations.
             """
             return await _run_tool(
@@ -3113,7 +3139,7 @@ def _register_search_pages(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsC
                 bank_id=bank_id,
                 as_json=True,
                 action="searching pages",
-                run=lambda target_bank: _run(target_bank, query, limit),
+                run=lambda target_bank: _run(target_bank, query, limit, min_scores),
             )
 
     else:
@@ -3122,6 +3148,7 @@ def _register_search_pages(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsC
         async def search_pages(
             query: str,
             limit: int = 10,
+            min_scores: dict | None = None,
         ) -> dict:
             """
             Find pages by relevance (hybrid keyword + semantic search).
@@ -3133,22 +3160,25 @@ def _register_search_pages(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsC
             Args:
                 query: What to search for
                 limit: Maximum pages to return (1-50, default: 10)
+                min_scores: Optional score floors as an object with "semantic" (minimum vector similarity,
+                    0-1) and/or "keyword" (minimum BM25 score), e.g. {"semantic": 0.5}. Each prunes only its
+                    own search arm. Omit for no filtering; "reranker"/"final" are not supported here.
             """
             return await _run_tool(
                 config,
                 bank_id=None,
                 as_json=False,
                 action="searching pages",
-                run=lambda target_bank: _run(target_bank, query, limit),
+                run=lambda target_bank: _run(target_bank, query, limit, min_scores),
             )
 
 
 def _register_search_mental_models(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig) -> None:
     """Register the search_mental_models tool."""
 
-    async def _run(target_bank: str, query: str, limit: int) -> Any:
+    async def _run(target_bank: str, query: str, limit: int, min_scores: dict | None) -> Any:
         return await _do_search_mental_models(
-            memory, target_bank, _get_request_context(config), query=query, limit=limit
+            memory, target_bank, _get_request_context(config), query=query, limit=limit, min_scores=min_scores
         )
 
     if config.include_bank_id_param:
@@ -3157,6 +3187,7 @@ def _register_search_mental_models(mcp: FastMCP, memory: MemoryEngine, config: M
         async def search_mental_models(
             query: str,
             limit: int = 10,
+            min_scores: dict | None = None,
             bank_id: str | None = None,
         ) -> str:
             """
@@ -3169,6 +3200,9 @@ def _register_search_mental_models(mcp: FastMCP, memory: MemoryEngine, config: M
             Args:
                 query: What to search for
                 limit: Maximum mental models to return (1-50, default: 10)
+                min_scores: Optional score floors as an object with "semantic" (minimum vector similarity,
+                    0-1) and/or "keyword" (minimum BM25 score), e.g. {"semantic": 0.5}. Each prunes only its
+                    own search arm. Omit for no filtering; "reranker"/"final" are not supported here.
                 bank_id: Optional bank (defaults to session bank). Use for cross-bank operations.
             """
             return await _run_tool(
@@ -3176,7 +3210,7 @@ def _register_search_mental_models(mcp: FastMCP, memory: MemoryEngine, config: M
                 bank_id=bank_id,
                 as_json=True,
                 action="searching mental models",
-                run=lambda target_bank: _run(target_bank, query, limit),
+                run=lambda target_bank: _run(target_bank, query, limit, min_scores),
             )
 
     else:
@@ -3185,6 +3219,7 @@ def _register_search_mental_models(mcp: FastMCP, memory: MemoryEngine, config: M
         async def search_mental_models(
             query: str,
             limit: int = 10,
+            min_scores: dict | None = None,
         ) -> dict:
             """
             Find mental models by relevance (hybrid keyword + semantic search).
@@ -3196,13 +3231,16 @@ def _register_search_mental_models(mcp: FastMCP, memory: MemoryEngine, config: M
             Args:
                 query: What to search for
                 limit: Maximum mental models to return (1-50, default: 10)
+                min_scores: Optional score floors as an object with "semantic" (minimum vector similarity,
+                    0-1) and/or "keyword" (minimum BM25 score), e.g. {"semantic": 0.5}. Each prunes only its
+                    own search arm. Omit for no filtering; "reranker"/"final" are not supported here.
             """
             return await _run_tool(
                 config,
                 bank_id=None,
                 as_json=False,
                 action="searching mental models",
-                run=lambda target_bank: _run(target_bank, query, limit),
+                run=lambda target_bank: _run(target_bank, query, limit, min_scores),
             )
 
 

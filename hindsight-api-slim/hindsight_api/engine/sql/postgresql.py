@@ -21,14 +21,17 @@ class PageBm25Arm:
     already prefixed with ``AND `` — empty when the backend ranks every row and
     needs no gate.
 
-    There is deliberately no raw-score field: each backend's operator returns its
-    own scale (``ts_rank_cd``, a negated distance, ``paradedb.score``), and the
-    caller ranks off ``order_by`` and normalizes the rank instead, so the score it
-    reports means the same thing on every backend.
+    ``score`` is the backend's raw keyword score, higher = better. Page search ranks
+    off ``order_by`` and normalizes the rank, so its ``score`` means the same thing
+    on every backend; the raw value only backs the opt-in ``min_scores.keyword``
+    floor and the per-hit ``keyword`` diagnostic (#6253), the way recall reports
+    its own. Each backend has its own scale (``ts_rank_cd``, a negated distance,
+    ``paradedb.score``), so a floor tuned on one does not carry to another.
     """
 
     order_by: str
     match_filter: str
+    score: str
 
 
 def pg_search_should(fn: str, fields: tuple[str, ...], text_param: str, tokenizer: str, max_query_terms: int) -> str:
@@ -124,6 +127,7 @@ def page_bm25_arm(
         # OR-joined, escaped terms from OracleDialect.prepare_bm25_text. The PG
         # text-search extensions do not exist here, so this wins over them.
         return PageBm25Arm(
+            score="SCORE(1)",
             order_by="SCORE(1) DESC",
             # ACCUM instead of the OR the dialect joins terms with: pages matching more
             # query terms rank higher, which OR (max of term scores) does not do.
@@ -141,6 +145,7 @@ def page_bm25_arm(
         # tokenize() is STABLE, so inline it would run again for every row (#5408).
         expr = f"-({a}.search_vector <&> (SELECT to_bm25query('{index}', tokenize({p}, 'llmlingua2'))))"
         return PageBm25Arm(
+            score=expr,
             order_by=f"{expr} DESC",
             # Gate on a positive score: the operator ranks every row, so a bare
             # LIMIT would pad the arm with zero-score non-matches.
@@ -160,6 +165,7 @@ def page_bm25_arm(
             max_query_terms,
         )
         return PageBm25Arm(
+            score=score,
             order_by=f"{score} DESC",
             match_filter=f"AND {key} @@@ {pg_search_function_schema}.boolean(should => {should})",
         )
@@ -170,6 +176,7 @@ def page_bm25_arm(
         # order by the raw ASC distance so the index drives the ordering.
         distance = f"{a}.{'text' if single else 'content'} <@> to_bm25query({p}, '{index}')"
         return PageBm25Arm(
+            score=f"-({distance})",
             order_by=f"{distance} ASC",
             # The passages' keyword arm keeps matches only: `<@>` ranks every row (a non-match scores 0),
             # so the arm's LIMIT filled with passages holding none of the words, and each counted as a
@@ -196,6 +203,7 @@ def page_bm25_arm(
             f"FROM unnest(pgroonga_tokenize({p}, 'tokenizer', 'TokenBigram', 'normalizer', 'NormalizerNFKC150')) AS elem)"
         )
         return PageBm25Arm(
+            score=score,
             order_by=f"{score} DESC, " + tiebreak.get(table, f"{a}.id"),
             match_filter=f"AND {document} &@~ {query_expr}",
         )
@@ -214,9 +222,14 @@ def page_bm25_arm(
     # (search_pages runs no reranker either way).
     if single:  # session_turns: 'simple' words, as their search_vector is written (turns.py)
         score = f"ts_rank_cd({a}.search_vector, to_tsquery('simple', {p}))"
-        return PageBm25Arm(order_by=f"{score} DESC", match_filter=f"AND {a}.search_vector @@ to_tsquery('simple', {p})")
+        return PageBm25Arm(
+            score=score,
+            order_by=f"{score} DESC",
+            match_filter=f"AND {a}.search_vector @@ to_tsquery('simple', {p})",
+        )
     score = f"ts_rank_cd({a}.search_vector, to_tsquery('english', {p}))"
     return PageBm25Arm(
+        score=score,
         order_by=f"{score} DESC",
         match_filter=f"AND {a}.search_vector @@ to_tsquery('english', {p})",
     )

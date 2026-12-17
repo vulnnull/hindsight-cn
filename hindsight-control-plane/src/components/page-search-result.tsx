@@ -8,7 +8,7 @@ export interface PageSearchHit {
   id: string;
   name: string;
   snippet: string;
-  score: number;
+  scores: { final: number };
   updated_at?: string | null;
 }
 
@@ -43,9 +43,9 @@ export function PageSearchResult({ hit, rank, path, selected, onClick }: Props) 
         <span className="text-sm truncate">{hit.name}</span>
         <span
           className="ml-auto pl-2 text-xs tabular-nums text-muted-foreground"
-          title={String(hit.score)}
+          title={String(hit.scores.final)}
         >
-          {Number(hit.score.toPrecision(4))}
+          {Number(hit.scores.final.toPrecision(4))}
         </span>
       </span>
       {hit.snippet && (

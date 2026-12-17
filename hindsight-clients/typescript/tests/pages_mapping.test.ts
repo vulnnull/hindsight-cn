@@ -156,6 +156,16 @@ describe("searchPages mapping", () => {
 
     expect((mockedSearch.mock.calls[0][0].query as any).limit).toBe(5);
   });
+
+  test("sends minScores JSON-encoded as min_scores, and nothing when unset", async () => {
+    await client.searchPages("bank", "deploy", { minScores: { semantic: 0.5 } });
+    expect(JSON.parse((mockedSearch.mock.calls[0][0].query as any).min_scores)).toEqual({
+      semantic: 0.5,
+    });
+
+    await client.searchPages("bank", "deploy");
+    expect("min_scores" in (mockedSearch.mock.calls[1][0].query as any)).toBe(false);
+  });
 });
 
 describe("page tag filter mapping", () => {

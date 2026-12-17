@@ -186,7 +186,7 @@ async def tool_search_mental_models(
         exclude_ids=exclude_ids,
         conn=conn,
     )
-    relevance_by_id = {str(r["id"]): float(r["score"]) for r in ranked}
+    relevance_by_id = {str(r["id"]): float(r["scores"]["final"]) for r in ranked}
     rows = (
         await conn.fetch(
             f"""

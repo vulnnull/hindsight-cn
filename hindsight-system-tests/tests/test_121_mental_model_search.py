@@ -61,4 +61,6 @@ async def test_an_agent_searches_mental_models_over_mcp(client, llm, hindsight_s
 
     assert found["results"][0]["id"] == created.mental_model_id
     over_http = await client.mental_models.search_mental_models(bank_id, q="refund policy")
-    assert [(r["id"], r["score"]) for r in found["results"]] == [(r.id, r.score) for r in over_http.results]
+    assert [(r["id"], r["scores"]["final"]) for r in found["results"]] == [
+        (r.id, r.scores.final) for r in over_http.results
+    ]

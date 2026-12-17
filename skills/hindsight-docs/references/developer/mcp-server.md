@@ -379,6 +379,7 @@ Find mental models by relevance: the same hybrid BM25 + vector search as `search
 |-----------|------|----------|-------------|
 | `query` | string | Yes | What to search for |
 | `limit` | integer | No | Maximum mental models to return, 1–50 (default: 10) |
+| `min_scores` | object | No | Score floors: `semantic` (vector similarity, 0–1) and/or `keyword` (BM25), e.g. `{"semantic": 0.5}`. Each drops results only from its own half of the search. `reranker` and `final` are not supported here |
 
 ---
 
@@ -744,6 +745,7 @@ Find pages by relevance (hybrid BM25 + vector search over page names and content
 |-----------|------|----------|-------------|
 | `query` | string | Yes | What to search for |
 | `limit` | integer | No | Maximum pages to return, 1–50 (default: 10) |
+| `min_scores` | object | No | Score floors: `semantic` (vector similarity, 0–1) and/or `keyword` (BM25), e.g. `{"semantic": 0.5}`. Each drops results only from its own half of the search. `reranker` and `final` are not supported here |
 
 ---
 

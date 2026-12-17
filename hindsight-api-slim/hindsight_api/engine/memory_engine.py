@@ -815,6 +815,7 @@ from .response_models import (
     LLMCallTrace,
     MemoryFact,
     MinScores,
+    PageSearchScores,
     RecallScores,
     ReflectResult,
     TemporalWindow,
@@ -22276,6 +22277,7 @@ class MemoryEngine(MemoryEngineInterface):
         *,
         limit: int = 10,
         tag_filter: PageTagFilter | None = None,
+        min_scores: MinScores | None = None,
         request_context: "RequestContext",
     ) -> list[dict[str, Any]]:
         """Doc-level hybrid search over a bank's pages.
@@ -22309,12 +22311,21 @@ class MemoryEngine(MemoryEngineInterface):
 
         ``tag_filter`` restricts every arm to the pages whose tags match it, before
         ranking, so a filtered search still fills ``limit`` from the matching pages.
+
+        ``min_scores`` gives the search a way to say "nothing relevant" (#6253): since
+        ``scores.final`` is a rank, the best page always comes back near 1.0. Only its
+        retrieval-level floors apply, with recall's meaning — ``semantic`` prunes the
+        vector arm by cosine similarity, ``keyword`` the BM25 arm by raw keyword score,
+        each only its own arm. Each hit carries a recall-style ``scores`` object: the raw
+        ``semantic`` / ``keyword`` score of the arms that surfaced it (``None``
+        otherwise), so a caller can pick a floor. ``reranker`` / ``final`` are refused: no reranker runs here.
         """
         return await self._hybrid_search_mental_models(
             bank_id,
             query,
             limit=limit,
             tag_filter=tag_filter,
+            min_scores=min_scores,
             request_context=request_context,
             pages_only=True,
             operation=BankReadOperation.SEARCH_KNOWLEDGE_BASE,
@@ -22327,15 +22338,18 @@ class MemoryEngine(MemoryEngineInterface):
         *,
         limit: int = 10,
         tag_filter: PageTagFilter | None = None,
+        min_scores: MinScores | None = None,
         request_context: "RequestContext",
     ) -> list[dict[str, Any]]:
         """:meth:`search_pages` over every mental model in the bank, the ones that back a page and
-        the standalone ones alike. Same arms, same fusion, same score; ``id`` is the mental model's."""
+        the standalone ones alike. Same arms, same fusion, same score, same ``min_scores``; ``id`` is
+        the mental model's."""
         return await self._hybrid_search_mental_models(
             bank_id,
             query,
             limit=limit,
             tag_filter=tag_filter,
+            min_scores=min_scores,
             request_context=request_context,
             pages_only=False,
             operation=BankReadOperation.SEARCH_MENTAL_MODELS,
@@ -22348,6 +22362,7 @@ class MemoryEngine(MemoryEngineInterface):
         *,
         limit: int,
         tag_filter: PageTagFilter | None,
+        min_scores: MinScores | None,
         request_context: "RequestContext",
         pages_only: bool,
         operation: BankReadOperation,
@@ -22355,6 +22370,13 @@ class MemoryEngine(MemoryEngineInterface):
         """The body of :meth:`search_pages` and :meth:`search_mental_models`. ``pages_only`` ranks
         through the page tree (folders out, ``id`` is the page's); otherwise straight off
         ``mental_models`` (``id`` is the mental model's)."""
+        min_scores = min_scores or MinScores()
+        if min_scores.reranker is not None or min_scores.final is not None:
+            raise OperationValidationError(
+                "Page search supports only min_scores.semantic and min_scores.keyword: it runs no reranker, "
+                "and its score is a rank, not a relevance.",
+                status_code=400,
+            )
         tag_filter = await self._page_read_filter(bank_id, operation, tag_filter or PageTagFilter(), request_context)
         # Search returns documents only, so the caller's tag scope simply joins the filter.
         tag_scope = await self._tag_scope(bank_id, request_context)
@@ -22381,6 +22403,7 @@ class MemoryEngine(MemoryEngineInterface):
             tag_filter=tag_filter,
             pages_only=pages_only,
             enable_text_search=bool(bank_config.get("enable_text_search", True)),
+            min_scores=min_scores,
         )
 
     async def _rank_mental_models(
@@ -22395,13 +22418,17 @@ class MemoryEngine(MemoryEngineInterface):
         enable_text_search: bool,
         exclude_ids: list[str] | None = None,
         conn: DatabaseConnection | None = None,
+        min_scores: MinScores | None = None,
     ) -> list[dict[str, Any]]:
         """The ranking half of :meth:`_hybrid_search_mental_models`: BM25 over the whole page text
         fused with the page vector, for a caller that has already authorized the read and scoped
         ``tag_filter``. Reflect's page search calls it directly, so it ranks pages the same way the
         page search API does — the BM25 arm is what sees past the ~512 tokens the page vector
         covers (#6010). ``exclude_ids`` drops mental models (a refresh must not find itself).
-        ``conn`` reuses a connection the caller already holds instead of taking a second one."""
+        ``conn`` reuses a connection the caller already holds instead of taking a second one.
+        ``min_scores`` carries the semantic / keyword floors, already checked by the caller."""
+        sem_floor = min_scores.semantic if min_scores else None
+        kw_floor = min_scores.keyword if min_scores else None
         # Over-fetch each arm so RRF has room to reorder before the final cut.
         fetch = min(max(limit * 4, 40), 200)
         emb_str = str(embedding) if embedding else None
@@ -22451,6 +22478,13 @@ class MemoryEngine(MemoryEngineInterface):
 
         store = get_memories()
         if store.store_owned_for(bank_id):
+            if sem_floor is not None or kw_floor is not None:
+                # The store fuses its arms itself and hands back ids and one score only, so there is
+                # no per-arm score here to put a floor on.
+                raise OperationValidationError(
+                    "min_scores is not supported for this bank: its pages are searched by an external store.",
+                    status_code=400,
+                )
             # The tag scope goes to the store so out-of-scope pages never take a ranked slot;
             # `exclude_ids` (a handful at most) is dropped at hydration, inside the over-fetch.
             matches = await store.search_pages(
@@ -22491,7 +22525,9 @@ class MemoryEngine(MemoryEngineInterface):
                     "snippet": _page_snippet(r["content"]),
                     # Same normalized single-arm RRF curve as the SQL paths below, so a
                     # store-owned bank's scores mean what a Postgres-ranked bank's do.
-                    "score": _PAGE_RRF_NORM / (_PAGE_RRF_K + 1 + order[r["mental_model_id"]]),
+                    "scores": PageSearchScores(
+                        final=_PAGE_RRF_NORM / (_PAGE_RRF_K + 1 + order[r["mental_model_id"]])
+                    ).model_dump(),
                     "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None,
                 }
                 for r in rows
@@ -22519,6 +22555,18 @@ class MemoryEngine(MemoryEngineInterface):
         if not include_bm25 and emb_str is None:
             return []
 
+        # The min_scores floors (#6253). Each arm already orders by its own score and keeps the top
+        # slice, so filtering that slice from the outside keeps exactly the rows an inner predicate
+        # would — the same trick recall's keyword arm uses (build_bm25_arm) — while leaving the
+        # ordered scan (ANN index, BM25 operator) untouched. It is also the only place a floor can
+        # go on backends whose score is valid only in the target list (pgroonga, pg_search).
+        # Floors are floats from a validated model, inlined with !r as recall's are (bm25_score_gate).
+        sem_score = "(1 - (mm.embedding <=> $1::vector))"
+        sem_gate = f"semantic >= {float(sem_floor)!r}" if sem_floor is not None else None
+        kw_gate = f"keyword >= {float(kw_floor)!r}" if kw_floor is not None else None
+        vec_src = f"(SELECT * FROM vec WHERE {sem_gate}) vec" if sem_gate else "vec"
+        bm_src = f"(SELECT * FROM bm WHERE {kw_gate}) bm" if kw_gate else "bm"
+
         async with nullcontext(conn) if conn is not None else acquire_with_retry(await self._get_backend()) as db:
             # Two binds precede the filter on the vector-only and BM25-only paths, three on the fused one.
             tags_clause = filters(4 if emb_str is not None and include_bm25 else 3)
@@ -22527,13 +22575,16 @@ class MemoryEngine(MemoryEngineInterface):
                 sql = f"""
                     SELECT {cols},
                            mm.content, mm.source_query, mm.last_refreshed_at AS updated_at,
-                           {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector)) AS score
+                           {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector)) AS score,
+                           {sem_score} AS semantic, NULL AS keyword
                     FROM {src}
                     WHERE {scope(2)} AND mm.embedding IS NOT NULL
                           {tags_clause.sql}
                     ORDER BY mm.embedding <=> $1::vector
                     LIMIT {limit}
                 """
+                if sem_gate:
+                    sql = f"SELECT * FROM ({sql}) r WHERE r.{sem_gate} ORDER BY r.score DESC"
                 rows = await db.fetch(sql, emb_str, bank_id, *tags_clause.params)
             else:
                 # Same builder the memory-recall BM25 arm uses, so the two paths cannot
@@ -22571,7 +22622,8 @@ class MemoryEngine(MemoryEngineInterface):
                     sql = f"""
                         WITH vec AS (
                             SELECT {key} AS page_id,
-                                   ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector) AS rnk
+                                   ROW_NUMBER() OVER (ORDER BY mm.embedding <=> $1::vector) AS rnk,
+                                   {sem_score} AS semantic
                             FROM {src}
                             WHERE {scope(2)} AND mm.embedding IS NOT NULL
                                   {tags_clause.sql}
@@ -22580,7 +22632,8 @@ class MemoryEngine(MemoryEngineInterface):
                         ),
                         bm AS (
                             SELECT {key} AS page_id,
-                                   ROW_NUMBER() OVER (ORDER BY {bm25.order_by}) AS rnk
+                                   ROW_NUMBER() OVER (ORDER BY {bm25.order_by}) AS rnk,
+                                   {bm25.score} AS keyword
                             FROM {src}
                             WHERE {scope(2)}
                                   {bm25.match_filter}
@@ -22591,11 +22644,13 @@ class MemoryEngine(MemoryEngineInterface):
                         fused AS (
                             SELECT COALESCE(vec.page_id, bm.page_id) AS page_id,
                                    ({_PAGE_RRF_NORM} / 2) * (COALESCE(1.0 / ({_PAGE_RRF_K} + vec.rnk), 0)
-                                                                + COALESCE(1.0 / ({_PAGE_RRF_K} + bm.rnk), 0)) AS score
-                            FROM vec FULL OUTER JOIN bm ON vec.page_id = bm.page_id
+                                                                + COALESCE(1.0 / ({_PAGE_RRF_K} + bm.rnk), 0)) AS score,
+                                   vec.semantic, bm.keyword
+                            FROM {vec_src} FULL OUTER JOIN {bm_src} ON vec.page_id = bm.page_id
                         )
                         SELECT {cols},
-                               mm.content, mm.source_query, mm.last_refreshed_at AS updated_at, f.score
+                               mm.content, mm.source_query, mm.last_refreshed_at AS updated_at, f.score,
+                               f.semantic, f.keyword
                         FROM fused f
                         {hydrate}
                         ORDER BY f.score DESC
@@ -22620,7 +22675,8 @@ class MemoryEngine(MemoryEngineInterface):
                     sql = f"""
                         SELECT {cols},
                                mm.content, mm.source_query, mm.last_refreshed_at AS updated_at,
-                               {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY {bm25.order_by})) AS score
+                               {_PAGE_RRF_NORM} / ({_PAGE_RRF_K} + ROW_NUMBER() OVER (ORDER BY {bm25.order_by})) AS score,
+                               NULL AS semantic, {bm25.score} AS keyword
                         FROM {src}
                         WHERE {scope(1)}
                               {bm25.match_filter}
@@ -22628,6 +22684,8 @@ class MemoryEngine(MemoryEngineInterface):
                         ORDER BY {bm25.order_by}
                         LIMIT {limit}
                     """
+                    if kw_gate:
+                        sql = f"SELECT * FROM ({sql}) r WHERE r.{kw_gate} ORDER BY r.score DESC"
                     rows = await db.fetch(sql, bank_id, bm25_text, *tags_clause.params)
 
         return [
@@ -22637,7 +22695,13 @@ class MemoryEngine(MemoryEngineInterface):
                 "mental_model_id": r["mental_model_id"],
                 "source_query": r["source_query"],
                 "snippet": _page_snippet(r["content"]),
-                "score": float(r["score"]) if r["score"] is not None else 0.0,
+                # Recall's score shape minus `reranker` (none runs here): `final` is the
+                # rank-fusion score hits are ordered by.
+                "scores": PageSearchScores(
+                    final=float(r["score"]) if r["score"] is not None else 0.0,
+                    semantic=float(r["semantic"]) if r["semantic"] is not None else None,
+                    keyword=float(r["keyword"]) if r["keyword"] is not None else None,
+                ).model_dump(),
                 "updated_at": r["updated_at"].isoformat() if r["updated_at"] else None,
             }
             for r in rows

@@ -1423,6 +1423,7 @@ impl ApiClient {
         query: &types::Q,
         limit: Option<std::num::NonZeroU64>,
         filter: &PageTagFilter,
+        min_scores: Option<&str>,
         _verbose: bool,
     ) -> Result<types::PageSearchResponse> {
         self.runtime.block_on(async {
@@ -1431,6 +1432,7 @@ impl ApiClient {
                 .search_pages(
                     bank_id,
                     limit,
+                    min_scores,
                     query,
                     filter.tag_groups.as_deref(),
                     filter.tags(),
@@ -1449,6 +1451,7 @@ impl ApiClient {
         query: &types::Q,
         limit: Option<std::num::NonZeroU64>,
         filter: &PageTagFilter,
+        min_scores: Option<&str>,
         _verbose: bool,
     ) -> Result<types::MentalModelSearchResponse> {
         self.runtime.block_on(async {
@@ -1457,6 +1460,7 @@ impl ApiClient {
                 .search_mental_models(
                     bank_id,
                     limit,
+                    min_scores,
                     query,
                     filter.tag_groups.as_deref(),
                     filter.tags(),

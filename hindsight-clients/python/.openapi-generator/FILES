@@ -222,6 +222,7 @@ hindsight_client_api/models/page_node.py
 hindsight_client_api/models/page_response.py
 hindsight_client_api/models/page_search_response.py
 hindsight_client_api/models/page_search_result.py
+hindsight_client_api/models/page_search_scores.py
 hindsight_client_api/models/page_tree_response.py
 hindsight_client_api/models/prompt_block_model.py
 hindsight_client_api/models/prompt_message_model.py

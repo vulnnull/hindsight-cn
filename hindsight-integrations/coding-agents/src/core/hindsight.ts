@@ -1235,9 +1235,7 @@ export class HindsightClient {
   async searchPages(
     query: string,
     opts: { limit?: number; timeoutMs?: number } = {}
-  ): Promise<
-    { id: string; name: string; source_query?: string; snippet: string; score: number }[]
-  > {
+  ): Promise<{ id: string; name: string; source_query?: string; snippet: string }[]> {
     if (this.pagesSupported === false) throw new PagesUnavailableError();
     const q = `?q=${encodeURIComponent(query)}&limit=${opts.limit ?? this.pageSearchLimit}`;
     const r = await this.pagesReq("GET", `/search${q}`, undefined, [], opts.timeoutMs);
@@ -1252,7 +1250,6 @@ export class HindsightClient {
         name: string;
         source_query?: string | null;
         snippet?: string;
-        score?: number;
       }[];
     };
     return (j.results ?? []).map((x) => ({
@@ -1260,7 +1257,6 @@ export class HindsightClient {
       name: x.name,
       ...(x.source_query ? { source_query: x.source_query } : {}),
       snippet: x.snippet ?? "",
-      score: x.score ?? 0,
     }));
   }
 

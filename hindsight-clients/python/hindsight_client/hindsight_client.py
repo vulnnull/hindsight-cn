@@ -2012,6 +2012,7 @@ class Hindsight:
         tags: list[str] | None = None,
         tags_match: str | None = None,
         tag_groups: list[dict[str, Any]] | None = None,
+        min_scores: dict[str, float] | None = None,
     ):
         """
         Hybrid search over mental models (sync wrapper — prefer :meth:`asearch_mental_models` in async code).
@@ -2020,7 +2021,13 @@ class Hindsight:
         """
         return _run_async(
             self.asearch_mental_models(
-                bank_id=bank_id, q=q, limit=limit, tags=tags, tags_match=tags_match, tag_groups=tag_groups
+                bank_id=bank_id,
+                q=q,
+                limit=limit,
+                tags=tags,
+                tags_match=tags_match,
+                tag_groups=tag_groups,
+                min_scores=min_scores,
             )
         )
 
@@ -2032,6 +2039,7 @@ class Hindsight:
         tags: list[str] | None = None,
         tags_match: str | None = None,
         tag_groups: list[dict[str, Any]] | None = None,
+        min_scores: dict[str, float] | None = None,
     ):
         """
         Hybrid search over all of a bank's mental models, the ones behind pages included
@@ -2045,6 +2053,9 @@ class Hindsight:
             tags_match: 'any', 'all', 'any_strict', 'all_strict' or 'exact' (server default 'any',
                 which also returns untagged mental models)
             tag_groups: Compound boolean tag filter, same shape as recall's ``tag_groups``
+            min_scores: Score floors, same shape as recall's ``min_scores``, e.g. ``{"semantic": 0.5}``.
+                Only ``semantic`` (vector similarity, 0-1) and ``keyword`` (BM25) apply, each dropping
+                results only from its own half of the search; ``reranker``/``final`` are refused (400).
 
         Returns:
             MentalModelSearchResponse with ranked results
@@ -2056,6 +2067,7 @@ class Hindsight:
             tags=tags,
             tags_match=tags_match,
             tag_groups=json.dumps(tag_groups) if tag_groups else None,
+            min_scores=json.dumps(min_scores) if min_scores else None,
             _request_timeout=self._timeout,
         )
 
@@ -2477,6 +2489,7 @@ class Hindsight:
         tags: list[str] | None = None,
         tags_match: str | None = None,
         tag_groups: list[dict[str, Any]] | None = None,
+        min_scores: dict[str, float] | None = None,
     ):
         """
         Hybrid search over pages (sync wrapper — prefer :meth:`asearch_pages` in async code).
@@ -2485,7 +2498,13 @@ class Hindsight:
         """
         return _run_async(
             self.asearch_pages(
-                bank_id=bank_id, q=q, limit=limit, tags=tags, tags_match=tags_match, tag_groups=tag_groups
+                bank_id=bank_id,
+                q=q,
+                limit=limit,
+                tags=tags,
+                tags_match=tags_match,
+                tag_groups=tag_groups,
+                min_scores=min_scores,
             )
         )
 
@@ -2497,6 +2516,7 @@ class Hindsight:
         tags: list[str] | None = None,
         tags_match: str | None = None,
         tag_groups: list[dict[str, Any]] | None = None,
+        min_scores: dict[str, float] | None = None,
     ):
         """
         Hybrid search over pages (async — preferred over :meth:`search_pages`).
@@ -2509,6 +2529,9 @@ class Hindsight:
             tags_match: 'any', 'all', 'any_strict', 'all_strict' or 'exact' (server default 'any',
                 which also returns untagged pages)
             tag_groups: Compound boolean tag filter, same shape as recall's ``tag_groups``
+            min_scores: Score floors, same shape as recall's ``min_scores``, e.g. ``{"semantic": 0.5}``.
+                Only ``semantic`` (vector similarity, 0-1) and ``keyword`` (BM25) apply, each dropping
+                results only from its own half of the search; ``reranker``/``final`` are refused (400).
 
         Returns:
             PageSearchResponse with ranked results
@@ -2520,6 +2543,7 @@ class Hindsight:
             tags=tags,
             tags_match=tags_match,
             tag_groups=json.dumps(tag_groups) if tag_groups else None,
+            min_scores=json.dumps(min_scores) if min_scores else None,
             _request_timeout=self._timeout,
         )
 

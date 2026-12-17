@@ -106,7 +106,9 @@ class TestSearchPacksWholePagesUnderABudget:
         conn.fetch = AsyncMock(return_value=rows)
         engine = MagicMock()
         engine.compute_mental_models_are_stale = AsyncMock(return_value={str(r["id"]): False for r in rows})
-        engine._rank_mental_models = AsyncMock(return_value=[{"id": r["id"], "score": r["relevance"]} for r in rows])
+        engine._rank_mental_models = AsyncMock(
+            return_value=[{"id": r["id"], "scores": {"final": r["relevance"]}} for r in rows]
+        )
         return await tool_search_mental_models(engine, conn, "bank", "q", [0.1], **kwargs)
 
     @staticmethod

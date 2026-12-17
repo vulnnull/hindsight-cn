@@ -149,6 +149,23 @@ def test_search_forwards_query_and_limit(monkeypatch):
     assert captured["kwargs"]["limit"] == 5
 
 
+def test_search_forwards_min_scores_as_json(monkeypatch):
+    client = Hindsight(base_url="http://example.invalid")
+    for api, method in (("_pages_api", "search_pages"), ("_mental_models_api", "search_mental_models")):
+        captured: dict[str, object] = {}
+
+        async def fake(*args, **kwargs):
+            captured["kwargs"] = kwargs
+
+        monkeypatch.setattr(getattr(client, api), method, fake)
+        getattr(client, method)("bank-1", "q", min_scores={"semantic": 0.5})
+        # A GET carries the floors as one JSON-encoded query param, like tag_groups.
+        assert json.loads(captured["kwargs"]["min_scores"]) == {"semantic": 0.5}
+
+        getattr(client, method)("bank-1", "q")
+        assert captured["kwargs"]["min_scores"] is None
+
+
 def test_create_folder_maps_parent(monkeypatch):
     client = Hindsight(base_url="http://example.invalid")
     captured: dict[str, object] = {}
