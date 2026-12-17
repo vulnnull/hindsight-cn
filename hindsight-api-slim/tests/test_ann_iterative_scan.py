@@ -64,7 +64,7 @@ def test_retain_link_probing_does_not_resume():
 
 
 def test_backends_without_the_knobs_get_no_settings():
-    for ext in ("vchord", "pgvectorscale", "pg_diskann", "scann"):
+    for ext in ("pgvectorscale", "pg_diskann", "scann"):
         assert ann_search_tuning_settings(ext, kind="high_recall") == ()
         assert ann_search_tuning_settings(ext, kind="low_latency") == ()
 
@@ -361,3 +361,20 @@ def test_retain_probing_is_unaffected_by_the_switch(ann_config):
     settings = dict(ann_search_tuning_settings("pgvector", kind="low_latency"))
 
     assert settings == {"hnsw.ef_search": "60"}
+
+
+@pytest.mark.parametrize(
+    ("iterative", "cap", "expected"),
+    [
+        (True, 1234, (("vchordrq.max_scan_tuples", "1234"),)),
+        # VectorChord's scan always resumes, so its ceiling holds with pgvector's iterative scans off.
+        (False, 1234, (("vchordrq.max_scan_tuples", "1234"),)),
+        # 0 is only valid with iterative scans off, and would make VectorChord return nothing.
+        (False, 0, ()),
+    ],
+)
+def test_vchord_scan_ceiling_follows_max_scan_tuples(ann_config, iterative, cap, expected):
+    """VectorChord's default (-1) leaves a selective scan unbounded: ~100 s recalls (#7005)."""
+    ann_config("ann_iterative_scan", iterative)
+    ann_config("ann_max_scan_tuples", cap)
+    assert ann_search_tuning_settings("vchord", kind="high_recall") == expected

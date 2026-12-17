@@ -39,7 +39,9 @@ from hindsight_api.schema_context import _current_schema
 
 
 def _kb_arm(extension: str, **kwargs):
-    return page_bm25_arm(extension, table_alias="x", text_param="$5", table="kb_passages", **kwargs)
+    return page_bm25_arm(
+        extension, table_alias="x", text_param="$5", table="kb_passages", **kwargs, pgroonga_max_query_matches=3000
+    )
 
 
 def test_kb_keyword_arms_aim_at_the_passages_index():
@@ -67,8 +69,10 @@ def test_kb_keyword_arms_aim_at_the_passages_index():
 
 @pytest.mark.parametrize("extension", ["native", "vchord", "pg_textsearch", "pgroonga", "pg_search"])
 def test_mental_model_arms_are_unchanged_by_the_table_parameter(extension):
-    assert page_bm25_arm(extension, table_alias="mm", text_param="$3") == page_bm25_arm(
-        extension, table_alias="mm", text_param="$3", table="mental_models"
+    assert page_bm25_arm(
+        extension, table_alias="mm", text_param="$3", pgroonga_max_query_matches=3000
+    ) == page_bm25_arm(
+        extension, table_alias="mm", text_param="$3", table="mental_models", pgroonga_max_query_matches=3000
     )
 
 

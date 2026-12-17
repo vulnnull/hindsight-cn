@@ -91,8 +91,10 @@ def ann_max_scan_tuples() -> int:
     default the memory ceiling is never approached: squeezing work_mem to 256kB
     changes neither the rows returned nor the latency.
 
-    Approximate, and the initial scan is not counted, so even 1 leaves intact the
-    depth a query had before scans could resume.
+    On pgvector it is approximate, and the initial scan is not counted, so even 1
+    leaves intact the depth a query had before scans could resume. On VectorChord
+    (vchordrq.max_scan_tuples) it counts every row the scan visits, the first ones
+    included, so a value below an arm's LIMIT returns fewer rows.
     """
     from .config import get_config
 
@@ -114,8 +116,13 @@ def ann_max_scan_tuples() -> int:
 #   Hindsight's built-in vchord clause does not set lists, so the safe default
 #   is no session-level probe override; deployments that partition vchordrq
 #   indexes should attach probes to the index storage parameters instead.
+# - vchord's vchordrq.max_scan_tuples bounds a resumed scan like pgvector's
+#   hnsw.max_scan_tuples, and takes the same value.
 # - pgvectorscale / pg_diskann / scann do not expose an equivalent per-statement
 #   knob in the engine today, so the dispatcher returns no statements for them.
+#   Their scans are bounded by the query shape instead: the semantic arms apply
+#   the similarity floor outside the scan (build_semantic_arm), so the scan stops
+#   at its LIMIT however few rows clear the floor.
 #
 # hnsw.iterative_scan is what makes ef_search a *batch* size rather than a ceiling.
 # With it off (pgvector's default, and what Hindsight ran until now) the ground-layer
@@ -140,7 +147,20 @@ _ANN_TUNING_HIGH_RECALL: dict[str, tuple[tuple[str, str], ...]] = {
         # Value filled in per call by ann_search_tuning_settings().
         ("hnsw.max_scan_tuples", ""),
     ),
+    # VectorChord's scan always resumes until its LIMIT is met, and its own default
+    # (-1) puts no ceiling on that: a query whose filters (tags, dates) reject most
+    # rows walked the whole (bank, fact_type) index — ~100 s on a 594k-row bank
+    # (#7005). Same knob, same value as pgvector's. With vchordrq.prefilter off (the
+    # default) every candidate counts toward it, so the scan stops after that many.
+    # Like pgvector's, it is per session, so it also caps searches over the one
+    # mental_models vector index all banks share (page search): there, as on
+    # pgvector, a bank with few pages in a large table can get fewer vector hits
+    # than it has — bounded rather than a walk of every bank's pages.
+    "vchord": (("vchordrq.max_scan_tuples", ""),),
 }
+
+# The scan ceilings filled in per call from ann_max_scan_tuples().
+_SCAN_CAP_GUCS = frozenset({"hnsw.max_scan_tuples", "vchordrq.max_scan_tuples"})
 
 # (extension name, needs CASCADE) per configured backend, in install order.
 # Creation goes through _pg_extensions.create_extension so every extension lands
@@ -242,9 +262,14 @@ def ann_search_tuning_settings(ext: str, *, kind: str) -> tuple[tuple[str, str],
         raise ValueError(f"Unknown ANN tuning kind: {kind!r}")
     settings = table.get(_normalize_resolved(ext), ())
     if not iterative_scan_enabled():
-        return tuple(pair for pair in settings if pair[0] not in _ITERATIVE_SCAN_GUCS)
+        settings = tuple(pair for pair in settings if pair[0] not in _ITERATIVE_SCAN_GUCS)
+    cap = ann_max_scan_tuples()
+    # A cap below 1 is only accepted with iterative scans off, where it would make
+    # VectorChord return nothing: leave vchord unbounded rather than empty.
     return tuple(
-        (name, str(ann_max_scan_tuples()) if name == "hnsw.max_scan_tuples" else value) for name, value in settings
+        (name, str(cap) if name in _SCAN_CAP_GUCS else value)
+        for name, value in settings
+        if not (name in _SCAN_CAP_GUCS and cap < 1)
     )
 
 

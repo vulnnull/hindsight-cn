@@ -1308,6 +1308,7 @@ ENV_BM25_MIN_SCORE = "HINDSIGHT_API_BM25_MIN_SCORE"
 ENV_BM25_MAX_QUERY_TERMS = "HINDSIGHT_API_BM25_MAX_QUERY_TERMS"
 ENV_BM25_SELECTIVE_TERMS = "HINDSIGHT_API_BM25_SELECTIVE_TERMS"
 ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ"
+ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES = "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES"
 ENV_RECALL_MAX_CANDIDATES_PER_SOURCE = "HINDSIGHT_API_RECALL_MAX_CANDIDATES_PER_SOURCE"
 # Per-strategy recall boost. Prioritises specific retrieval arms (semantic,
 # bm25, graph, temporal) on recall via a human priority level — e.g.
@@ -1624,6 +1625,11 @@ DEFAULT_BM25_SELECTIVE_TERMS = True
 # of the bank and can push PostgreSQL off the GIN index (#6953). The rarest term
 # is always kept so the query never goes empty. 1.0 keeps every term (off).
 DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = 1.0
+# Most rows a pgroonga keyword query's terms may match, summed over the whole table (#7440). The
+# pgroonga index spans every bank and the bank filter runs after it, so a query costs about the rows
+# its terms match table-wide; terms are kept rarest first while their matches fit, and the rarest is
+# always kept. 0 drops the budget (every term kept, up to bm25_max_query_terms).
+DEFAULT_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES = 3000
 # Per-source candidate cap applied to each retrieval arm (semantic, BM25, graph,
 # temporal) before RRF, so a single over-expanding backend cannot fill the
 # reranker's global candidate budget on its own. 0 disables the cap.
@@ -4545,6 +4551,7 @@ class HindsightConfig:
     bm25_max_query_terms: int = DEFAULT_BM25_MAX_QUERY_TERMS
     bm25_selective_terms: bool = DEFAULT_BM25_SELECTIVE_TERMS
     text_search_extension_native_max_term_doc_freq: float = DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ
+    text_search_extension_pgroonga_max_query_matches: int = DEFAULT_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES
 
     # Webhook SSRF hardening (static, server-level only — deliberately NOT
     # per-bank configurable: a tenant must not be able to re-open the private
@@ -5843,6 +5850,11 @@ class HindsightConfig:
                 ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ,
                 os.getenv(ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ),
                 DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ,
+            ),
+            text_search_extension_pgroonga_max_query_matches=_parse_non_negative_int(
+                ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES,
+                os.getenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES),
+                DEFAULT_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES,
             ),
             recall_max_candidates_per_source=int(
                 os.getenv(ENV_RECALL_MAX_CANDIDATES_PER_SOURCE, str(DEFAULT_RECALL_MAX_CANDIDATES_PER_SOURCE))

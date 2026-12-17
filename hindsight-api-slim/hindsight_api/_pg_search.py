@@ -71,12 +71,28 @@ def normalize_pg_search_tokenizer(value: str | None) -> str:
     )
 
 
+#: The structured columns each table's BM25 arm filters on, by table (#7479). Outside the index,
+#: pg_search evaluates each one as a match-all scan with a heap fetch per row, so an arm cost about
+#: (filters x table rows) whatever its LIMIT. Indexed as ``pdb.literal`` (one exact term), a plain
+#: ``bank_id = $n`` / ``fact_type = '...'`` is pushed into the scan as a term query. ``tags`` is left
+#: out: pg_search does not push ``tags && $n`` / ``tags @> $n`` into the scan, so indexing it would
+#: only grow the index; those filters now run over the bank's rows instead of the table's.
+PG_SEARCH_FILTER_FIELDS: dict[str, tuple[str, ...]] = {
+    "memory_units": ("(bank_id::pdb.literal)", "(fact_type::pdb.literal)"),
+    "mental_models": ("(bank_id::pdb.literal)",),
+}
+
+
 def pg_search_bm25_columns(
     key_field: str,
     text_fields: Sequence[str],
     tokenizer: str | None,
+    filter_fields: Sequence[str] = (),
 ) -> str:
     """Build a ParadeDB BM25 column list for CREATE INDEX.
+
+    ``filter_fields`` are appended verbatim (``PG_SEARCH_FILTER_FIELDS``); they need the
+    ``pdb.literal`` type, so callers pass them only where it exists.
 
     The tokenizer pseudo-types stay in ``pdb`` even on distributions that install
     the pg_search *functions* under a custom schema (see
@@ -86,7 +102,5 @@ def pg_search_bm25_columns(
     """
 
     normalized = normalize_pg_search_tokenizer(tokenizer)
-    if not normalized:
-        return ", ".join([key_field, *text_fields])
-
-    return ", ".join([key_field, *(f"({field}::pdb.{normalized})" for field in text_fields)])
+    fields = [f"({field}::pdb.{normalized})" for field in text_fields] if normalized else list(text_fields)
+    return ", ".join([key_field, *fields, *filter_fields])

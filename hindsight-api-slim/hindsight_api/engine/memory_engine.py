@@ -43,6 +43,7 @@ from .._pg_extensions import (
     VCHORD_SEARCH_SCHEMAS,
     vchord_search_path,
 )
+from .._text_search import text_search_index_name
 from .._vector_index import (
     ann_search_tuning_settings,
     configured_vector_extension,
@@ -22615,7 +22616,9 @@ class MemoryEngine(MemoryEngineInterface):
                         pg_search_function_schema=pg_search_function_schema,
                         pg_search_tokenizer=cfg.text_search_extension_pg_search_tokenizer,
                         max_query_terms=cfg.bm25_max_query_terms,
+                        pgroonga_max_query_matches=cfg.text_search_extension_pgroonga_max_query_matches,
                         backend_type=backend_type,
+                        index_name=fq_table(text_search_index_name("mental_models")),
                     )
                     # Vector arm (ANN over mm.embedding) + BM25 arm, each ranked
                     # independently, then RRF-fused (k=60) in SQL.
@@ -22666,7 +22669,9 @@ class MemoryEngine(MemoryEngineInterface):
                         pg_search_function_schema=pg_search_function_schema,
                         pg_search_tokenizer=cfg.text_search_extension_pg_search_tokenizer,
                         max_query_terms=cfg.bm25_max_query_terms,
+                        pgroonga_max_query_matches=cfg.text_search_extension_pgroonga_max_query_matches,
                         backend_type=backend_type,
+                        index_name=fq_table(text_search_index_name("mental_models")),
                     )
                     # Ranked, not raw: each backend's BM25 operator returns its own scale
                     # (ts_rank_cd, a negated distance, paradedb.score), and those have

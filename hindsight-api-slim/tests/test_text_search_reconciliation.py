@@ -44,8 +44,13 @@ class _TableState:
 
 
 class _Connection:
-    def __init__(self, tables: dict[str, _TableState]):
+    def __init__(self, tables: dict[str, _TableState], *, pdb_literal: bool = False, vchord_tokenizer: bool = True):
         self.tables = tables
+        # Whether pg_tokenizer and its llmlingua2 tokenizer exist (VectorChord BM25 needs both).
+        self.vchord_tokenizer = vchord_tokenizer
+        self.rebuilt_by_other_replica: str | None = None
+        # Whether the fake pg_search defines pdb.literal; off, it is one without the pdb.* types.
+        self.pdb_literal = pdb_literal
         self.statements: list[str] = []
         self.table_checks: list[str] = []
         self.commits = 0
@@ -63,6 +68,15 @@ class _Connection:
         if "information_schema.columns" in sql:
             column_type = self.tables[params["table_name"]].column
             return _Result(row=("USER-DEFINED", column_type) if column_type else None)
+        if "to_regclass('tokenizer_catalog.tokenizer')" in sql:
+            return _Result(scalar="tokenizer_catalog.tokenizer" if self.vchord_tokenizer else None)
+        if "FROM tokenizer_catalog.tokenizer" in sql:
+            return _Result(row=(1,) if self.vchord_tokenizer else None)
+        if "pg_get_indexdef(to_regclass(:index))" in sql:
+            # The definition re-read under the table lock: what another replica left, if it got there first.
+            return _Result(scalar=self.rebuilt_by_other_replica)
+        if "to_regtype('pdb.literal')" in sql:
+            return _Result(scalar=self.pdb_literal)
         if "pg_get_indexdef" in sql:
             table = self.tables[params["table_name"]]
             return _Result(row=(table.index, table.indexdef) if table.index else None)
@@ -73,6 +87,9 @@ class _Connection:
 
     def commit(self):
         self.commits += 1
+
+    def rollback(self):
+        self.rollbacks = getattr(self, "rollbacks", 0) + 1
 
     @property
     def ddl(self) -> list[str]:
@@ -89,8 +106,8 @@ class _Engine:
         yield self.conn
 
 
-def _connect(monkeypatch, tables: dict[str, _TableState]) -> _Connection:
-    conn = _Connection(tables)
+def _connect(monkeypatch, tables: dict[str, _TableState], *, pdb_literal: bool = False) -> _Connection:
+    conn = _Connection(tables, pdb_literal=pdb_literal)
     monkeypatch.setattr(migrations, "create_engine", lambda *args, **kwargs: _Engine(conn))
     return conn
 
@@ -446,3 +463,128 @@ def test_a_knowledge_only_refusal_names_the_passages_own_backend(monkeypatch):
 
     with pytest.raises(RuntimeError, match="passages are on text search native, but pgroonga is configured"):
         migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="pgroonga")
+
+
+# --- pg_search filter columns (#7479) -----------------------------------------------------------
+
+
+def _pg_search_tables(indexdef: str) -> dict[str, _TableState]:
+    state = _TableState(column="text", index="bm25", rows=3, indexdef=indexdef)
+    return {"memory_units": state, "mental_models": state}
+
+
+def test_populated_pg_search_index_without_filter_columns_is_rebuilt_with_them(monkeypatch):
+    """bank_id / fact_type outside the BM25 index each cost a match-all scan with a heap
+    fetch per row. An index built before them is rebuilt in place: it needs no backfill, so a
+    populated table neither refuses (as a backend switch would) nor loses its column."""
+    conn = _connect(
+        monkeypatch,
+        _pg_search_tables("USING bm25 (id, text, context, text_signals) WITH (key_field=id)"),
+        pdb_literal=True,
+    )
+    migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="pg_search")
+
+    assert conn.ddl == [
+        "DROP INDEX IF EXISTS public.idx_memory_units_text_search",
+        "CREATE INDEX IF NOT EXISTS idx_memory_units_text_search ON public.memory_units USING bm25 "
+        "(id, text, text_signals, (bank_id::pdb.literal), (fact_type::pdb.literal)) WITH (key_field='id')",
+        "DROP INDEX IF EXISTS public.idx_mental_models_text_search",
+        "CREATE INDEX IF NOT EXISTS idx_mental_models_text_search ON public.mental_models USING bm25 "
+        "(id, name, content, (bank_id::pdb.literal)) WITH (key_field='id')",
+    ]
+    # Each table is locked before its index is dropped, so a replica booting alongside waits.
+    locks = [i for i, sql in enumerate(conn.statements) if sql.startswith("LOCK TABLE")]
+    drops = [i for i, sql in enumerate(conn.statements) if sql.startswith("DROP INDEX")]
+    assert len(locks) == 2 and all(lock < drop for lock, drop in zip(locks, drops))
+    assert conn.commits == 2
+
+
+def test_pg_search_rebuild_left_to_the_replica_that_got_there_first(monkeypatch):
+    """Replicas boot together and all see the old index; the first rebuilds under the table lock,
+    the others wait on it and must not drop the index it just built."""
+    conn = _connect(
+        monkeypatch,
+        _pg_search_tables("USING bm25 (id, text, context, text_signals) WITH (key_field=id)"),
+        pdb_literal=True,
+    )
+    conn.rebuilt_by_other_replica = "USING bm25 (id, text, text_signals, ((bank_id)::pdb.literal))"
+    migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="pg_search")
+
+    assert conn.ddl == []
+
+
+def test_pg_search_index_with_filter_columns_is_left_alone(monkeypatch):
+    conn = _connect(
+        monkeypatch,
+        _pg_search_tables("USING bm25 (id, text, text_signals, ((bank_id)::pdb.literal)) WITH (key_field=id)"),
+        pdb_literal=True,
+    )
+    migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="pg_search")
+
+    _assert_no_schema_changes(conn)
+
+
+def test_pg_search_without_pdb_literal_keeps_its_index(monkeypatch):
+    """A pg_search older than the pdb.* types cannot index the filter columns: no rebuild."""
+    conn = _connect(monkeypatch, _pg_search_tables("USING bm25 (id, text, context, text_signals) WITH (key_field=id)"))
+    migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="pg_search")
+
+    _assert_no_schema_changes(conn)
+
+
+def test_vchord_without_its_tokenizer_gets_one(monkeypatch):
+    """VectorChord BM25 calls tokenize(..., 'llmlingua2') on every write and query; only the docker
+    compose recipe's init step used to create pg_tokenizer and that tokenizer."""
+    conn = _Connection(_memory_on("vchord"), vchord_tokenizer=False)
+    monkeypatch.setattr(migrations, "create_engine", lambda *args, **kwargs: _Engine(conn))
+    migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="vchord")
+
+    assert conn.ddl == ["CREATE EXTENSION IF NOT EXISTS pg_tokenizer CASCADE"]
+    assert any("create_tokenizer('llmlingua2'" in sql for sql in conn.statements)
+    assert conn.commits == 1
+
+
+def test_vchord_tokenizer_created_by_another_replica_is_not_an_error(monkeypatch):
+    """Two replicas both see no tokenizer; the second's create_tokenizer fails with "already exists"."""
+
+    class _Racing(_Connection):
+        def execute(self, statement, params=None):
+            if "create_tokenizer" in str(statement):
+                self.vchord_tokenizer = True  # the other replica committed first
+                raise RuntimeError('tokenizer "llmlingua2" already exists')
+            return super().execute(statement, params)
+
+    conn = _Racing(_memory_on("vchord"), vchord_tokenizer=False)
+    monkeypatch.setattr(migrations, "create_engine", lambda *args, **kwargs: _Engine(conn))
+    migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="vchord")
+
+    assert conn.commits == 1
+
+
+def test_vchord_with_its_tokenizer_is_left_alone(monkeypatch):
+    _assert_no_schema_changes(_run(monkeypatch, _memory_on("vchord"), extension="vchord"))
+
+
+def test_pg_search_rebuild_waits_for_a_busy_table_only_so_long(monkeypatch):
+    """Queued behind a long transaction of a replica still serving, the lock would hold every read and
+    write of the table behind it. Past the timeout the rebuild is skipped and the old index kept."""
+    from sqlalchemy.exc import OperationalError
+
+    class _LockNotAvailable(Exception):
+        pgcode = "55P03"
+
+    class _Busy(_Connection):
+        def execute(self, statement, params=None):
+            if str(statement).startswith("LOCK TABLE"):
+                self.statements.append(str(statement))
+                raise OperationalError("LOCK TABLE", {}, _LockNotAvailable())
+            return super().execute(statement, params)
+
+    conn = _Busy(
+        _pg_search_tables("USING bm25 (id, text, context, text_signals) WITH (key_field=id)"), pdb_literal=True
+    )
+    monkeypatch.setattr(migrations, "create_engine", lambda *args, **kwargs: _Engine(conn))
+    migrations.ensure_text_search_extension("postgresql://unused", text_search_extension="pg_search")
+
+    assert conn.ddl == []
+    assert any("lock_timeout = '5s'" in sql for sql in conn.statements)

@@ -277,6 +277,7 @@ class PostgresTurnStore(TurnStore):
                     pg_search_function_schema=config.text_search_extension_pg_search_function_schema,
                     pg_search_tokenizer=config.text_search_extension_pg_search_tokenizer,
                     max_query_terms=config.bm25_max_query_terms,
+                    pgroonga_max_query_matches=config.text_search_extension_pgroonga_max_query_matches,
                     backend_type=backend_type,
                     table="session_turns",
                     index_name=fq_table(text_search_index_name("session_turns")),

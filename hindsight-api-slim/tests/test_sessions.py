@@ -1495,9 +1495,18 @@ def test_session_search_uses_each_backends_bm25_over_the_text_column(extension, 
     """The same BM25 clauses as the knowledge passages (one plain `text` column), native included."""
     from hindsight_api.engine.sql.postgresql import page_bm25_arm
 
-    arm = page_bm25_arm(extension, table_alias="t", text_param="$2", table="session_turns")
+    arm = page_bm25_arm(
+        extension, table_alias="t", text_param="$2", table="session_turns", pgroonga_max_query_matches=3000
+    )
     assert match in arm.match_filter and arm.order_by.endswith(order)
-    oracle = page_bm25_arm(extension, table_alias="t", text_param="$2", table="session_turns", backend_type="oracle")
+    oracle = page_bm25_arm(
+        extension,
+        table_alias="t",
+        text_param="$2",
+        table="session_turns",
+        backend_type="oracle",
+        pgroonga_max_query_matches=3000,
+    )
     assert "CONTAINS(t.text," in oracle.match_filter
 
 

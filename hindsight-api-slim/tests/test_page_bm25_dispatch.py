@@ -29,14 +29,16 @@ def _cfg(ext: str) -> SimpleNamespace:
 
 
 def _arm(ext: str) -> PageBm25Arm:
-    return page_bm25_arm(ext, table_alias="mm", text_param="$3")
+    return page_bm25_arm(ext, table_alias="mm", text_param="$3", pgroonga_max_query_matches=3000)
 
 
 def test_oracle_uses_oracle_text_contains_and_score():
     """Oracle has no tsvector: the arm must query the CTXSYS.CONTEXT index on
     mental_models(content), whatever PG extension the config names."""
     for ext in ("native", "pg_search", "vchord"):
-        arm = page_bm25_arm(ext, table_alias="mm", text_param="$3", backend_type="oracle")
+        arm = page_bm25_arm(
+            ext, table_alias="mm", text_param="$3", backend_type="oracle", pgroonga_max_query_matches=3000
+        )
         assert arm.match_filter == "AND CONTAINS(mm.content, REPLACE($3, ' OR ', ' ACCUM '), 1) > 0"
         assert arm.order_by == "SCORE(1) DESC"
         assert "ts_rank_cd" not in arm.order_by
@@ -54,8 +56,9 @@ def test_native_uses_tsvector_operators():
 
 def test_pgroonga_uses_multilingual_expression_index():
     arm = _arm("pgroonga")
-    assert "pgroonga_tokenize($3, 'tokenizer', 'TokenBigram', 'normalizer', 'NormalizerNFKC150')" in arm.match_filter
-    assert "string_agg(pgroonga_query_escape(elem->>'value'), ' OR ')" in arm.match_filter
+    assert "'tokenizer', 'TokenBigram', 'normalizer', 'NormalizerNFKC150'" in arm.match_filter
+    assert "&@~ (SELECT string_agg(q, ' OR ' ORDER BY rn)" in arm.match_filter
+    assert "pgroonga_table_name('idx_mental_models_text_search')" in arm.match_filter
     # pgroonga_score() reads 0 off any plan that did not use the pgroonga index,
     # so the ordering carries a tiebreak instead of collapsing to input order.
     assert arm.order_by == "pgroonga_score(mm.tableoid, mm.ctid) DESC, mm.id"
@@ -79,7 +82,13 @@ def test_pg_search_uses_paradedb_over_base_columns():
 
 
 def test_pg_search_uses_custom_function_schema():
-    arm = page_bm25_arm("pg_search", table_alias="mm", text_param="$3", pg_search_function_schema="pgsearch")
+    arm = page_bm25_arm(
+        "pg_search",
+        table_alias="mm",
+        text_param="$3",
+        pg_search_function_schema="pgsearch",
+        pgroonga_max_query_matches=3000,
+    )
     assert arm.order_by == "pgsearch.score(mm.id) DESC"
     assert "mm.id @@@ pgsearch.boolean(should => ARRAY[" in arm.match_filter
     assert "pgsearch.match('name', $3)" in arm.match_filter
@@ -90,7 +99,14 @@ def test_pg_search_uses_custom_function_schema():
 
 def test_pg_search_tokenizer_prunes_to_terms_like_memory_recall():
     """Page search shares recall's pg_search term pruning (#4313)."""
-    arm = page_bm25_arm("pg_search", table_alias="mm", text_param="$3", pg_search_tokenizer="jieba", max_query_terms=16)
+    arm = page_bm25_arm(
+        "pg_search",
+        table_alias="mm",
+        text_param="$3",
+        pg_search_tokenizer="jieba",
+        max_query_terms=16,
+        pgroonga_max_query_matches=3000,
+    )
     assert "unnest($3::text::pdb.jieba::text[])" in arm.match_filter
     assert "(VALUES ('name'), ('content'))" in arm.match_filter
     assert "LIMIT 16" in arm.match_filter
@@ -119,7 +135,7 @@ def test_vchord_ranks_over_bm25vector_search_vector():
 
 
 def test_text_param_and_alias_are_threaded_through():
-    arm = page_bm25_arm("pg_search", table_alias="kbm", text_param="$7")
+    arm = page_bm25_arm("pg_search", table_alias="kbm", text_param="$7", pgroonga_max_query_matches=3000)
     assert "paradedb.score(kbm.id) DESC" == arm.order_by
     assert "kbm.id @@@" in arm.match_filter
     assert "paradedb.match('name', $7)" in arm.match_filter

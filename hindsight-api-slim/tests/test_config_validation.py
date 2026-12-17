@@ -377,6 +377,22 @@ def test_text_search_extension_native_max_term_doc_freq_defaults_off_reads_env_a
             HindsightConfig.from_env()
 
 
+def test_text_search_extension_pgroonga_max_query_matches_defaults_reads_env_and_rejects_negative(monkeypatch):
+    """The #7440 pgroonga match budget is 3000 unless set, 0 turns it off, and it cannot be negative."""
+    from hindsight_api.config import ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, HindsightConfig
+
+    monkeypatch.delenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, raising=False)
+    assert HindsightConfig.from_env().text_search_extension_pgroonga_max_query_matches == 3000
+
+    for value in ("0", "20000"):
+        monkeypatch.setenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, value)
+        assert HindsightConfig.from_env().text_search_extension_pgroonga_max_query_matches == int(value)
+
+    monkeypatch.setenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, "-1")
+    with pytest.raises(ValueError):
+        HindsightConfig.from_env()
+
+
 def test_consolidation_max_completion_tokens_defaults_to_unset():
     """By default consolidation sends no explicit output budget (backwards compatible)."""
     from hindsight_api.config import HindsightConfig
@@ -621,6 +637,11 @@ def test_pg_search_bm25_columns_apply_tokenizer():
     assert pg_search_bm25_columns("id", ("text", "context"), "jieba") == "id, (text::pdb.jieba), (context::pdb.jieba)"
     assert pg_search_bm25_columns("id", ("text",), "ngram(2, 3)") == "id, (text::pdb.ngram(2,3))"
     assert pg_search_bm25_columns("id", ("text",), "edge_ngram(2, 5)") == "id, (text::pdb.edge_ngram(2,5))"
+    # Filter columns go last, verbatim, whatever the tokenizer (#7479).
+    assert (
+        pg_search_bm25_columns("id", ("text",), "jieba", ("(bank_id::pdb.literal)", "tags"))
+        == "id, (text::pdb.jieba), (bank_id::pdb.literal), tags"
+    )
 
 
 def test_pg_search_function_schema_defaults_to_paradedb(monkeypatch):

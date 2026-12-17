@@ -120,12 +120,13 @@ def test_ann_search_tuning_settings_vchord_leaves_probes_to_index_defaults():
     # VectorChord 1.1 supports per-index fallback parameters for this; a
     # session GUC would override every index and can be invalid for listless or
     # mixed-layout indexes.
+    # Only the scan ceiling is set; it bounds a selective query's walk (#7005).
     assert ann_search_tuning_settings("vchord", kind="low_latency") == ()
-    assert ann_search_tuning_settings("vchord", kind="high_recall") == ()
+    assert ann_search_tuning_settings("vchord", kind="high_recall") == (("vchordrq.max_scan_tuples", "4000"),)
 
 
 def test_ann_search_tuning_settings_returns_empty_for_backends_without_knob():
-    for ext in ("vchord", "pgvectorscale", "pg_diskann", "scann"):
+    for ext in ("pgvectorscale", "pg_diskann", "scann"):
         assert ann_search_tuning_settings(ext, kind="low_latency") == ()
         assert ann_search_tuning_settings(ext, kind="high_recall") == ()
 
