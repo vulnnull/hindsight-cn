@@ -107,6 +107,8 @@ class KnowledgePassage:
     media_key: str | None = None
     embedding: list[float] | None = None
     extra_vectors: list[RoleVector] = field(default_factory=list)
+    #: Passages of one document with the same ``view_of`` are views of one thing (``OutputPassage.view_of``).
+    view_of: str | None = None
 
 
 @dataclass
@@ -421,6 +423,7 @@ def _passage(row: Any) -> KnowledgePassage:
         start_ms=row["start_ms"],
         end_ms=row["end_ms"],
         media_key=row["media_key"],
+        view_of=row["view_of"],
     )
 
 
@@ -428,7 +431,7 @@ _DOC_COLUMNS = (
     "document_id, filename, content_type, media_type, size_bytes, storage_key, content_hash, status, error, "
     "passage_count, tags, created_at, updated_at, source_document_id, content_tokens"
 )
-_PASSAGE_COLUMNS = "idx, modality, text, page, start_ms, end_ms, media_key"
+_PASSAGE_COLUMNS = "idx, modality, text, page, start_ms, end_ms, media_key, view_of"
 #: The extra vectors that find candidates (and so sit in the HNSW index); the rest only rescore them.
 RESCORE_ONLY_ROLES = ("sentence",)
 #: How many of the best pages so far are rescored with their sentence vectors (stage 3 of ``search``).
@@ -830,13 +833,14 @@ class PostgresKnowledgeStore(KnowledgeStore):
                 p.end_ms,
                 p.media_key,
                 p.embedding,
+                p.view_of,
             )
             for i in items
             for p in i.passages
         ]
         if rows:
-            columns = "bank_id, document_id, idx, modality, text, page, start_ms, end_ms, media_key, embedding"
-            values = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10::real[]::vector"
+            columns = "bank_id, document_id, idx, modality, text, page, start_ms, end_ms, media_key, embedding, view_of"
+            values = "$1, $2, $3, $4, $5, $6, $7, $8, $9, $10::real[]::vector, $11"
             search_vector = _search_vector_sql("$5") if keyword_index else None
             if search_vector:
                 columns += ", search_vector"
@@ -918,9 +922,9 @@ class PostgresKnowledgeStore(KnowledgeStore):
                     moved += await conn.fetch(
                         f"""
                         INSERT INTO {table} (bank_id, document_id, idx, modality, text, page, start_ms, end_ms,
-                            media_key, embedding{search_column})
+                            media_key, embedding, view_of{search_column})
                         SELECT s.bank_id, s.document_id, s.idx, s.modality, s.text, s.page, s.start_ms, s.end_ms,
-                            s.media_key, s.embedding{search_value}
+                            s.media_key, s.embedding, s.view_of{search_value}
                         FROM {staged_table} s
                         JOIN unnest($2::text[], $3::int[]) AS u(document_id, staged)
                           ON s.document_id = u.document_id AND s.idx < u.staged

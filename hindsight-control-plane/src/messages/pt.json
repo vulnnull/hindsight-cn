@@ -2774,7 +2774,7 @@
       "action_media": "mídia",
       "action_media_help": "Uma imagem, página ou clipe: custo fixo mais o texto.",
       "action_merged": "no resultado #{rank}",
-      "action_merged_help": "Já dentro do resultado de um acerto melhor: volta ali, nada cresce.",
+      "action_merged_help": "Já dentro do resultado de um acerto melhor (volta ali), ou outra vista de algo que um acerto melhor mostra (deixada de fora). Nada cresce.",
       "action_widened": "ampliada",
       "action_widened_help": "O orçamento restante adicionou um trecho ao resultado (no máximo 5).",
       "action_skipped": "pulado",

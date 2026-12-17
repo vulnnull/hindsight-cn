@@ -2774,7 +2774,7 @@
       "action_media": "medio",
       "action_media_help": "Una imagen, página o clip: un costo fijo más su texto.",
       "action_merged": "en el resultado #{rank}",
-      "action_merged_help": "Ya dentro del resultado de un acierto mejor: vuelve ahí, nada crece.",
+      "action_merged_help": "Ya dentro del resultado de un acierto mejor (se devuelve ahí), u otra vista de algo que muestra un acierto mejor (se omite). Nada crece.",
       "action_widened": "ampliada",
       "action_widened_help": "El presupuesto sobrante añadió un pasaje al resultado (5 pasajes como máximo).",
       "action_skipped": "omitido",

@@ -81,6 +81,11 @@ class OutputPassage:
     page: int | None = None
     start_ms: int | None = None
     end_ms: int | None = None
+    #: Marks a picture or clip as one view of a thing other passages of this file also show, such as a 3D
+    #: model rendered from several angles: passages with the same ``view_of`` are found by any of their
+    #: views and come back as one search result, the best-ranked view. ``None``: a passage of its own.
+    #: Search ignores it on a text passage: text is cut into windows, not views.
+    view_of: str | None = None
 
 
 @dataclass

@@ -28,6 +28,7 @@ type KnowledgePassageResponse struct {
 	StartMs NullableInt32 `json:"start_ms,omitempty"`
 	EndMs NullableInt32 `json:"end_ms,omitempty"`
 	PassageUrl NullableString `json:"passage_url,omitempty"`
+	ViewOf NullableString `json:"view_of,omitempty"`
 }
 
 type _KnowledgePassageResponse KnowledgePassageResponse
@@ -309,6 +310,48 @@ func (o *KnowledgePassageResponse) UnsetPassageUrl() {
 	o.PassageUrl.Unset()
 }
 
+// GetViewOf returns the ViewOf field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *KnowledgePassageResponse) GetViewOf() string {
+	if o == nil || IsNil(o.ViewOf.Get()) {
+		var ret string
+		return ret
+	}
+	return *o.ViewOf.Get()
+}
+
+// GetViewOfOk returns a tuple with the ViewOf field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *KnowledgePassageResponse) GetViewOfOk() (*string, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.ViewOf.Get(), o.ViewOf.IsSet()
+}
+
+// HasViewOf returns a boolean if a field has been set.
+func (o *KnowledgePassageResponse) HasViewOf() bool {
+	if o != nil && o.ViewOf.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetViewOf gets a reference to the given NullableString and assigns it to the ViewOf field.
+func (o *KnowledgePassageResponse) SetViewOf(v string) {
+	o.ViewOf.Set(&v)
+}
+// SetViewOfNil sets the value for ViewOf to be an explicit nil
+func (o *KnowledgePassageResponse) SetViewOfNil() {
+	o.ViewOf.Set(nil)
+}
+
+// UnsetViewOf ensures that no value is present for ViewOf, not even an explicit nil
+func (o *KnowledgePassageResponse) UnsetViewOf() {
+	o.ViewOf.Unset()
+}
+
 func (o KnowledgePassageResponse) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -335,6 +378,9 @@ func (o KnowledgePassageResponse) ToMap() (map[string]interface{}, error) {
 	}
 	if o.PassageUrl.IsSet() {
 		toSerialize["passage_url"] = o.PassageUrl.Get()
+	}
+	if o.ViewOf.IsSet() {
+		toSerialize["view_of"] = o.ViewOf.Get()
 	}
 	return toSerialize, nil
 }

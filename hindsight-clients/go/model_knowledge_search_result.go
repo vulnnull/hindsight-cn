@@ -28,6 +28,7 @@ type KnowledgeSearchResult struct {
 	StartMs NullableInt32 `json:"start_ms,omitempty"`
 	EndMs NullableInt32 `json:"end_ms,omitempty"`
 	PassageUrl NullableString `json:"passage_url,omitempty"`
+	ViewOf NullableString `json:"view_of,omitempty"`
 	DocumentId string `json:"document_id"`
 	Filename NullableString `json:"filename"`
 	Tags []string `json:"tags"`
@@ -317,6 +318,48 @@ func (o *KnowledgeSearchResult) UnsetPassageUrl() {
 	o.PassageUrl.Unset()
 }
 
+// GetViewOf returns the ViewOf field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *KnowledgeSearchResult) GetViewOf() string {
+	if o == nil || IsNil(o.ViewOf.Get()) {
+		var ret string
+		return ret
+	}
+	return *o.ViewOf.Get()
+}
+
+// GetViewOfOk returns a tuple with the ViewOf field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *KnowledgeSearchResult) GetViewOfOk() (*string, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.ViewOf.Get(), o.ViewOf.IsSet()
+}
+
+// HasViewOf returns a boolean if a field has been set.
+func (o *KnowledgeSearchResult) HasViewOf() bool {
+	if o != nil && o.ViewOf.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetViewOf gets a reference to the given NullableString and assigns it to the ViewOf field.
+func (o *KnowledgeSearchResult) SetViewOf(v string) {
+	o.ViewOf.Set(&v)
+}
+// SetViewOfNil sets the value for ViewOf to be an explicit nil
+func (o *KnowledgeSearchResult) SetViewOfNil() {
+	o.ViewOf.Set(nil)
+}
+
+// UnsetViewOf ensures that no value is present for ViewOf, not even an explicit nil
+func (o *KnowledgeSearchResult) UnsetViewOf() {
+	o.ViewOf.Unset()
+}
+
 // GetDocumentId returns the DocumentId field value
 func (o *KnowledgeSearchResult) GetDocumentId() string {
 	if o == nil {
@@ -441,6 +484,9 @@ func (o KnowledgeSearchResult) ToMap() (map[string]interface{}, error) {
 	}
 	if o.PassageUrl.IsSet() {
 		toSerialize["passage_url"] = o.PassageUrl.Get()
+	}
+	if o.ViewOf.IsSet() {
+		toSerialize["view_of"] = o.ViewOf.Get()
 	}
 	toSerialize["document_id"] = o.DocumentId
 	toSerialize["filename"] = o.Filename.Get()

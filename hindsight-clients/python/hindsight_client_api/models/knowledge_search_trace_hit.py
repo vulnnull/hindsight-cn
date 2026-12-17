@@ -27,7 +27,7 @@ class KnowledgeSearchTraceHit(BaseModel):
     One ranked candidate: its score step by step, and what the token budget did with it.
     """ # noqa: E501
     rank: StrictInt = Field(description="Its place among all scored candidates, from 1")
-    outcome: StrictStr = Field(description="returned: a result of its own; merged: inside a better hit's text (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps")
+    outcome: StrictStr = Field(description="returned: a result of its own; merged: inside a better hit's text, or another view of what a better hit shows, left out (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps")
     result_rank: Optional[StrictInt] = None
     merged_into_rank: Optional[StrictInt] = None
     document_id: StrictStr

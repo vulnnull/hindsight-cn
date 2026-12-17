@@ -23,7 +23,7 @@ var _ MappedNullable = &KnowledgeSearchTraceHit{}
 type KnowledgeSearchTraceHit struct {
 	// Its place among all scored candidates, from 1
 	Rank int32 `json:"rank"`
-	// returned: a result of its own; merged: inside a better hit's text (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps
+	// returned: a result of its own; merged: inside a better hit's text, or another view of what a better hit shows, left out (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps
 	Outcome string `json:"outcome"`
 	ResultRank NullableInt32 `json:"result_rank,omitempty"`
 	MergedIntoRank NullableInt32 `json:"merged_into_rank,omitempty"`

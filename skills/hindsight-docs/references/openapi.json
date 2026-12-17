@@ -18515,6 +18515,18 @@
             ],
             "title": "Passage Url",
             "description": "API path that streams this passage's page image or audio/video clip."
+          },
+          "view_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Of",
+            "description": "The thing this picture or clip is one view of, as the ingest extension named it: pictures and clips of one document with the same view_of show one thing, and search returns it once. Never set on text."
           }
         },
         "type": "object",
@@ -18796,6 +18808,18 @@
             "title": "Passage Url",
             "description": "API path that streams this passage's page image or audio/video clip."
           },
+          "view_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View Of",
+            "description": "The thing this picture or clip is one view of, as the ingest extension named it: pictures and clips of one document with the same view_of show one thing, and search returns it once. Never set on text."
+          },
           "document_id": {
             "type": "string",
             "title": "Document Id"
@@ -18942,7 +18966,7 @@
               "below_depth"
             ],
             "title": "Outcome",
-            "description": "returned: a result of its own; merged: inside a better hit's text (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps"
+            "description": "returned: a result of its own; merged: inside a better hit's text, or another view of what a better hit shows, left out (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps"
           },
           "result_rank": {
             "anyOf": [
@@ -18966,7 +18990,7 @@
               }
             ],
             "title": "Merged Into Rank",
-            "description": "The rank of the hit whose text holds it"
+            "description": "The rank of the hit whose text holds it, or that shows what this view shows"
           },
           "document_id": {
             "type": "string",
@@ -19288,7 +19312,7 @@
               "skipped"
             ],
             "title": "Action",
-            "description": "window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result; widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit"
+            "description": "window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result, or another view of what it shows (left out); widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit"
           },
           "rank": {
             "type": "integer",

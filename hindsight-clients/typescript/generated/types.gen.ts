@@ -3862,6 +3862,12 @@ export type KnowledgePassageResponse = {
    * API path that streams this passage's page image or audio/video clip.
    */
   passage_url?: string | null;
+  /**
+   * View Of
+   *
+   * The thing this picture or clip is one view of, as the ingest extension named it: pictures and clips of one document with the same view_of show one thing, and search returns it once. Never set on text.
+   */
+  view_of?: string | null;
 };
 
 /**
@@ -3991,6 +3997,12 @@ export type KnowledgeSearchResult = {
    */
   passage_url?: string | null;
   /**
+   * View Of
+   *
+   * The thing this picture or clip is one view of, as the ingest extension named it: pictures and clips of one document with the same view_of show one thing, and search returns it once. Never set on text.
+   */
+  view_of?: string | null;
+  /**
    * Document Id
    */
   document_id: string;
@@ -4095,7 +4107,7 @@ export type KnowledgeSearchTraceHit = {
   /**
    * Outcome
    *
-   * returned: a result of its own; merged: inside a better hit's text (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps
+   * returned: a result of its own; merged: inside a better hit's text, or another view of what a better hit shows, left out (merged_into_rank); over_budget: nothing of it fit in max_tokens; below_depth: ranked past what the budget level keeps
    */
   outcome: "returned" | "merged" | "over_budget" | "below_depth";
   /**
@@ -4107,7 +4119,7 @@ export type KnowledgeSearchTraceHit = {
   /**
    * Merged Into Rank
    *
-   * The rank of the hit whose text holds it
+   * The rank of the hit whose text holds it, or that shows what this view shows
    */
   merged_into_rank?: number | null;
   /**
@@ -4321,7 +4333,7 @@ export type KnowledgeTraceBudgetStep = {
   /**
    * Action
    *
-   * window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result; widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit
+   * window: a text hit with its free neighbours; alone: no room for its neighbours; media: an image, page or clip; merged: already inside a better hit's result, or another view of what it shows (left out); widened: leftover budget added a passage to a result (5 at most); skipped: nothing of it fit
    */
   action: "window" | "alone" | "media" | "merged" | "widened" | "skipped";
   /**

@@ -12460,14 +12460,16 @@ components:
         updated_at: 2000-01-23T04:56:07.000+00:00
         media_type: document
         passages:
-        - media_type: document
+        - view_of: view_of
+          media_type: document
           index: 1
           text: text
           page: 5
           end_ms: 2
           passage_url: passage_url
           start_ms: 5
-        - media_type: document
+        - view_of: view_of
+          media_type: document
           index: 1
           text: text
           page: 5
@@ -12805,6 +12807,7 @@ components:
       title: KnowledgeIngestTextItem
     KnowledgePassageResponse:
       example:
+        view_of: view_of
         media_type: document
         index: 1
         text: text
@@ -12838,6 +12841,9 @@ components:
           nullable: true
           type: integer
         passage_url:
+          nullable: true
+          type: string
+        view_of:
           nullable: true
           type: string
       required:
@@ -13053,7 +13059,8 @@ components:
             first: 6
           budget: low
         results:
-        - filename: filename
+        - view_of: view_of
+          filename: filename
           media_type: document
           index: 0
           text: text
@@ -13066,7 +13073,8 @@ components:
           tags:
           - tags
           - tags
-        - filename: filename
+        - view_of: view_of
+          filename: filename
           media_type: document
           index: 0
           text: text
@@ -13091,6 +13099,7 @@ components:
       title: KnowledgeSearchResponse
     KnowledgeSearchResult:
       example:
+        view_of: view_of
         filename: filename
         media_type: document
         index: 0
@@ -13130,6 +13139,9 @@ components:
           nullable: true
           type: integer
         passage_url:
+          nullable: true
+          type: string
+        view_of:
           nullable: true
           type: string
         document_id:
@@ -13346,8 +13358,9 @@ components:
           type: integer
         outcome:
           description: "returned: a result of its own; merged: inside a better hit's\
-            \ text (merged_into_rank); over_budget: nothing of it fit in max_tokens;\
-            \ below_depth: ranked past what the budget level keeps"
+            \ text, or another view of what a better hit shows, left out (merged_into_rank);\
+            \ over_budget: nothing of it fit in max_tokens; below_depth: ranked past\
+            \ what the budget level keeps"
           enum:
           - returned
           - merged
@@ -13616,8 +13629,9 @@ components:
         action:
           description: "window: a text hit with its free neighbours; alone: no room\
             \ for its neighbours; media: an image, page or clip; merged: already inside\
-            \ a better hit's result; widened: leftover budget added a passage to a\
-            \ result (5 at most); skipped: nothing of it fit"
+            \ a better hit's result, or another view of what it shows (left out);\
+            \ widened: leftover budget added a passage to a result (5 at most); skipped:\
+            \ nothing of it fit"
           enum:
           - window
           - alone

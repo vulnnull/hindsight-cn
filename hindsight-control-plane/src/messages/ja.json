@@ -2774,7 +2774,7 @@
       "action_media": "メディア",
       "action_media_help": "画像・ページ・クリップ: 固定コスト＋テキスト。",
       "action_merged": "結果 #{rank} 内",
-      "action_merged_help": "より良いヒットの結果に既に含まれる: そこで返され、何も広がらない。",
+      "action_merged_help": "より良いヒットの結果に既に含まれる（そこで返される）か、より良いヒットが示すものの別のビュー（省かれる）。何も広がらない。",
       "action_widened": "拡張",
       "action_widened_help": "残りの予算で結果に1パッセージ追加（最大5パッセージ）。",
       "action_skipped": "スキップ",
