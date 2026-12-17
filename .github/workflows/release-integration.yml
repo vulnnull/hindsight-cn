@@ -51,7 +51,7 @@ jobs:
 
     - name: Install uv
       if: steps.type.outputs.type == 'python'
-      uses: astral-sh/setup-uv@v7
+      uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
       with:
         enable-cache: true
 
@@ -68,7 +68,7 @@ jobs:
 
     - name: Publish Python package to PyPI
       if: steps.type.outputs.type == 'python'
-      uses: pypa/gh-action-pypi-publish@release/v1
+      uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
       with:
         packages-dir: ./hindsight-integrations/${{ steps.info.outputs.integration }}/dist
         skip-existing: true
