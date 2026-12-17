@@ -446,7 +446,7 @@ export async function buildHookOutput(args: {
     // Silent: the session still got memory, just not a synthesis. The notice used to say which
     // source answered and point at the diag file, but that read as an error on a turn that
     // worked; reflect_failed + reflect_fallback_* in the diag trail carry the details.
-  } else if (reflectRanThisTurn && reflectAnswer && !refreshing) {
+  } else if (cfg.showHookNotices && reflectRanThisTurn && reflectAnswer && !refreshing) {
     // A refresh (autoInjectEveryTurns) stays silent: a notice every few turns is noise, not news.
     const q = prompt.replace(/\s+/g, " ").trim();
     const excerpt = q.length > 48 ? `${q.slice(0, 48)}…` : q;

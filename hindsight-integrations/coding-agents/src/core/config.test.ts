@@ -417,6 +417,13 @@ describe("environment fallback", () => {
     process.env = { ...ENV };
   });
 
+  it("allows opting out of hook notices for one harness or via the environment", () => {
+    writeJson(globalCfg, { harnesses: { codex: { showHookNotices: false } } });
+    expect(loadConfig({ path: globalCfg, harness: "codex" }).showHookNotices).toBe(false);
+    expect(loadConfig({ path: globalCfg, harness: "claude-code" }).showHookNotices).toBe(true);
+    expect(readEnvConfig({ HINDSIGHT_SHOW_HOOK_NOTICES: "false" }).showHookNotices).toBe(false);
+  });
+
   it("supplies apiUrl and apiToken when the file omits them", () => {
     writeJson(globalCfg, { bankId: "b" }); // no apiUrl/apiToken
     process.env.HINDSIGHT_API_URL = "http://localhost:8888";

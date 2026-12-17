@@ -62,6 +62,33 @@ function makeClient(
 }
 
 describe("buildHookOutput", () => {
+  it("can hide the recall preview while still injecting memory in Codex", async () => {
+    const out = await buildHookOutput({
+      harness: "codex",
+      prompt: "first topic",
+      cfg: resolveConfig({ autoInject: "recall", showHookNotices: false }),
+      client: makeClient({ recallObservations: async () => ["An observation."] }),
+      cacheFile,
+    });
+    expect(out.context).toContain("An observation.");
+    expect(out.notice).toBeUndefined();
+  });
+
+  it("keeps failure notices when routine notices are off", async () => {
+    const out = await buildHookOutput({
+      harness: "codex",
+      prompt: "first topic",
+      cfg: resolveConfig({ autoInject: "recall", showHookNotices: false }),
+      client: makeClient({
+        recallObservations: async () => {
+          throw new Error("offline");
+        },
+      }),
+      cacheFile,
+    });
+    expect(out.notice).toContain("no memory this turn");
+  });
+
   describe("autoInjectEveryTurns (#5713)", () => {
     const turn = (
       cfg: ReturnType<typeof resolveConfig>,
