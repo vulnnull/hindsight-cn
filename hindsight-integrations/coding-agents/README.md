@@ -2,7 +2,7 @@
 
 Long-term project memory for **coding agents**, backed by [Hindsight](https://hindsight.ai).
 One package, several agents: a shared reflect-and-inject core with a thin entry point per agent
-(**Claude Code**, **Codex CLI**, **DeepAgents Dcode**, **opencode**, **opencode 2**, **Kilo CLI**, **Cursor CLI**, **GitHub Copilot CLI**, **Grok Build**, **Qwen Code**, **Kimi Code**, **Factory Droid**, **ZCode**, **TraeCode**, **Antigravity CLI**, **Devin CLI**, **Cline CLI**, **pi**, **Prime Agent**, **DeepSeek Harness**, **WorkBuddy**, **CodeBuddy**). Ingestion is fully
+(**Claude Code**, **Codex CLI**, **DeepAgents Dcode**, **opencode**, **opencode 2**, **Kilo CLI**, **Cursor CLI**, **GitHub Copilot CLI**, **Grok Build**, **Qwen Code**, **Kimi Code**, **Factory Droid**, **ZCode**, **TraeCode**, **Antigravity CLI**, **Devin CLI**, **Cline CLI**, **pi**, **Prime Agent**, **Amp**, **DeepSeek Harness**, **WorkBuddy**, **CodeBuddy**). Ingestion is fully
 automatic — there is no setup command: a repo's git history and conversations flow into its memory
 bank in the background as you work.
 
@@ -382,6 +382,22 @@ Prime's session files. Re-running the install on a machine wired for 0.9 removes
 pi and Prime Agent **share one bank per repo** (the default `coding-agent::{gitProject}`), like any
 other pair of agents, and each stamps its own agent on the documents it retains.
 
+#### <img src="https://hindsight.ai/oss/img/harness/amp.svg" alt="" width="20" height="20" /> Amp
+
+```bash
+npx @vectorize-io/hindsight-coding-agents install amp
+```
+
+One plugin file, `~/.config/amp/plugins/hindsight-coding-agents.ts`, which Amp runs with Bun on
+every start — native tools, no MCP needed. The plugin registers the companion skills itself, from
+Amp's plugin cache, so they upgrade with the package. Reload Amp (or run `thread: reload
+configuration`) after installing.
+
+The bank is picked from the workspace Amp has open, never the plugin's own working directory; with
+no workspace open, memory stays off. Memory is recalled before each turn and the whole thread is
+saved when a turn finishes (`done`). An errored or cancelled turn is saved with the next finished
+one. A save that failed before Amp closed is retried from the thread on the next start.
+
 #### <img src="https://hindsight.ai/oss/img/harness/dsh.svg" alt="" width="20" height="20" /> DeepSeek Harness
 
 ```bash
@@ -627,7 +643,7 @@ what reads it:
 | host                                                                                                        | reads the file                                                      | an edit applies            |
 | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------- |
 | hook harnesses (Claude Code, Codex CLI, Cursor CLI, GitHub Copilot CLI, Grok Build, Antigravity CLI, Devin) | once per hook invocation — each hook is its own short-lived process | on your next prompt        |
-| persistent plugins (opencode, opencode 2, Kilo CLI, Cline CLI, pi, DeepSeek Harness)                        | once per workspace, when the host loads the plugin                  | after restarting the agent |
+| persistent plugins (opencode, opencode 2, Kilo CLI, Cline CLI, pi, Amp, DeepSeek Harness)                   | once per workspace, when the host loads the plugin                  | after restarting the agent |
 | the MCP server behind the `hindsight_*` tools                                                               | once at startup                                                     | in your next session       |
 
 `apiToken` is the exception. Every host re-reads it when the server rejects a request, so enabling
