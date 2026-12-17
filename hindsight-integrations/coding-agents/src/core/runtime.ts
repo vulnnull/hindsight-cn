@@ -37,6 +37,7 @@ import { buildHookOutput } from "./hook";
 import { stripInjectedMemory } from "./transcript-util";
 import {
   fileCursorStore,
+  readSessionCache,
   resetSessionCache,
   sessionCacheFile,
   writeSessionCache,
@@ -61,7 +62,6 @@ interface SessionState {
 
 export class RuntimeCore {
   private readonly injection = new Map<string, string>(); // sessionId -> this turn's injection block
-  private readonly turnCount = new Map<string, number>(); // sessionId -> user-turn counter (cadence)
   private readonly sessionState = new Map<string, SessionState>();
   /** Write-back cursors, on disk like the hook harnesses': a write that fails before the host exits
    *  stays marked as owed, so a later process can replay it (see replayOrphans). */
@@ -217,15 +217,14 @@ export class RuntimeCore {
       this.injection.delete(sessionId);
       return;
     }
-    const turns = (this.turnCount.get(sessionId) ?? 0) + 1;
-    this.turnCount.set(sessionId, turns);
-
     const cacheFile = sessionCacheFile(this.harness, sessionId);
     if (this.deferInitialReflect) {
       // `seedIfCold` has no session id. Transfer its SessionStart decision to the first concrete
       // session here; `buildHookOutput` consumes it exactly once, like hook harnesses do.
       this.deferInitialReflect = false;
-      writeSessionCache(cacheFile, { deferInitialReflect: true });
+      // Merged into the existing cache, not written over it: a resumed session after a host
+      // restart already has one, and wiping its turn count would send it the preamble again (#7039).
+      writeSessionCache(cacheFile, { ...readSessionCache(cacheFile), deferInitialReflect: true });
     }
     const output = await buildHookOutput({
       harness: this.harness,
@@ -242,7 +241,10 @@ export class RuntimeCore {
     // plugin load: that one is a process-lifetime snapshot, so a host started before the pages
     // existed told every later session "No pages yet" while the same turn's memory block
     // listed pages by id (#4607).
-    if (turns === 1) {
+    // The turn number comes from the session cache, not a counter in this process: these hosts
+    // restart while a session lives on, and a fresh counter re-sent the preamble into the resumed
+    // session's transcript after every restart (#7039).
+    if (output.turns === 1) {
       blocks.push(buildPagesPreamble(output.pages, toolGuideOpts(this.cfg)));
       const pinned = await loadSessionContext(this.client, this.cfg.sessionContext, this.harness);
       if (pinned) blocks.push(pinned);
@@ -267,7 +269,6 @@ export class RuntimeCore {
    */
   onCompacted(sessionId: string): void {
     resetSessionCache(sessionCacheFile(this.harness, sessionId));
-    this.turnCount.delete(sessionId);
     this.injection.delete(sessionId);
     diag(this.harness, "session_compacted", { session: sessionId });
   }

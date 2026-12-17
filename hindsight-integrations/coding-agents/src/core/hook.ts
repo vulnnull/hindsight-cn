@@ -231,6 +231,11 @@ export interface HookOutput {
    *  SessionStart preamble from this too, so a turn can no longer be told both "no pages yet" and
    *  a list of pages in the same context (#4607). Empty also signals a bank the engine never built. */
   pages: PageRef[];
+  /** This session's turn number, from the session cache (1 on its first prompt, and again after a
+   *  compaction resets the cache). Plugin hosts gate their once-per-session preamble on it: an
+   *  in-process counter restarted at 1 with the host and re-sent the preamble into a resumed
+   *  session (#7039). */
+  turns: number;
 }
 
 /**
@@ -466,7 +471,7 @@ export async function buildHookOutput(args: {
     notice = `${brandWord(args.color === true)} · no memory this turn — see ${diagFilePath()}`;
   }
 
-  return { context: kept.length ? kept.join("\n\n") : undefined, notice, pages };
+  return { context: kept.length ? kept.join("\n\n") : undefined, notice, pages, turns };
 }
 
 /** Run one hook invocation: stdin event in, (maybe) an injection object on stdout. */
