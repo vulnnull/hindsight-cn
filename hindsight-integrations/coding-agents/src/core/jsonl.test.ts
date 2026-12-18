@@ -62,6 +62,27 @@ describe("readJsonl", () => {
     expect(lines[1]).toBe("second");
   });
 
+  it("keeps multi-byte characters whole across many read boundaries in one long record", () => {
+    // 2-, 3- and 4-byte characters after a 1-byte prefix (9 bytes per repeat): the 64KB boundaries
+    // land inside a character in most chunks, so a split sequence must be rejoined before decoding.
+    const record = "x" + "€é😀".repeat(100_000);
+    writeFileSync(file, `${record}\nafter\n`);
+    expect(read()).toEqual([record, "after"]);
+  });
+
+  it("reads multi-MB records in time linear in their length (#7189)", () => {
+    // The old reader re-searched the whole unfinished record on every 64KB chunk, so time grew with
+    // the square of the record length: a 192MB record took minutes, past the 60s Stop-hook timeout.
+    // This 32MB one took 7-27s with the old reader (M-series Mac) and ~20ms with the linear one.
+    const record = "y".repeat(32 * 1024 * 1024);
+    writeFileSync(file, `short\n${record}\nlast`);
+    const started = performance.now();
+    const lines = read();
+    const elapsed = performance.now() - started;
+    expect(lines).toEqual(["short", record, "last"]);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
   it("yields nothing for a missing file instead of throwing", () => {
     expect(read()).toEqual([]);
   });

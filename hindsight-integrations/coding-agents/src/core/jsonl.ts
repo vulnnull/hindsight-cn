@@ -16,10 +16,10 @@
  * back to re-sending its entire transcript every turn, forever (#4380).
  */
 import { closeSync, openSync, readSync } from "node:fs";
-import { StringDecoder } from "node:string_decoder";
 
 /** Read granularity. Large enough that a multi-MB transcript is a few hundred syscalls. */
 const CHUNK_BYTES = 64 * 1024;
+const NEWLINE = 0x0a;
 
 /**
  * Every record of a JSONL file, oldest first, one complete line at a time.
@@ -27,6 +27,13 @@ const CHUNK_BYTES = 64 * 1024;
  * Fail-open like the readers it serves: a missing or unopenable file yields no records rather than
  * throwing. The fd is opened lazily (on first iteration) and closed even if the consumer abandons
  * the generator early — for..of calls return() for us.
+ *
+ * Lines are split on the newline BYTE and each record is decoded once, when it is complete. An
+ * earlier version appended every decoded chunk to a string and searched it again from the start,
+ * which is quadratic in the line length: a transcript with multi-MB lines took longer than the 60s
+ * Stop-hook timeout, so the host killed the hook and nothing was retained (#7189). Splitting on the
+ * byte is also UTF-8 safe: 0x0A never appears inside a multi-byte sequence, so a character split
+ * across two chunks is rejoined by the concat before it is decoded.
  */
 export function* readJsonl(path: string): Generator<string> {
   let fd: number;
@@ -36,29 +43,31 @@ export function* readJsonl(path: string): Generator<string> {
     return;
   }
   try {
-    const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
-    // StringDecoder holds back a trailing partial UTF-8 sequence, so a multi-byte character split
-    // across two chunks is reassembled instead of becoming two replacement chars.
-    const decoder = new StringDecoder("utf8");
-    let pending = "";
+    // The pieces of the record not finished yet; joined only once its newline arrives.
+    let pending: Buffer[] = [];
     let position = 0;
 
     for (;;) {
+      // A fresh buffer per read: the pieces kept in `pending` are views into it.
+      const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
       const bytesRead = readSync(fd, buffer, 0, buffer.length, position);
       if (bytesRead <= 0) break;
       position += bytesRead;
-      pending += decoder.write(buffer.subarray(0, bytesRead));
+      const chunk = buffer.subarray(0, bytesRead);
 
+      let start = 0;
       let newline: number;
-      while ((newline = pending.indexOf("\n")) !== -1) {
-        yield pending.slice(0, newline);
-        pending = pending.slice(newline + 1);
+      while ((newline = chunk.indexOf(NEWLINE, start)) !== -1) {
+        pending.push(chunk.subarray(start, newline));
+        yield Buffer.concat(pending).toString("utf8");
+        pending = [];
+        start = newline + 1;
       }
+      if (start < bytesRead) pending.push(chunk.subarray(start));
     }
 
-    pending += decoder.end();
     // A final record with no trailing newline still counts.
-    if (pending) yield pending;
+    if (pending.length > 0) yield Buffer.concat(pending).toString("utf8");
   } finally {
     closeSync(fd);
   }
