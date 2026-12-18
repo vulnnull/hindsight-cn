@@ -664,9 +664,9 @@ jobs:
       working-directory: ./hindsight-integrations/coding-agents
       run: npm run build
 
-    - name: Compaction E2E (built hooks, stub server)
+    - name: Built-entry E2E (compaction hooks with a stub server, MCP server through a symlink)
       working-directory: ./hindsight-integrations/coding-agents
-      run: npx vitest run src/compaction.e2e.test.ts
+      run: npx vitest run src/compaction.e2e.test.ts src/entry-symlink.e2e.test.ts
 
   test-cursor-integration:
     needs: [detect-changes]

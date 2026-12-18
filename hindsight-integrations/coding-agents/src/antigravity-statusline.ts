@@ -8,6 +8,7 @@
 import { applyBankConfig, loadConfig, type Config } from "./core/config";
 import { deriveBankIdOrSkip } from "./core/bank";
 import { brandWord } from "./core/brand";
+import { isEntryPoint } from "./core/entry-point";
 
 export interface AntigravityStatusLineState {
   cwd?: string;
@@ -43,5 +44,5 @@ async function main(): Promise<void> {
   }
 }
 
-if (process.argv[1]?.endsWith("antigravity-statusline.js")) void main();
+if (isEntryPoint(import.meta.url)) void main();
 /* c8 ignore stop */

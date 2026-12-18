@@ -43,6 +43,7 @@ import { applyEdits, modify } from "jsonc-parser";
 import { parse as parseToml } from "smol-toml";
 import { HOOK_HARNESSES, type HookHarnessName } from "./harness/hook-lifecycle";
 import { deriveBankIdOrSkip } from "./core/bank";
+import { isEntryPoint } from "./core/entry-point";
 import {
   applyBankConfig,
   DEFAULT_MCP_SERVER_NAME,
@@ -2863,20 +2864,9 @@ export function run(argv: string[], ctxIn: InstallCtx): number {
 }
 
 /* c8 ignore start */
-// npm exposes `bin` entries through a symlink. Node leaves argv[1] at that symlink path, so a
-// direct URL comparison incorrectly makes the installed CLI a silent no-op. Resolve it first;
-// source/dev invocations still work through the installer.js suffix fallback.
-const mainPath = process.argv[1]
-  ? (() => {
-      try {
-        return realpathSync(process.argv[1]);
-      } catch {
-        return process.argv[1];
-      }
-    })()
-  : undefined;
-const isMain = mainPath && import.meta.url === pathToFileURL(mainPath).href;
-if (isMain || mainPath?.endsWith("installer.js")) {
+// npm exposes `bin` entries through a symlink, which isEntryPoint resolves; source/dev invocations
+// still work through the installer.js suffix fallback.
+if (isEntryPoint(import.meta.url) || process.argv[1]?.endsWith("installer.js")) {
   const dist = dirname(fileURLToPath(import.meta.url));
   const pkgRoot = dirname(dist);
   let version: string | undefined;
