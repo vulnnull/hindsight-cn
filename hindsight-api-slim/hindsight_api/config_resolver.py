@@ -918,9 +918,8 @@ def _coerce_stored_bank_overrides(bank_id: str, overrides: dict[str, Any], where
     ``_validate_config_value_types`` rejects bad types at write time, but banks
     configured before that landed can still hold e.g. a JSON object in a
     string-typed field. Every consumer that treats such a value as text blows up
-    identically on every run (``escape_for_prompt`` -> ``re.sub`` ->
-    "expected string or bytes-like object, got 'dict'"), so the bank's
-    consolidation never recovers on its own (issue #3218).
+    identically on every run (e.g. "expected string or bytes-like object, got
+    'dict'"), so the bank's consolidation never recovers on its own (issue #3218).
 
     String fields are JSON-encoded, which preserves the author's intent — the
     structure still reaches the prompt, as text. Anything else is dropped so the

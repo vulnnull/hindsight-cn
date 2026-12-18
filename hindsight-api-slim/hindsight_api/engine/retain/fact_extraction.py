@@ -1836,7 +1836,7 @@ def _build_extraction_prompt_and_schema(config) -> ExtractionPrompt:
     # CachedContent serves every bank, and the mission rides in the per-request
     # user message via _retain_mission_preamble(). The {retain_mission_section}
     # placeholder is kept (templates still reference it) but always empty here.
-    from hindsight_api.engine.prompt_utils import default_language_section, escape_for_prompt
+    from hindsight_api.engine.prompt_utils import default_language_section
 
     retain_mission_section = ""
 
@@ -1851,7 +1851,8 @@ def _build_extraction_prompt_and_schema(config) -> ExtractionPrompt:
     custom_instructions = ""
     if _uses_custom_instructions(config):
         base_prompt = CUSTOM_FACT_EXTRACTION_PROMPT
-        custom_instructions = escape_for_prompt(config.retain_custom_instructions)
+        # A .format value, never read as a template, so it goes in unescaped (#7688).
+        custom_instructions = config.retain_custom_instructions
     elif extraction_mode == "verbose":
         base_prompt = VERBOSE_FACT_EXTRACTION_PROMPT
     elif extraction_mode == "verbatim":

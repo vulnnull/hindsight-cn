@@ -1,46 +1,25 @@
-"""Tests for brace escaping in prompt builders across all modules.
+"""User text in prompts reaches the model exactly as written (#7688).
 
-User-supplied text (missions, custom instructions) may contain literal braces
-(e.g. JSON examples). These must survive ``str.format()`` without crashing.
+Missions, custom instructions and capacity notes may hold any braces: JSON examples,
+nested objects, literal ``{{x}}``, or a ``{facts_text}`` that looks like a placeholder.
+None of it may be read as a template: no brace lost, none doubled, no crash. The
+assertions compare exact text — a substring check passes when braces are doubled,
+since ``{x}`` sits inside ``{{x}}``.
 """
 
 import dataclasses
+
 import pytest
 
-from hindsight_api.engine.prompt_utils import escape_for_prompt
-
-# ---------------------------------------------------------------------------
-# Unit tests for the shared escape helper
-# ---------------------------------------------------------------------------
-
-
-class TestEscapeForPrompt:
-    def test_lone_braces_doubled(self):
-        assert escape_for_prompt("{x}") == "{{x}}"
-
-    def test_already_escaped_left_alone(self):
-        assert escape_for_prompt("{{x}}") == "{{x}}"
-
-    def test_idempotent(self):
-        once = escape_for_prompt('{"dedup": true}')
-        twice = escape_for_prompt(once)
-        assert once == twice
-
-    def test_plain_text_unchanged(self):
-        assert escape_for_prompt("no braces here") == "no braces here"
-
-    def test_mixed_lone_and_escaped(self):
-        assert escape_for_prompt("{x} and {{y}}") == "{{x}} and {{y}}"
-
-    @pytest.mark.parametrize(
-        "text",
-        ["{single}", "}}weird{{", "trailing {", "leading }", ""],
-    )
-    def test_edge_cases_do_not_crash(self, text):
-        result = escape_for_prompt(text)
-        # Double-escaped text must survive .format() with no placeholders
-        result.format()
-
+BRACE_TEXTS = [
+    '{"dedup": true, "merge": true}',
+    '{"user": {"name": "x"}}',
+    '{"a": {"b": {"c": 1}}}',
+    "Literal {{x}}",
+    "Track {entity} changes",
+    "Fill {facts_text} and {observations_text}",
+    "}}weird{{ trailing { leading }",
+]
 
 # ---------------------------------------------------------------------------
 # Consolidation prompt
@@ -48,31 +27,36 @@ class TestEscapeForPrompt:
 
 
 class TestConsolidationBraceSafety:
-    """The per-batch consolidation input runs str.format() internally
-    (build_consolidation_input → template.format(facts_text=..., observations_text=...)),
-    so a mission or capacity note containing literal braces must be escaped or it
-    raises KeyError and crashes consolidation."""
+    @pytest.mark.parametrize("mission", BRACE_TEXTS)
+    def test_mission_is_verbatim(self, mission):
+        from hindsight_api.engine.consolidation.prompts import build_consolidation_input, build_mission_section
 
-    def test_mission_with_json_renders(self):
-        from hindsight_api.engine.consolidation.prompts import build_consolidation_input
-
-        mission = '{"dedup": true, "merge": true}'
         rendered = build_consolidation_input(
             facts_text="<facts>", observations_text="<obs>", observations_mission=mission
         )
-        assert mission in rendered
+        assert rendered.split("\n\n")[1] == mission
+        assert build_mission_section(mission) == f"## MISSION\n\n{mission}"
+        # The batch still lands in its own slots, untouched by the mission.
+        assert rendered.endswith("### New facts\n\n<facts>\n\n### Existing observations\n\n<obs>")
 
-    def test_capacity_note_with_braces_renders(self):
+    @pytest.mark.parametrize("note", BRACE_TEXTS)
+    def test_capacity_note_is_verbatim(self, note):
         from hindsight_api.engine.consolidation.prompts import build_consolidation_input
 
-        note = "Use shape {limit, used}"
         rendered = build_consolidation_input(
             facts_text="<facts>",
             observations_text="<obs>",
             observations_mission="m",
             observation_capacity_note=note,
         )
-        assert "{limit, used}" in rendered
+        assert f"## CAPACITY CONSTRAINT\n\n{note}\n\n" in rendered
+
+    def test_facts_with_braces_are_verbatim(self):
+        from hindsight_api.engine.consolidation.prompts import build_consolidation_input
+
+        facts = '[F1] payload was {"a": {"b": 1}}'
+        rendered = build_consolidation_input(facts_text=facts, observations_text="[]", observations_mission="m")
+        assert f"### New facts\n\n{facts}\n\n" in rendered
 
 
 # ---------------------------------------------------------------------------
@@ -81,21 +65,12 @@ class TestConsolidationBraceSafety:
 
 
 class TestReflectBraceSafety:
-    def test_mission_with_json_renders(self):
+    @pytest.mark.parametrize("mission", BRACE_TEXTS)
+    def test_mission_is_verbatim(self, mission):
         from hindsight_api.engine.reflect.prompts import build_final_system_prompt
 
-        mission = '{"role": "admin", "scope": "all"}'
         prompt = build_final_system_prompt(mission=mission)
-        # The prompt has no remaining format placeholders, so it should be
-        # a plain string that contains the original mission text.
-        assert mission in prompt
-
-    def test_mission_with_lone_braces_renders(self):
-        from hindsight_api.engine.reflect.prompts import build_final_system_prompt
-
-        mission = "Track {entity} changes"
-        prompt = build_final_system_prompt(mission=mission)
-        assert "{entity}" in prompt
+        assert f"\n\n{mission}\n\n" in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -135,17 +110,15 @@ class TestRetainBraceSafety:
         assert '{"focus": "compliance"}' not in prompt
         assert '{"focus": "compliance"}' in _retain_mission_preamble(config)
 
-    def test_custom_instructions_with_braces(self):
+    @pytest.mark.parametrize("instructions", BRACE_TEXTS)
+    def test_custom_instructions_are_verbatim(self, instructions):
         from hindsight_api.engine.retain.fact_extraction import (
             _build_extraction_prompt_and_schema,
         )
 
-        config = self._make_config(
-            retain_extraction_mode="custom",
-            retain_custom_instructions="Output as {key: value} pairs",
-        )
+        config = self._make_config(retain_extraction_mode="custom", retain_custom_instructions=instructions)
         prompt = _build_extraction_prompt_and_schema(config).system_prompt
-        assert "{key: value}" in prompt
+        assert f"\n{instructions}\n" in prompt
 
     def test_both_mission_and_custom_with_braces(self):
         from hindsight_api.engine.retain.fact_extraction import (

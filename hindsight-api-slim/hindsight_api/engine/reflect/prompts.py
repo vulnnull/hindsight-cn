@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
 from typing import Any
 
-from ..prompt_utils import default_language_section, escape_for_prompt, output_language_directive
+from ..prompt_utils import default_language_section, output_language_directive
 from ..response_models import DispositionTraits
 from ..search.think_utils import build_disposition_description
 from .tokenization import count_prompt_tokens
@@ -1272,7 +1272,9 @@ def build_final_system_prompt(
     :func:`build_final_prompt` and :func:`build_reduce_prompt` carry it instead, where it
     is genuinely the last thing the model reads (#3776).
     """
-    role_section = escape_for_prompt(mission.strip()) if mission else _DEFAULT_FINAL_ROLE
+    # Passed to .format as a value, which is never read as a template: escaping it here once
+    # doubled every brace the model saw (#7688).
+    role_section = mission.strip() if mission else _DEFAULT_FINAL_ROLE
 
     parts = [build_directives_section(directives) if directives else ""]
     parts.append(
