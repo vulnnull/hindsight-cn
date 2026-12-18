@@ -84,7 +84,7 @@ class MemoryHookConfig:
     """Configuration for automatic memory hooks.
 
     Attributes:
-        auto_recall: Inject relevant memories into the system prompt
+        auto_recall: Inject relevant memories into the model's context
             on each ``UserPromptSubmit`` event.
         auto_retain: Store agent results on ``Stop`` events.
         retain_on_tools: Tool name regex patterns whose results should
@@ -93,7 +93,7 @@ class MemoryHookConfig:
             uses the user's actual prompt text.
         recall_max_results: Maximum memories to inject.
         recall_prefix: Text prepended before the memory list in the
-            system prompt injection.
+            injected context.
         retain_tags: Tags applied to auto-retained memories.
         retain_prefix: Text prepended to auto-retained content.
     """
@@ -127,7 +127,7 @@ def create_memory_hooks(
     Up to three hook types are created:
 
     - **UserPromptSubmit**: Before each agent turn, recalls relevant
-      memories from Hindsight and injects them as a system message.
+      memories from Hindsight and injects them into the model's context.
     - **Stop**: When the agent finishes, retains a summary of the
       result into Hindsight for future sessions.
     - **PostToolUse** (optional): Retains notable tool results based
@@ -191,7 +191,7 @@ def create_memory_hooks(
             tool_use_id: str | None,
             context: HookContext,
         ) -> HookJSONOutput:
-            """Recall relevant memories and inject as system context."""
+            """Recall relevant memories and inject them into the model's context."""
             try:
                 query_text = input_data.get("prompt", "")
                 if not query_text:
@@ -219,7 +219,13 @@ def create_memory_hooks(
                     lines.append(f"{i}. {result.text}")
 
                 memory_text = cfg.recall_prefix + "\n".join(lines)
-                return {"systemMessage": memory_text}
+                # additionalContext reaches the model; systemMessage is only shown to the user.
+                return {
+                    "hookSpecificOutput": {
+                        "hookEventName": "UserPromptSubmit",
+                        "additionalContext": memory_text,
+                    }
+                }
 
             except Exception as e:
                 logger.warning("Auto-recall hook failed (non-fatal): %s", e)

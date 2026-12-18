@@ -180,9 +180,10 @@ async def test_hooks_are_consumable_via_claude_agent_options_and_use_real_shapes
         None,
         {"signal": None},
     )
-    assert "systemMessage" in recall_result
-    assert "1. User prefers pytest" in recall_result["systemMessage"]
-    assert "2. User uses FastAPI" in recall_result["systemMessage"]
+    recall_output = recall_result["hookSpecificOutput"]
+    assert recall_output["hookEventName"] == "UserPromptSubmit"
+    assert "1. User prefers pytest" in recall_output["additionalContext"]
+    assert "2. User uses FastAPI" in recall_output["additionalContext"]
 
     tool_hook = hooks["PostToolUse"][0].hooks[0]
     await tool_hook(

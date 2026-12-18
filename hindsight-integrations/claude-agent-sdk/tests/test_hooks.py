@@ -125,7 +125,7 @@ class TestCreateMemoryHooks:
 
 class TestRecallHook:
     @pytest.mark.asyncio
-    async def test_injects_memories_as_system_message(self):
+    async def test_injects_memories_as_model_context(self):
         client = _mock_client()
         client.arecall.return_value = _mock_recall_response(["User likes Python", "User is in NYC"])
         hooks = create_memory_hooks(bank_id="test", client=client)
@@ -137,9 +137,12 @@ class TestRecallHook:
             None,
         )
 
-        assert "systemMessage" in result
-        assert "1. User likes Python" in result["systemMessage"]
-        assert "2. User is in NYC" in result["systemMessage"]
+        # systemMessage is only displayed to the user; the model sees additionalContext.
+        assert "systemMessage" not in result
+        output = result["hookSpecificOutput"]
+        assert output["hookEventName"] == "UserPromptSubmit"
+        assert "1. User likes Python" in output["additionalContext"]
+        assert "2. User is in NYC" in output["additionalContext"]
 
     @pytest.mark.asyncio
     async def test_passes_prompt_as_query(self):
@@ -183,8 +186,9 @@ class TestRecallHook:
 
         result = await recall_hook({"prompt": "query"}, None, None)
 
-        assert "3. c" in result["systemMessage"]
-        assert "4." not in result["systemMessage"]
+        context = result["hookSpecificOutput"]["additionalContext"]
+        assert "3. c" in context
+        assert "4." not in context
 
     @pytest.mark.asyncio
     async def test_returns_empty_on_no_memories(self):
