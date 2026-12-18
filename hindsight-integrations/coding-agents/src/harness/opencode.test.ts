@@ -121,4 +121,13 @@ describe("opencode events", () => {
     expect(core.onCompacted.mock.calls).toEqual([["s1"]]);
     expect(core.onSessionIdle.mock.calls).toEqual([["s1"]]);
   });
+
+  it("flushes in-flight write-backs when the host disposes the plugin (#7671)", async () => {
+    const core = { harness: "opencode", toolSpecs: () => [], flush: vi.fn(async () => {}) };
+    const runtime = opencodeAdapter.createRuntime(core as unknown as RuntimeCore) as {
+      dispose: () => Promise<void>;
+    };
+    await runtime.dispose();
+    expect(core.flush).toHaveBeenCalledOnce();
+  });
 });

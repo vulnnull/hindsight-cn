@@ -421,6 +421,8 @@ export function createDshHooks(resolve: (agent: DshAgent) => Workspace | undefin
       await workspace.core.onSessionIdle(sessionId);
     },
 
+    // No `core.flush()` here, unlike the opencode/pi/amp exit hooks (#7671): dsh calls this
+    // listener synchronously and awaits nothing, so a flush could not hold the exit.
     disposed({ agent }: { agent: DshAgent }): void {
       liveAgents.delete(agent.session.header.id);
       skipped.delete(agent.session.header.id);

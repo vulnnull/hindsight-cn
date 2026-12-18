@@ -331,7 +331,14 @@ export class RuntimeCore {
    * Cadence is deliberately bypassed: idle means "there may be nothing after this", so a pending
    * turn must not wait for a threshold it will never reach.
    */
-  async onSessionIdle(sessionId: string): Promise<void> {
+  onSessionIdle(sessionId: string): Promise<void> {
+    // Tracked from the start, not only once the retain is sent: a host that exits right after its
+    // idle event (a one-shot `opencode2 run`, #7671) does so while the transcript is still being
+    // fetched, and `flush` must already see this write-back coming.
+    return this.track(this.sessionIdle(sessionId));
+  }
+
+  private async sessionIdle(sessionId: string): Promise<void> {
     if (process.env.HINDSIGHT_DISABLE_HOOKS) return; // anti-recursion (see seedIfCold)
     if (!sessionId || !this.fetchTranscript) return;
     let turns: TransportTurn[];
@@ -397,15 +404,25 @@ export class RuntimeCore {
    * stalled server cannot hold the host's exit open. Never throws.
    */
   async flush(timeoutMs = FLUSH_TIMEOUT_MS): Promise<void> {
-    if (!this.inFlight.size) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      Promise.all(this.inFlight),
-      new Promise<void>((r) => {
-        timer = setTimeout(r, timeoutMs);
-      }),
-    ]);
+    const timedOut = new Promise<true>((r) => {
+      timer = setTimeout(() => r(true), timeoutMs);
+    });
+    // Loop, because settling one entry can start another: an idle write-back sends its retain only
+    // after the transcript fetch it is waiting on returns.
+    while (this.inFlight.size) {
+      if (await Promise.race([Promise.allSettled(this.inFlight).then(() => false), timedOut]))
+        break;
+    }
     clearTimeout(timer);
+  }
+
+  /** Add `p` to what `flush` waits for, until it settles. */
+  private track(p: Promise<void>): Promise<void> {
+    this.inFlight.add(p);
+    const settled = () => void this.inFlight.delete(p);
+    p.then(settled, settled); // both arms, so a rejection stays the caller's to handle
+    return p;
   }
 
   /** Fire-and-forget upsert of the session transcript; never throws into the host. */
@@ -462,8 +479,7 @@ export class RuntimeCore {
           trigger,
         })
       );
-    this.inFlight.add(write);
-    void write.finally(() => this.inFlight.delete(write));
+    this.track(write);
   }
 
   /**

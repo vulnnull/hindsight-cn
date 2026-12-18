@@ -180,6 +180,8 @@ export function createClineHooks(
     async afterRun({ snapshot }: { snapshot: ClineSnapshot }): Promise<void> {
       const turns = clineTranscript(snapshot.messages);
       // afterRun: the run has ended, so the last turn is complete.
+      // Not followed by `core.flush()`, unlike the opencode/pi/amp exit hooks (#7671): afterRun ends
+      // every run, not the process, and Cline's plugin surface has no unload hook to flush from.
       if (turns.length)
         await core.onTranscript(sessionId(snapshot, configuredSessionId), turns, true);
     },
