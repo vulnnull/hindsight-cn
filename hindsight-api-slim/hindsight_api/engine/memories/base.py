@@ -4044,10 +4044,18 @@ class MemoriesExtension(Extension, ABC):
         return None
 
     async def recovery_chunk_hashes(
-        self, *, backend, fq_table, bank_id: str, document_id: str, content_hash: str
+        self,
+        *,
+        backend,
+        fq_table,
+        bank_id: str,
+        document_id: str,
+        content_hash: str,
+        chunk_indices: list[int] | None = None,
     ) -> set[str]:
         """Hashes of the chunks a crashed retain of this same content (``content_hash``) already
-        committed, so the retry can skip them. ``backend`` is the pool.
+        committed, so the retry can skip them. ``backend`` is the pool; ``chunk_indices``, when
+        given, limits the answer to the chunks at those positions.
 
         Empty here: a store that owns its memories commits a retain atomically, so there is no
         half-written retain to resume."""

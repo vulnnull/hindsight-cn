@@ -148,6 +148,34 @@ async def _persist_facts_committed_checkpoint(
     )
 
 
+async def _operation_committed_document(pool: Any, operation_id: str | None, document_id: str) -> bool:
+    """Whether this operation already stamped the document's crash-recovery checkpoint.
+
+    Read by an operation that runs again after its worker died: what it committed before the
+    restart is what it can skip now.
+    """
+    if not operation_id:
+        return False
+    async with acquire_with_retry(pool) as conn:
+        row = await conn.fetchrow(
+            f"SELECT result_metadata FROM {fq_table('async_operations')} WHERE operation_id = $1",
+            uuid.UUID(operation_id),
+        )
+        metadata = (conn.parse_json(row["result_metadata"]) if row else None) or {}
+    committed_doc_ids = metadata.get("facts_committed_document_ids") or []
+    if document_id in committed_doc_ids:
+        return True
+    # Legacy path: operations created before per-document checkpoint tracking only wrote
+    # facts_committed=true without document IDs. Treat those as committed only for single-doc
+    # operations.
+    document_ids = metadata.get("document_ids") or []
+    return bool(
+        metadata.get("facts_committed")
+        and not committed_doc_ids
+        and (len(document_ids) <= 1 or document_ids == [document_id])
+    )
+
+
 async def _persist_operation_document_id(
     conn: Any,
     table: str,
@@ -2952,14 +2980,26 @@ async def _streaming_retain_batch(
     # preserves every existing unit and skips every matching chunk, which is exactly the
     # silent no-op #3899 reports. Skipping the probe also skips its two queries.
     # `conn` is the pool: only Postgres acquires a connection for the probe.
+    #
+    # Once this same operation has committed the document's first sub-batch, though, that batch
+    # already deleted the old facts, so a later sub-batch that runs again after a worker restart
+    # resumes from the chunks it committed itself (#7291) instead of extracting them twice. It
+    # reads only its own positions: in a run that was never interrupted those are still empty, so
+    # a chunk whose text repeats one an earlier sub-batch just wrote is extracted as before.
     try:
-        if not force_reextract:
+        resumed_reextract = force_reextract and await _operation_committed_document(
+            pool, operation_id, effective_doc_id
+        )
+        if not force_reextract or resumed_reextract:
             existing_chunk_hashes = await _get_memories_recov().recovery_chunk_hashes(
                 backend=pool,
                 fq_table=fq_table,
                 bank_id=bank_id,
                 document_id=effective_doc_id,
                 content_hash=new_content_hash,
+                chunk_indices=(
+                    list(range(chunk_index_offset, chunk_index_offset + total_chunks)) if resumed_reextract else None
+                ),
             )
             if existing_chunk_hashes:
                 is_recovery = True
@@ -3931,35 +3971,11 @@ async def _streaming_retain_batch(
     facts_already_committed = False
     if operation_id and chunk_index_offset == 0 and not append_adds_text:
         try:
-            async with acquire_with_retry(pool) as conn:
-                row = await conn.fetchrow(
-                    f"SELECT result_metadata FROM {fq_table('async_operations')} WHERE operation_id = $1",
-                    uuid.UUID(operation_id),
-                )
-                if row and row["result_metadata"]:
-                    meta = (
-                        row["result_metadata"]
-                        if isinstance(row["result_metadata"], dict)
-                        else json.loads(row["result_metadata"])
-                    )
-                    committed_doc_ids = meta.get("facts_committed_document_ids") or []
-                    document_ids = meta.get("document_ids") or []
-                    # Legacy path: operations created before per-document checkpoint
-                    # tracking only wrote facts_committed=true without document IDs.
-                    # Treat those as committed only for single-doc operations.
-                    legacy_single_doc_checkpoint = (
-                        meta.get("facts_committed")
-                        and not committed_doc_ids
-                        and (len(document_ids) <= 1 or document_ids == [effective_doc_id])
-                    )
-                    if effective_doc_id in committed_doc_ids or legacy_single_doc_checkpoint:
-                        facts_already_committed = True
-                        log_buffer.append(
-                            f"[streaming] Recovery: facts already committed ({meta.get('unit_ids_count', '?')} units), "
-                            f"skipping to final ANN pass"
-                        )
+            facts_already_committed = await _operation_committed_document(pool, operation_id, effective_doc_id)
         except Exception:
             logger.warning("Failed to check operation recovery state", exc_info=True)
+        if facts_already_committed:
+            log_buffer.append("[streaming] Recovery: facts already committed, skipping to final ANN pass")
 
     if not facts_already_committed:
         # Run producer and consumer concurrently.

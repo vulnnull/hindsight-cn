@@ -86,12 +86,18 @@ async def load_existing_chunks(
 
 
 async def recovery_chunk_hashes(
-    *, pool, fq_table: Callable[[str], str], bank_id: str, document_id: str, content_hash: str
+    *,
+    pool,
+    fq_table: Callable[[str], str],
+    bank_id: str,
+    document_id: str,
+    content_hash: str,
+    chunk_indices: list[int] | None = None,
 ) -> set[str]:
     """Hashes of the chunks a crashed retain of this exact content already committed.
 
     Empty unless the document row carries ``content_hash``: a different hash is a new
-    version, not a retry.
+    version, not a retry. ``chunk_indices`` limits the read to those positions.
     """
     from ...db_utils import acquire_with_retry
 
@@ -103,7 +109,7 @@ async def recovery_chunk_hashes(
         )
         if doc_row and doc_row["content_hash"] == content_hash:
             existing_rows = await load_existing_chunks(
-                conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id
+                conn=conn, fq_table=fq_table, bank_id=bank_id, document_id=document_id, chunk_indices=chunk_indices
             )
             return {c.content_hash for c in existing_rows if c.content_hash}
     return set()

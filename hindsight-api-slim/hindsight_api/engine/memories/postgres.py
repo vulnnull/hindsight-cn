@@ -1259,10 +1259,22 @@ class PostgresMemories(MemoriesExtension):
         )
 
     async def recovery_chunk_hashes(
-        self, *, backend, fq_table, bank_id: str, document_id: str, content_hash: str
+        self,
+        *,
+        backend,
+        fq_table,
+        bank_id: str,
+        document_id: str,
+        content_hash: str,
+        chunk_indices: list[int] | None = None,
     ) -> set[str]:
         return await pg_retain.recovery_chunk_hashes(
-            pool=backend, fq_table=fq_store_table, bank_id=bank_id, document_id=document_id, content_hash=content_hash
+            pool=backend,
+            fq_table=fq_store_table,
+            bank_id=bank_id,
+            document_id=document_id,
+            content_hash=content_hash,
+            chunk_indices=chunk_indices,
         )
 
     async def lock_document_for_write(self, *, conn, ops, fq_table, bank_id: str, document_id: str) -> str | None:
