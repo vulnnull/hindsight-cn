@@ -211,6 +211,8 @@ describe("buildPageTools", () => {
     expect(payload.message).toContain("No relevant page");
     // Nothing to credit: no crediting rule rides an empty result.
     expect(payload.crediting).toBeUndefined();
+    // The description matches: an empty list is an answer, not a broken search (#5721).
+    expect(tool.description).toContain("an empty list means no page covers it");
   });
 
   it("hindsight_search_pages returns isError:true when the server search throws", async () => {

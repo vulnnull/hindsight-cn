@@ -173,8 +173,8 @@ export interface ClientOpts {
   /** Pages one page search returns. Default `DEFAULT_PAGE_SEARCH_LIMIT`. Lives on the
    *  client so every caller — the hook's injection and the MCP tool — shares one value. */
   pageSearchLimit?: number;
-  /** Score floors every page search sends as `min_scores` (config `pageSearchMinScores`). Absent
-   *  = no floor, the server's own default. */
+  /** Score floors every page search sends as `min_scores` (config `pageSearchMinScores`, which
+   *  supplies `DEFAULT_PAGE_SEARCH_MIN_SCORES` when unset). Absent here = no floor. */
   pageSearchMinScores?: PageSearchMinScores;
   /** Recall-body overrides, merged key-by-key over `DEFAULT_RECALL_OPTIONS`. Passed through to
    *  the API as given (`types`, `max_tokens`, `budget`, …); `query` is never overridable. */
@@ -389,6 +389,18 @@ export const DEFAULT_MAX_PARALLEL_RETAINS = 10;
  *  "Conventions") and a three-hit cut drops one. Ten snippets is a few hundred tokens on a call the
  *  agent made deliberately. */
 export const DEFAULT_PAGE_SEARCH_LIMIT = 10;
+/** Hard cap on one request when the caller gives none (see `req`). */
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+/** The floor page search sends when `pageSearchMinScores` is unset (#5721). Search ranks pages, it
+ *  does not grade them, so with no floor every query gets every page back and the agent reads
+ *  unrelated openings as answers. Measured on the server's default embedder (bge-small-en-v1.5):
+ *  unrelated or nonsense queries scored 0.37-0.53 against every page, the right page for a real
+ *  question 0.63-0.76; 0.55 sits between them. Semantic only: the keyword half matches ANY shared
+ *  word, so it bites on short queries (the agent's own tool calls) more than on the hook's
+ *  injection, whose long prompt usually shares a word with most pages. No keyword floor, because
+ *  BM25's scale depends on the server's text-search backend. Other embedders score on other
+ *  scales, which is what the setting is for. */
+export const DEFAULT_PAGE_SEARCH_MIN_SCORES: Readonly<PageSearchMinScores> = { semantic: 0.55 };
 /**
  * The recall body this client sends when `recallOptions` overrides nothing — one object rather
  * than a field per parameter, so a new recall parameter needs no plumbing here.
@@ -555,7 +567,8 @@ export class HindsightClient {
   readonly maxParallelRetains: number;
   readonly observationScopes: ObservationScopes;
   readonly pageSearchLimit: number;
-  private readonly pageSearchMinScores?: PageSearchMinScores;
+  /** Cleared once the server refused the floors (a bank whose pages an external store searches). */
+  private pageSearchMinScores?: PageSearchMinScores;
   readonly recallOptions: Record<string, unknown>;
   /** The tag filter recall and reflect send: `{}` when no recallTags are configured. */
   private readonly tagFilter: { tags?: string[]; tags_match?: TagsMatch };
@@ -707,7 +720,7 @@ export class HindsightClient {
     url: string,
     body?: unknown,
     tolerate: number[] = [],
-    timeoutMs = 15_000
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
   ): Promise<Response> {
     // Hard cap on EVERY request: a stalled server (pool deadlock, network) must degrade to a
     // memoryless turn — never hang a host that awaits us (opencode blocks its BOOT on plugin init).
@@ -1337,8 +1350,38 @@ export class HindsightClient {
     // No `recallTags` here (#6967): seeded pages carry `knowledge:*` topic tags, not repo tags, so
     // a repo filter would hide every one of them.
     // A GET carries no body, so the floors ride JSON-encoded (#7576). Older servers ignore it.
-    if (this.pageSearchMinScores) q.set("min_scores", JSON.stringify(this.pageSearchMinScores));
-    const r = await this.pagesReq("GET", `/search?${q}`, undefined, [], opts.timeoutMs);
+    const floors = this.pageSearchMinScores;
+    if (floors) q.set("min_scores", JSON.stringify(floors));
+    const t0 = Date.now();
+    let r = await this.pagesReq(
+      "GET",
+      `/search?${q}`,
+      undefined,
+      floors ? [400] : [],
+      opts.timeoutMs
+    );
+    if (floors && r?.status === 400) {
+      // A bank whose pages an external store searches refuses any floor, and with one on by
+      // default every search there would fail. Retry without it only for that 400 (its detail
+      // names min_scores); the floors are dropped only once the retry worked. Remembered per
+      // process only: a hook harness starts one per prompt, so such a bank pays a second request
+      // per injection. Rare enough to accept; the retry gets only the time left, so the hook's
+      // injectTimeoutMs still bounds both.
+      const detail = await r.text();
+      if (!detail.includes("min_scores"))
+        throw new Error(
+          // Same shape as `req`'s error, so a 400 reads the same whichever path raised it.
+          `GET ${this.bankUrl(pagesPath("/search", this.legacyPagesPaths))} -> 400 ${detail}${this.authHint(400)}`
+        );
+      const left = (opts.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS) - (Date.now() - t0);
+      if (left <= 0) throw new Error("page search timed out after the server refused min_scores");
+      q.delete("min_scores");
+      r = await this.pagesReq("GET", `/search?${q}`, undefined, [], left);
+      if (r?.ok) {
+        this.log(`[pages] server refused min_scores for ${this.bank}; searching without a floor`);
+        this.pageSearchMinScores = undefined;
+      }
+    }
     // Routed through the same check as every other page endpoint. Without it a server with no
     // pages API parsed its own 404 body into zero hits and reported "nothing matched"
     // forever, which reads as an empty bank rather than a missing feature.

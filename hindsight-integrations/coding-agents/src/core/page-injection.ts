@@ -74,8 +74,9 @@ const DEFAULT_MOMENTS =
   "    • you are about to commit, and need to know what the change was supposed to honour.\n";
 
 const PAGE_TOOLS_REST =
-  "  It ranks the pages by relevance and shows the opening of each; every page can come back, so " +
-  "the ranking, not the list, is the signal. Read the top page with hindsight_read_page before you " +
+  "  It ranks the pages by relevance and shows the opening of each; pages that match the query " +
+  "neither in meaning nor by a shared word are normally left out, so an empty list means no page " +
+  "covers it, but a hit is only the closest page, not proof it answers the question. Read the top page with hindsight_read_page before you " +
   "rely on it — the opening is not the passage that matched. What it returns is a past record, " +
   "not a live reading: a claim that something was fixed, " +
   "passes, or works is what someone said then — check it against the code before you rely on it, " +

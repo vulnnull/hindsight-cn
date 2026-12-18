@@ -826,21 +826,51 @@ describe("autoInject thoughts", () => {
 });
 
 describe("pageSearchMinScores", () => {
-  it("is unset by default and keeps only numeric semantic/keyword floors, warning on the rest", () => {
+  it("defaults to a semantic floor; {} turns it off (#5721)", () => {
+    expect(resolveConfig({}).pageSearchMinScores).toEqual({ semantic: 0.55 });
+    expect(resolveConfig({ pageSearchMinScores: {} }).pageSearchMinScores).toBeUndefined();
     const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    expect(resolveConfig({}).pageSearchMinScores).toBeUndefined();
+    expect(resolveConfig({ pageSearchMinScores: null as any }).pageSearchMinScores).toEqual({
+      semantic: 0.55,
+    });
+    expect(resolveConfig({ pageSearchMinScores: "0.5" as any }).pageSearchMinScores).toEqual({
+      semantic: 0.55,
+    });
+    warn.mockRestore();
+  });
+
+  it("drops a semantic floor outside 0-1: above 1 would empty every search", () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    // Nothing valid left: the default, not "no floor" — a typo must not bring back #5721.
+    expect(resolveConfig({ pageSearchMinScores: { semantic: 55 } }).pageSearchMinScores).toEqual({
+      semantic: 0.55,
+    });
+    expect(
+      resolveConfig({ pageSearchMinScores: { semantic: -1, keyword: 2 } }).pageSearchMinScores
+    ).toEqual({ keyword: 2 });
+    expect(warn.mock.calls.map((c) => c[1])).toEqual([
+      expect.stringContaining("it is a similarity, 0-1"),
+      expect.stringContaining("using the default"),
+      expect.stringContaining("it is a similarity, 0-1"),
+    ]);
+    warn.mockRestore();
+  });
+
+  it("keeps only numeric semantic/keyword floors, warning on the rest", () => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
     expect(
       resolveConfig({ pageSearchMinScores: { semantic: 0.4, reranker: 0.3, keyword: "x" } as any })
         .pageSearchMinScores
     ).toEqual({ semantic: 0.4 });
-    // Page search 400s on `final`, so a floor left with nothing valid sends nothing.
-    expect(resolveConfig({ pageSearchMinScores: { final: 0.9 } as any }).pageSearchMinScores).toBe(
-      undefined
-    );
+    // Page search 400s on `final`, so it is dropped; with nothing valid left, the default applies.
+    expect(
+      resolveConfig({ pageSearchMinScores: { final: 0.9 } as any }).pageSearchMinScores
+    ).toEqual({ semantic: 0.55 });
     expect(warn.mock.calls.map((c) => c[1])).toEqual([
       expect.stringContaining("pageSearchMinScores.reranker"),
       expect.stringContaining("pageSearchMinScores.keyword"),
       expect.stringContaining("pageSearchMinScores.final"),
+      expect.stringContaining("using the default"),
     ]);
     warn.mockRestore();
   });

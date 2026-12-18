@@ -440,6 +440,95 @@ describe("HindsightClient page reads", () => {
     expect(q.has("min_scores")).toBe(false);
   });
 
+  it("searchPages drops the floor when the bank refuses it, and keeps it dropped", async () => {
+    // A bank whose pages an external store searches answers min_scores with a 400 (#7576).
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return url.includes("min_scores")
+          ? { ok: false, status: 400, text: async () => '{"detail":"min_scores is not supported"}' }
+          : { ok: true, status: 200, json: async () => ({ results: [{ id: "p1", name: "A" }] }) };
+      }) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    expect(await c.searchPages("q")).toEqual([{ id: "p1", name: "A", snippet: "" }]);
+    expect(await c.searchPages("q")).toEqual([{ id: "p1", name: "A", snippet: "" }]);
+    expect(urls.map((u) => u.includes("min_scores"))).toEqual([true, false, false]);
+  });
+
+  it("searchPages keeps the floor when the retry without it did not succeed either", async () => {
+    // 400 on the floored request, then the bank is not found: nothing proved the floor was at fault.
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return url.includes("min_scores")
+          ? { ok: false, status: 400, text: async () => "min_scores is not supported" }
+          : { ok: false, status: 404, json: async () => ({ detail: "Bank 'repo-a' not found" }) };
+      }) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    expect(await c.searchPages("q")).toEqual([]);
+    await c.searchPages("q");
+    expect(urls.filter((u) => u.includes("min_scores"))).toHaveLength(2);
+  });
+
+  it("searchPages gives the retry only the time left, so the caller's budget bounds both", async () => {
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(1_000);
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        now.mockReturnValue(1_000 + 600); // the refused request used up the whole budget
+        return { ok: false, status: 400, text: async () => "min_scores is not supported" };
+      }) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    await expect(c.searchPages("q", { timeoutMs: 500 })).rejects.toThrow("timed out");
+    expect(urls).toHaveLength(1);
+    now.mockRestore();
+  });
+
+  it("searchPages keeps the floor when the 400 was about something else", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 400, text: async () => "bad bank" })) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    await expect(c.searchPages("q")).rejects.toThrow("400 bad bank");
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return { ok: true, status: 200, json: async () => ({ results: [] }) };
+      }) as any
+    );
+    expect(await c.searchPages("q")).toEqual([]);
+    expect(urls[0]).toContain("min_scores");
+  });
+
   it("getPage resolves the id shape searchPages hands back", async () => {
     const calls: any[] = [];
     stubFetchRouted(calls, [

@@ -23,6 +23,7 @@ import { SESSION_HARNESSES } from "./session-events";
 import {
   DEFAULT_OBSERVATION_SCOPES,
   DEFAULT_PAGE_SEARCH_LIMIT,
+  DEFAULT_PAGE_SEARCH_MIN_SCORES,
   type ObservationScopes,
   type PageSearchMinScores,
   TAGS_MATCH_MODES,
@@ -208,14 +209,15 @@ export interface RawConfig {
   /** @deprecated Use `autoInject`. Still honoured: false = `autoInject: "none"`, true = "reflect";
    *  ignored when `autoInject` is set. Setting it logs a deprecation warning. */
   autoReflect?: boolean;
-  /** Pages ONE search returns (default 3). Applies wherever the bank is searched: the
+  /** Pages ONE search returns (default 10). Applies wherever the bank is searched: the
    *  `autoInject: "pages"` injection, the reflect fallback, and the agent's
    *  `hindsight_search_pages` tool — the limit lives on the client so they can't drift. */
   pageSearchLimit?: number;
   /** Score floors for page search, sent as its `min_scores`: `{"semantic": 0.5}` keeps only
    *  pages whose vector similarity is at least 0.5, `{"keyword": 2}` sets a minimum BM25 score.
    *  Each floor prunes only its own search arm. Only `semantic` and `keyword` apply (page search
-   *  has no reranker); any other key is dropped with a warning. Unset (the default) = no floor.
+   *  has no reranker); any other key is dropped with a warning. Unset = the default
+   *  `DEFAULT_PAGE_SEARCH_MIN_SCORES` (#5721); `{}` = no floor.
    *  Same reach as `pageSearchLimit`: every page search. File-only, like `recallOptions`. */
   pageSearchMinScores?: PageSearchMinScores;
   /** Recall-request overrides, merged key-by-key into the body every recall sends (the
@@ -721,22 +723,32 @@ function resolveDefaultBankConfig(raw: RawConfig["defaultBankConfig"]): Record<s
 }
 
 /**
- * Validate `pageSearchMinScores`: only finite `semantic` / `keyword` numbers survive. Anything else
+ * Validate `pageSearchMinScores`: only finite `semantic` (0-1) / `keyword` numbers survive. Anything else
  * is dropped with a warning instead of sent, because the server answers `reranker`/`final` (or a
- * non-number) with a 400 and the whole search would fail. `undefined` when nothing is left.
+ * non-number) with a 400 and the whole search would fail. `{}` is the one way to turn the floor
+ * off; unset, or a value with nothing valid left, gets the default, so a typo cannot quietly bring
+ * back "every page for every query" (#5721).
  */
 function resolvePageSearchMinScores(
   raw: RawConfig["pageSearchMinScores"]
 ): PageSearchMinScores | undefined {
   const value: unknown = raw;
-  if (value === undefined || value === null) return undefined;
+  if (value === undefined || value === null) return { ...DEFAULT_PAGE_SEARCH_MIN_SCORES };
   if (typeof value !== "object" || Array.isArray(value)) {
-    log.warn("config", 'ignoring pageSearchMinScores — expected an object like {"semantic": 0.5}');
-    return undefined;
+    log.warn(
+      "config",
+      'ignoring pageSearchMinScores — expected an object like {"semantic": 0.5}; using the default'
+    );
+    return { ...DEFAULT_PAGE_SEARCH_MIN_SCORES };
   }
+  if (!Object.keys(value).length) return undefined;
   const out: PageSearchMinScores = {};
   for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-    if ((key === "semantic" || key === "keyword") && typeof v === "number" && Number.isFinite(v)) {
+    const numeric = typeof v === "number" && Number.isFinite(v);
+    if (key === "semantic" && numeric && (v < 0 || v > 1)) {
+      // A typo: above 1 would empty every search, below 0 filters nothing.
+      log.warn("config", `ignoring pageSearchMinScores.semantic=${v} — it is a similarity, 0-1`);
+    } else if ((key === "semantic" || key === "keyword") && numeric) {
       out[key] = v;
     } else {
       log.warn(
@@ -745,7 +757,12 @@ function resolvePageSearchMinScores(
       );
     }
   }
-  return Object.keys(out).length ? out : undefined;
+  if (Object.keys(out).length) return out;
+  log.warn(
+    "config",
+    `pageSearchMinScores has no valid floor left — using the default ${JSON.stringify(DEFAULT_PAGE_SEARCH_MIN_SCORES)}`
+  );
+  return { ...DEFAULT_PAGE_SEARCH_MIN_SCORES };
 }
 
 /** The valid `injectQueryStrip` regexes; each bad one is dropped on its own, with a warning. */

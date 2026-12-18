@@ -165,6 +165,14 @@ describe("no pages yet", () => {
   });
 });
 
+describe("page search guide (#5721)", () => {
+  it("says weak matches are left out, not that every page comes back", () => {
+    const out = buildPagesPreamble([{ id: "p1", title: "Component map" }]);
+    expect(out).toContain("an empty list means no page covers it");
+    expect(out).not.toContain("every page can come back");
+  });
+});
+
 describe("short refresh (#6597)", () => {
   it("is one line naming the search tool, not the guide", () => {
     const extra = "Team rule.";

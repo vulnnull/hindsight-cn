@@ -270,7 +270,9 @@ export function buildPageTools(
         "hybrid full-text + semantic search, server-side. Call this when the user's question may " +
         "be answered by the project's accumulated knowledge (architecture, conventions, decisions, " +
         "initiatives) rather than by reading code. Returns ranked pages, each with its opening " +
-        "text (not the passage that matched, and not filtered by relevance); " +
+        "text (not the passage that matched); pages that match the query neither in meaning nor " +
+        "by a shared word are normally left out, so an empty list means no page covers it, but a " +
+        "hit is only the closest page, not proof it answers the question; " +
         // Same sentence the payload carries, from the same constant: two copies of a rule this
         // fiddly drift apart, and the description is what a host shows when the tool is listed.
         "read a full page with hindsight_read_page. " +
@@ -282,7 +284,7 @@ export function buildPageTools(
           // Limit comes from the client (`pageSearchLimit`), so the tool and the hook's injection
           // can never drift apart — this used to pass its own literal 3.
           const hits = await client.searchPages(args.query);
-          // Said in words, not as a bare `[]`: with `pageSearchMinScores` set, nothing left is an
+          // Said in words, not as a bare `[]`: with the `pageSearchMinScores` floor, nothing left is an
           // answer ("no page is about this"), and the agent should move on instead of retrying.
           if (!hits.length) {
             return ok({
