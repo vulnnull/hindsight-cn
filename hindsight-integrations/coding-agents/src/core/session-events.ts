@@ -214,10 +214,8 @@ export const codexEventsOf: EventsOf = (line, offset) => {
     });
   switch (item.type) {
     case "UserMessage": {
-      const said = textOf(item.content);
-      return said.trim()
-        ? [msg(0, { role: "user", content: cap(stripInjectedMemory(said), MESSAGE_CAP) })]
-        : [];
+      const said = stripInjectedMemory(textOf(item.content));
+      return said.trim() ? [msg(0, { role: "user", content: cap(said, MESSAGE_CAP) })] : [];
     }
     case "AgentMessage": {
       const said = textOf(item.content);

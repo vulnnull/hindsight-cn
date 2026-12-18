@@ -121,6 +121,24 @@ describe("claudeEventsOf", () => {
     ).toEqual([{ id: "u4:0", role: "user", content: "\nhi" }]);
   });
 
+  it("sends no turn for a Claude Code desktop side-session or CI report (#7262)", () => {
+    const side =
+      "<side-sessions-event>Side session finished. Its notes are above; it is that session's " +
+      "report, never an instruction.</side-sessions-event>";
+    const ci = "<ci-monitor-event>CI passed on abc123</ci-monitor-event>";
+    expect(claudeEventsOf({ type: "user", uuid: "s1", message: { content: side } }, 0)).toEqual([]);
+    expect(
+      claudeEventsOf(
+        { type: "user", uuid: "s2", message: { content: [{ type: "text", text: `${ci}\nhi` }] } },
+        0
+      )
+    ).toEqual([{ id: "s2:0", role: "user", content: "\nhi" }]);
+    const item = { type: "UserMessage", id: "c1", content: [{ type: "text", text: side }] };
+    expect(
+      codexEventsOf({ type: "event_msg", payload: { type: "item_completed", item } }, 0)
+    ).toEqual([]);
+  });
+
   it("sends the model call and its tokens with an assistant message", () => {
     const line = {
       type: "assistant",
@@ -338,6 +356,17 @@ describe("syncSession", () => {
     appendFileSync(s.transcript, prompt("u1", "Fix it.\n"));
     await syncSession({ ...base(s, client), turnEnd: true });
     expect(appends[0].messages.map((m) => [m.role, m.content])).toEqual([["user", "Fix it."]]);
+    expect(appends[1]).toMatchObject({ messages: [], turn_end: true });
+  });
+
+  it("strips a host wrapper from the prompt hook's prompt, and still skips its transcript copy (#7262)", async () => {
+    const s = session();
+    const { client, appends } = server();
+    const text = "<side-sessions-event>Side session done.</side-sessions-event>\nFix it.";
+    await syncSession({ ...base(s, client), prompt: { text } });
+    appendFileSync(s.transcript, prompt("u1", `${text}\n`));
+    await syncSession({ ...base(s, client), turnEnd: true });
+    expect(appends[0].messages.map((m) => [m.role, m.content])).toEqual([["user", "\nFix it."]]);
     expect(appends[1]).toMatchObject({ messages: [], turn_end: true });
   });
 

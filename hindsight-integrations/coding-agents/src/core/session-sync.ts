@@ -36,6 +36,7 @@ import type {
   SessionThought,
   SessionOptions,
 } from "./session-events";
+import { stripInjectedMemory } from "./transcript-util";
 import { sleep } from "./util";
 import { renderNote, sourceFiles } from "./live";
 
@@ -251,13 +252,16 @@ export async function syncSession(args: {
     }
     const read = readNew(args.transcriptPath, state, args.eventsOf);
     const messages = read.messages;
-    if (args.prompt?.text.trim()) {
-      const h = textHash(args.prompt.text);
+    // Stripped like the transcript's copy (claudeEventsOf): the host's own wrappers in a prompt
+    // are not the user's words (#7262), and the hash must match that copy for it to be skipped.
+    const said = stripInjectedMemory(args.prompt?.text ?? "");
+    if (said.trim()) {
+      const h = textHash(said);
       state.prompts = [...state.prompts, h].slice(-20);
       messages.push({
         id: `prompt:${h.slice(0, 16)}:${read.offset}`,
         role: "user",
-        content: args.prompt.text,
+        content: said,
       });
     }
     // The files changed so far ride along whenever any tool just ran and they moved: the server reads
