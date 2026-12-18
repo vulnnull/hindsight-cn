@@ -344,8 +344,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hindsight-client", specifier = ">=0.10.1,<2" },
-    { name = "hindsight-embed", specifier = ">=0.10.3,<2" },
+    { name = "hindsight-client", specifier = ">=1.3.2,<2" },
+    { name = "hindsight-embed", specifier = ">=1.3.2,<2" },
 ]
 
 [package.metadata.requires-dev]
@@ -353,7 +353,7 @@ dev = [{ name = "pytest", specifier = ">=8.0" }]
 
 [[package]]
 name = "hindsight-client"
-version = "1.2.0"
+version = "1.3.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
@@ -364,22 +364,22 @@ dependencies = [
     { name = "urllib3" },
     { name = "yarl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ba/a8/6b4db73bdd040b4aa4f317cc7428e027c65f164f2ae0d65e488251ad8369/hindsight_client-1.2.0.tar.gz", hash = "sha256:1e2dd46ee6e733749173cf6535d435899a89f96cce91dda92eafcf80cfa4a5c5", size = 218403, upload-time = "2026-11-03T11:06:41.982Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/19/6c/1a1faf9a95739da69e52b2cff08120e763c42cc0aad7a78ff2cd09907443/hindsight_client-1.3.2.tar.gz", hash = "sha256:af717dbc857f4725af181bdbb958993803f328c72c22d148f346cc71f9ce733b", size = 259088, upload-time = "2026-12-10T16:58:56.894Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/d0/848c7734d37215df53353dcea3de326ecc3bab6d908a12621530f5b81562/hindsight_client-1.2.0-py3-none-any.whl", hash = "sha256:690c728a17207a9e4df0b26c32abd1dfee627d1895615881f30ed709ab4126c3", size = 471209, upload-time = "2026-11-03T11:06:40.048Z" },
+    { url = "https://files.pythonhosted.org/packages/2e/5d/0e6f8461595f582675c0eb6b700d66fb7858331a24639183d1e94072d12f/hindsight_client-1.3.2-py3-none-any.whl", hash = "sha256:3dd9c7215f98072679a161247c3e798c3770fda12500997673b423659d3591e3", size = 563076, upload-time = "2026-12-10T16:58:55.274Z" },
 ]
 
 [[package]]
 name = "hindsight-embed"
-version = "1.2.0"
+version = "1.3.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "rich" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0d/60/6236c856fe74d7aa448e34bd9958cb9259ff8e3e1931d9ecab127b6e76c6/hindsight_embed-1.2.0.tar.gz", hash = "sha256:d8e660aa3502185532b4a7651e6f1f22441224d0111151e6d44ec17eaef0de8c", size = 728657, upload-time = "2026-11-03T11:07:50.133Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/d7/95c1090b1d7bc97a9059de5a3bd159ccd498e939f1b48200b121da40b3ba/hindsight_embed-1.3.2.tar.gz", hash = "sha256:314f36825403ae62b0e44620a6964dc1ae7e453142d1ede55fc0db37ae6588c9", size = 745404, upload-time = "2026-12-10T16:59:37.773Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7e/98/b58a47f65e2d10e57f3b4870f81022d625535a1339786de6ad800b9acbfd/hindsight_embed-1.2.0-py3-none-any.whl", hash = "sha256:b142112da4c28564b4104c0055da6f86e9338fdda47afc5052de4836a5ff2e06", size = 843561, upload-time = "2026-11-03T11:07:48.305Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/a4/8b890103cf065830ccb8b886b79aa9c4a5b8088ea0a9d932d694bcb1ea22/hindsight_embed-1.3.2-py3-none-any.whl", hash = "sha256:a973070de9e739ab9be6d242632659636f0e3ec043ba54404b7a18675bcd0b1a", size = 851934, upload-time = "2026-12-10T16:59:36.358Z" },
 ]
 
 [[package]]

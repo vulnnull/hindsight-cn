@@ -537,14 +537,19 @@ These are used **only when there is no config file at all**. Once `hermes memory
 
 ## Client Version
 
-Requires `hindsight-client >= 0.10.1` and, for `local_embedded`, `hindsight-embed >= 0.10.1`. A version below
+Requires `hindsight-client >= 1.3.2` and, for `local_embedded`, `hindsight-embed >= 1.3.2`. A version below
 the floor only logs a warning; `hermes plugins update hindsight` moves the environment.
 
-The floor is 0.10.1 rather than the 0.6.1 this plugin needs at the API level because
-`hindsight-embed` 0.10.0 breaks `local_embedded` outright: its daemon probe cleared the calling
-thread's event loop, so the next client call failed with `Timeout context manager should be used
-inside a task`. If you installed between 2026-09-14 and 2026-09-21, run `hermes update` (or
-`hermes plugins update hindsight`) to move off it.
+The floor follows the oldest release that still works, not the oldest API this plugin calls.
+Hermes rebuilds its environment from the previous lock and keeps any version that still meets the
+floor, so a broken release stays installed until the floor moves past it:
+
+- below 1.3.2, the `local_embedded` daemon does not start on `openai` >= 3.66 (`TypeError: Invalid
+  timeout ... got <class 'httpx.Timeout'>`), and every recall and retain fails;
+- `hindsight-embed` 0.10.0 broke `local_embedded` outright with `Timeout context manager should be
+  used inside a task`.
+
+If either shows up, run `hermes plugins update hindsight` (or `hermes update`).
 
 ## Hermes Gateway (Telegram, Discord, Slack)
 
@@ -587,8 +592,8 @@ Run `hermes pm repair`, then `hermes gateway restart` — restarting the desktop
 restart a detached gateway. The Hindsight server is *not* needed in that venv — it runs as a separate
 process, and first use downloads it if no `hindsight-api` binary is present yet.
 
-**`Timeout context manager should be used inside a task`** — `hindsight-embed` 0.10.0. Run
-`hermes plugins update hindsight` to move to the 0.10.1 floor.
+**`Timeout context manager should be used inside a task`**, or the daemon log shows `Invalid timeout ...
+httpx.Timeout` — an old `hindsight-embed`. Run `hermes plugins update hindsight` to move to the 1.3.2 floor.
 
 **Local daemon not starting** — check the logs:
 
