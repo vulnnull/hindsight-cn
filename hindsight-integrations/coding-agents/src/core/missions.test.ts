@@ -404,17 +404,29 @@ describe("codingBankManifest (#3927)", () => {
 
   it("adds the knowledge label group alongside the user's own, and only once", () => {
     const mine = { key: "audience", type: "multi-values", values: [] };
-    expect(bankOf({ reflect_mission: "seeded", entity_labels: [mine] })!.entity_labels).toEqual([
-      mine,
-      PAGE_LABELS,
-    ]);
+    expect(bankOf({ entity_labels: [mine] })!.entity_labels).toEqual([mine, PAGE_LABELS]);
     // Already present — including a version the user reworded — is left as it is.
     expect(
-      bankOf({
-        reflect_mission: "seeded",
-        entity_labels: [{ ...PAGE_LABELS, description: "my wording" }],
-      })
+      bankOf({ entity_labels: [{ ...PAGE_LABELS, description: "my wording" }] })
     ).not.toHaveProperty("entity_labels");
+  });
+
+  it("does not change how another client's retains are extracted on a bank it did not set up (#7020)", () => {
+    // A bank shared with a chat integration that retains with no `strategy`: its owner wrote a
+    // mission, and left the default strategy and the label groups unset on purpose.
+    const shared = bankOf({ retain_mission: "Extract only durable personal preferences." })!;
+    // A default strategy would hand those retains the git-commit mission; a `tag: true` group
+    // would stamp `knowledge:*` on every fact they produce.
+    expect(shared).not.toHaveProperty("retain_default_strategy");
+    expect(shared).not.toHaveProperty("entity_labels");
+    // What only the plugin's own (strategy-naming) retains use still arrives.
+    expect(Object.keys(shared.retain_strategies as object)).toContain("conversation");
+    // A bank the plugin sets up itself never gets a default strategy either: it does not need one.
+    expect(bankOf(undefined)).not.toHaveProperty("retain_default_strategy");
+    // And a default the owner chose is not rewritten.
+    expect(bankOf({ retain_default_strategy: "chat" })).not.toHaveProperty(
+      "retain_default_strategy"
+    );
   });
 
   it("still seeds the missions as a group, once (#2492)", () => {

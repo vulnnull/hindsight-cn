@@ -1693,7 +1693,8 @@ describe("HindsightClient.configureBank template import", () => {
 
     // bank config section
     expect(typeof body.bank.reflect_mission).toBe("string");
-    expect(body.bank.retain_default_strategy).toBe("git");
+    // Every plugin retain names its strategy; a bank default would only redirect other clients' (#7020).
+    expect(body.bank).not.toHaveProperty("retain_default_strategy");
     expect(Object.keys(body.bank.retain_strategies)).toEqual(
       expect.arrayContaining(["git", "gitlog", "conversation", "document"])
     );
@@ -1775,7 +1776,7 @@ describe("HindsightClient.configureBank — missions are seeded once (#2492)", (
     expect(body.bank.observations_mission).toBeUndefined();
   });
 
-  it("still adds the strategies and labels the plugin writes through", async () => {
+  it("still adds the strategies the plugin writes through", async () => {
     // Not preferences: without `conversation` the session write-back silently extracts under the
     // bank's own config (the server warns on an unknown strategy, it does not reject), so a
     // transcript would get whatever a commit diff gets. A bank that has none must still get them.
@@ -1783,9 +1784,9 @@ describe("HindsightClient.configureBank — missions are seeded once (#2492)", (
     expect(Object.keys(body.bank.retain_strategies)).toEqual(
       expect.arrayContaining(["git", "gitlog", "conversation", "document"])
     );
-    expect(body.bank.entity_labels).toEqual(
-      expect.arrayContaining([expect.objectContaining({ key: "knowledge" })])
-    );
+    // The tagging label group is NOT a strategy: it tags every client's facts, so it comes only
+    // with the missions, on a bank the plugin sets up itself (#7020).
+    expect(body.bank).not.toHaveProperty("entity_labels");
   });
 
   it("treats a blank override as unset", async () => {

@@ -629,6 +629,9 @@ export function pageTriggerPatch(desired: PageTrigger): PageTrigger {
 // mental models with no page node, which leaves them invisible to page search (it joins
 // through `knowledge_pages`) and unreadable by node id. Pages are seeded separately, through the
 // pages API, by `HindsightClient.seedPages()`.
+//
+// No `retain_default_strategy`: every retain this plugin sends names its strategy, so a bank default
+// would only ever apply to OTHER clients' strategy-less retains — with the git-commit mission (#7020).
 export const CODING_BANK_TEMPLATE = {
   version: "1",
   bank: {
@@ -637,7 +640,6 @@ export const CODING_BANK_TEMPLATE = {
     observations_mission: OBSERVATIONS_MISSION,
     retain_mission: GIT_MISSION,
     retain_extraction_mode: DEFAULT_RETAIN_EXTRACTION_MODE,
-    retain_default_strategy: "git",
     retain_strategies: RETAIN_STRATEGIES,
     entity_labels: [PAGE_LABELS],
     entities_allow_free_form: true,
@@ -731,7 +733,8 @@ export function codingBankManifest(
 
   // The missions are seeded as a GROUP: the plugin writes all three together, so any one of them
   // being present means this bank has been seeded already, or its owner wrote their own (#2492).
-  if (!MISSION_FIELDS.some((f) => isSet(current[f]))) {
+  const missionsAreOurs = !MISSION_FIELDS.some((f) => isSet(current[f]));
+  if (missionsAreOurs) {
     bank.reflect_mission = template.reflect_mission;
     bank.enable_observations = template.enable_observations;
     bank.observations_mission = template.observations_mission;
@@ -739,8 +742,6 @@ export function codingBankManifest(
     bank.retain_extraction_mode = mode;
   }
 
-  if (!isSet(current.retain_default_strategy))
-    bank.retain_default_strategy = template.retain_default_strategy;
   if (!isSet(current.entities_allow_free_form))
     bank.entities_allow_free_form = template.entities_allow_free_form;
 
@@ -760,9 +761,20 @@ export function codingBankManifest(
   // The whole map is one config value, so the UNION has to be sent — not just the changes.
   if (Object.keys(updates).length > 0) bank.retain_strategies = { ...strategies, ...updates };
 
+  // The `knowledge` group tags EVERY fact the bank extracts, whoever retains it — a bank-level
+  // label group cannot tell this plugin's writes from another client's. So it comes with the
+  // missions, as part of setting up a bank that is ours: a bank whose owner already wrote missions
+  // is shared or hand-shaped, and gets no tagging group it did not ask for (#7020). Banks this
+  // plugin seeded lose nothing: the group (key `knowledge`, unchanged since) has been in the same
+  // manifest as the missions since the first release (#2522), and until #3966 every pass re-sent
+  // it whole — so a bank whose missions the plugin wrote got the group in that same import. The
+  // one bank left without it is one whose owner deleted it, and that choice is now kept.
   const labels = Array.isArray(current.entity_labels) ? current.entity_labels : [];
   const [knowledgeGroup] = template.entity_labels;
-  if (!labels.some((g) => (g as { key?: unknown } | null)?.key === knowledgeGroup.key))
+  if (
+    missionsAreOurs &&
+    !labels.some((g) => (g as { key?: unknown } | null)?.key === knowledgeGroup.key)
+  )
     bank.entity_labels = [...labels, knowledgeGroup];
 
   // After the template, so a default wins the keys both name. The governed fields are dropped at
