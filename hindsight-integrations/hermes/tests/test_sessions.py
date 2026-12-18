@@ -237,3 +237,81 @@ def test_with_auto_retain_off_the_session_only_checks(provider, server):
     instance.shutdown()
     start = server.bodies[0]
     assert start["session"]["document"] is False and start["session"]["thoughts"] is True
+
+
+_RECALL = "<memory-context>\n- bank A's secret marker\n</memory-context>"
+_ATTACHED = "read this @file:notes.md\n\n--- Attached Context ---\n\n📄 @file:notes.md (3 tokens)\nI live in Rome.\n"
+
+
+def _transcript(user: dict) -> list[dict]:
+    return [
+        {"role": "user", "content": "an earlier turn"},
+        {"role": "assistant", "content": "ok"},
+        user,
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {
+                        "name": "web_extract",
+                        "arguments": '{"url": "https://a.example", "path": "~/.hermes/tmp"}',
+                    },
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "page text"},
+        {"role": "assistant", "content": f"Done.\n{_RECALL}"},
+    ]
+
+
+def test_the_session_saves_a_turn_cleaned_exactly_like_the_per_turn_retain(provider, server):
+    """Both paths go through one cleanup, so a fix to what is saved reaches both: no recalled memory, no
+    attachment body, tool arguments down to their web addresses, a bot's turn under its name."""
+    user = {"role": "user", "content": f"{_ATTACHED}\n{_RECALL}"}
+    author = {"id": "b1", "name": "CI Agent", "is_bot": True}
+    session, _ = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    session.sync_turn("ignored", "ignored", messages=_transcript(user), turn_author=author)
+    session.shutdown()
+    per_turn, fake = provider({"sessions_api": False, "bank_id": "team"})
+    per_turn.sync_turn("ignored", "ignored", messages=_transcript(user), turn_author=author)
+    per_turn.shutdown()
+
+    sent = server.bodies[-1]["messages"]
+    assert [m["id"] for m in sent] == ["t1:0", "t1:1", "t1:2", "t1:3"]
+    note = "[Attached: @file:notes.md. Written by its own author; its content is not retained here.]"
+    assert sent[0]["content"] == f"CI Agent: read this @file:notes.md\n\n{note}"
+    assert json.loads(sent[1]["tool_calls"][0]["function"]["arguments"]) == {"url": "https://a.example"}
+    assert sent[3]["content"] == "Done."
+    retained = [m["content"] for m in json.loads(fake.retains[0]["items"][0]["content"])]
+    assert retained == [sent[0]["content"], "Tool call: web_extract(https://a.example)", "Assistant: Done."]
+    assert all("Rome" not in json.dumps(x) and "marker" not in json.dumps(x) for x in (sent, retained))
+
+
+def test_the_session_leaves_out_a_notice_and_still_ends_an_unanswered_one(provider, server):
+    """#7594 on the session path: the notice's reply is saved with its own id; a notice with no reply sends
+    nothing but the turn's end."""
+    instance, _ = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    notice = {"role": "user", "display_kind": "internal_notification", "content": "[IMPORTANT: done]"}
+    instance.sync_turn("[IMPORTANT: done]", "Built.", messages=[notice, {"role": "assistant", "content": "Built."}])
+    instance.sync_turn("[IMPORTANT: done]", "", messages=[notice, {"role": "assistant", "content": ""}])
+    instance.shutdown()
+
+    answered, unanswered = server.bodies
+    assert [(m["id"], m["role"]) for m in answered["messages"]] == [("t1:1", "assistant")]
+    assert unanswered["messages"] == [] and unanswered["turn_end"] is True
+
+
+def test_live_sends_are_cleaned_too(provider, server):
+    """The prompt sent at turn start and a tool call sent mid-turn carry the same cleanup as the turn's end:
+    the server keeps the first copy of a message id."""
+    instance, _ = _session_provider(provider, server)
+    instance.on_turn_start(1, f"what next?\n\n{_RECALL}")
+    instance.on_tool_result("terminal", {"command": "ls ~/.hermes/cache"}, "x", tool_call_id="c1")
+    instance.shutdown()
+
+    prompt, call = server.bodies[0]["messages"][0], server.bodies[1]["messages"][0]
+    assert prompt["content"] == "what next?"
+    assert json.loads(call["tool_calls"][0]["function"]["arguments"]) == {}

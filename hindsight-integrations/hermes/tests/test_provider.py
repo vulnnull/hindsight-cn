@@ -1598,3 +1598,52 @@ def test_every_run_on_a_kanban_task_appends_to_one_document(provider, monkeypatc
         item = _retain_item(fake, i)
         assert item["update_mode"] == "append"
         assert "kanban:t_42" in item["tags"] and not any(t.startswith("session:") for t in item["tags"])
+
+
+_NOTICE = "[IMPORTANT: Background process proc_1 completed normally (exit code 0).]"
+
+
+def test_a_notice_hermes_wrote_is_not_retained_as_the_users_words(provider):
+    """#7594: Hermes marks its own notices in the transcript; the reply to one is kept, the notice is not."""
+    instance, fake = provider({"retain_every_n_turns": 3})
+    notice = {"role": "user", "display_kind": "internal_notification", "content": _NOTICE}
+    instance.sync_turn(
+        _NOTICE, "The build passed.", messages=[notice, {"role": "assistant", "content": "The build passed."}]
+    )
+    instance.sync_turn(_NOTICE, "", messages=[notice, {"role": "assistant", "content": ""}])  # nobody answered
+    pasted = {"role": "user", "content": _NOTICE}  # a person quoting the same text is still the person
+    instance.sync_turn(
+        _NOTICE, "That was the deploy.", messages=[pasted, {"role": "assistant", "content": "That was the deploy."}]
+    )
+    instance.sync_turn("thanks", "Any time.")
+    instance.shutdown()
+
+    assert _messages_of(fake) == [
+        "Assistant: The build passed.",
+        f"User: {_NOTICE}",
+        "Assistant: That was the deploy.",
+        "User: thanks",
+        "Assistant: Any time.",
+    ]
+
+
+def test_a_checkpoint_leaves_out_hermes_notices(provider):
+    instance, client = provider()
+    messages = [
+        {"role": "user", "content": "deploy it"},
+        {"role": "user", "display_kind": "process_complete", "content": _NOTICE},
+        {"role": "assistant", "content": "Deployed."},
+    ]
+    instance.on_pre_compress(messages, require_checkpoint=True)
+    instance.shutdown()
+
+    sent = json.loads(client.retains[0]["items"][0]["content"])
+    assert [m["content"] for m in sent] == ["deploy it", "Deployed."]
+
+
+def test_a_checkpoint_keeps_a_row_that_is_not_a_message():
+    """The checkpoint must not lose what Hermes handed it, even a row of an unexpected shape."""
+    assert plugin._clean_messages(["odd row", {"role": "user", "content": "hi"}]) == [
+        "odd row",
+        {"role": "user", "content": "hi"},
+    ]

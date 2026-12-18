@@ -406,6 +406,15 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 
 ### Retain
 
+**What gets saved.** A turn is cleaned the same way whichever way it is saved (one retain per turn,
+the sessions API, or the checkpoint before Hermes compresses a conversation):
+
+- the recalled-memory block Hermes adds to a turn is never saved, so a bank's recall does not go back into it, or into another bank;
+- files and pages attached with `@file:`/`@url:` are saved as a one-line note naming them, not their content, so an attached page's first person is not read as the user's;
+- notices Hermes injects itself (a background process or delegation finishing, a runtime notice) are not saved as the user's words; the agent's reply to one is kept, and a notice nobody answered is not saved at all;
+- a tool call keeps only the web addresses among its arguments: paths and commands became facts like "User's scratch directory is ...". Tool output is never saved;
+- a turn Hermes marks as written by another agent is saved under that agent's name (`Bot` when it has none), not as the user's.
+
 | Key | Default | Description |
 |-----|---------|-------------|
 | `auto_retain` | `true` | Automatically retain conversation turns. Sub-agent (`delegate_task`) runs are never auto-retained, and kanban workers only with `retain_kanban`; their parent session keeps its own turns. |
@@ -420,8 +429,8 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 | `retain_source` | — | Opt-in `metadata.source` attached to retained memories (identifies the storing client, e.g. `hermes`). Empty by default — no attribution tag ships unless you set it. |
 | `retain_strategy` | — | Named retain strategy sent with every stored item (`HINDSIGHT_RETAIN_STRATEGY`). The bank must define it under `retain_strategies`; an unknown name is ignored by the server. Empty lets the bank decide. |
 | `retain_indicator` | `true` | Show a `💭 Hindsight — saving to memory…` status line when a turn is saved (or that earlier saves failed, so a broken save path is not silent). Turn off for customer-facing agents. |
-| `retain_user_prefix` | `User` | Label used before user turns in auto-retained transcripts. A turn Hermes marks as written by another agent gets that agent's name as its role and label instead (`Bot` when it has none) |
-| `retain_assistant_prefix` | `Assistant` | Label used before assistant turns in auto-retained transcripts. The tools the agent called that turn go just before it, as one `Tool call: name(url, ...)` line each (only the web addresses among its arguments, output never sent), so a reply that summarises a page or video is not stored as the agent's or the user's own experience. Files and pages attached with `@file:`/`@url:` are saved as a one-line note naming them, not their content, and the recalled-memory block Hermes adds to a turn is never saved |
+| `retain_user_prefix` | `User` | Label used before user turns in auto-retained transcripts. (see What gets saved for a turn another agent wrote) |
+| `retain_assistant_prefix` | `Assistant` | Label used before assistant turns in auto-retained transcripts. The tools the agent called that turn go just before it, as one `Tool call: name(url, ...)` line each, so a reply that summarises a page or video is not stored as the agent's or the user's own experience |
 | `prefetch_waits_for_retain` | `true` | Before the background recall for the next turn, wait until the turn just saved can be found, so recall includes it. Runs off the reply path and adds no response time. |
 | `prefetch_retain_drain_timeout` | `10` | Most seconds that background recall waits for the save above before recalling anyway |
 
