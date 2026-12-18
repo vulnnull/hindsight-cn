@@ -282,6 +282,30 @@ describe("pi extension factory", () => {
     expect(cores.get("/repo-b")?.flush).toHaveBeenCalledOnce();
   });
 
+  // #7070: senpi/OmO (pi forks) return the branch as a Promise; pi itself returns an array.
+  it.each([
+    ["an array (pi)", (entries: unknown[]) => entries],
+    ["a Promise (senpi/OmO)", (entries: unknown[]) => Promise.resolve(entries)],
+  ])("writes back the session branch when getBranch() returns %s", async (_label, wrap) => {
+    const core = fakeCore("/repo");
+    const pi = fakePi();
+    createPiExtension("pi", () => core as never)(pi.api as never);
+    const entries = [
+      { type: "message", message: { role: "user", content: [{ type: "text", text: "hi" }] } },
+      { type: "message", message: { role: "assistant", content: [{ type: "text", text: "yo" }] } },
+    ];
+
+    await pi.handlers.agent_end(
+      { messages: [] },
+      ctx("/repo", "s-1", {
+        sessionManager: { getSessionId: () => "s-1", getBranch: () => wrap(entries) },
+      })
+    );
+
+    const turns = (core.onTranscript.mock.calls[0] as unknown[])[1] as { content: string }[];
+    expect(turns.map((t) => t.content)).toEqual(["hi", "yo"]);
+  });
+
   it("registers the launch directory's tools at load, as the CLI always has", () => {
     const pi = fakePi();
     createPiExtension("pi", (_h, dir) => fakeCore(dir) as never)(pi.api as never);
