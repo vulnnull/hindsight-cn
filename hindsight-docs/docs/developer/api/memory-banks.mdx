@@ -6,6 +6,8 @@ sidebar_position: 6
 
 Memory banks are isolated containers that store all memory-related data for a specific context or use case.
 
+import Figure from '@site/src/components/Figure';
+import scanFigure from '@site/figures/retain-scan-chunking.json';
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 import CodeSnippet from '@site/src/components/CodeSnippet';
@@ -136,6 +138,25 @@ Default: `3000`
 Maximum number of characters for a single JSONL line or conversation turn to keep whole when it exceeds `retain_chunk_size`. When unset, the limit is exactly `retain_chunk_size`; set a larger value for structured logs or chat transcripts where splitting a single record would lose useful context.
 
 Default: unset, which uses `retain_chunk_size`
+
+### retain_chunking {#retain-chunking}
+
+How retain cuts a document into pieces before fact extraction. *Experimental.*
+
+| Value | What it does |
+|-------|--------------|
+| `fixed` *(default)* | Cuts every `retain_chunk_size` characters, wherever that lands |
+| `scan` | Cuts a **conversation** where one task or topic ends and the next begins, so each piece is extracted whole. Anything else is cut as `fixed` |
+
+<Figure doc={scanFigure} />
+
+With `scan`, one LLM call reads a one-line-per-turn outline of the conversation (who, when, size, the first 160 characters of each turn) and returns the turn where each task starts. Hindsight cuts there: a piece under 3 turns joins its neighbour, and no piece is over 40,000 characters. Each piece then goes through normal fact extraction as one chunk, so the attempt, its result and the verdict on it land in the same memory. On a long coding session that also means far fewer extraction calls: a 925k-character session took about a minute instead of about twenty.
+
+A conversation is JSON lines, or one JSON array, of `{"content", "role"?, "timestamp"?}` turns. Prose, markdown and a single JSON object are cut as `fixed`. The `chunks` extraction mode and batch extraction always cut as `fixed`.
+
+Set it per bank here, per [retain strategy](/developer/configuration#retain), or server-wide with [`HINDSIGHT_API_RETAIN_CHUNKING`](/developer/configuration#retain). In the control plane it is the **Chunking** selector in the bank's retain settings.
+
+Default: `fixed`
 
 See [Retain configuration](/developer/configuration#retain) for environment variable names and defaults.
 

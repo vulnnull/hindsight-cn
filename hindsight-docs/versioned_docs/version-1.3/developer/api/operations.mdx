@@ -97,7 +97,7 @@ Each run works in committed batches under a wall-clock budget. A backlog too lar
 
 ### `session_sync`
 
-A [live session](./sessions) queues one: at most one waits per session, and one runs at a time. It
+A live session queues one: at most one waits per session, and one runs at a time. It
 first checks the session's latest moments, once the session has settled (until then it goes back in
 the queue: a deferral, not a failure): one reflect each, and what it finds goes into the session's
 thoughts. Then it appends the conversation's new turns to the session's document through retain, when

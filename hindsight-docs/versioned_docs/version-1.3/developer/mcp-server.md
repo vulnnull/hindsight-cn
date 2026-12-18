@@ -825,7 +825,7 @@ bank as a single markdown bundle. Use the HTTP endpoint
 
 ### list_sessions
 
-List the bank's [sessions](./api/sessions) (conversations an agent streamed in), most recently active first.
+List the bank's sessions (conversations an agent streamed in), most recently active first.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|

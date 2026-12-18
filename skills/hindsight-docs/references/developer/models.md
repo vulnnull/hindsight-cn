@@ -1118,7 +1118,17 @@ export HINDSIGHT_API_LLM_BASE_URL=https://<resource>.openai.azure.com/openai/dep
 access disabled, set the key to `azure-entra`. Hindsight then fetches an Entra
 token for every request and refreshes it before it expires. It works for the LLM,
 for `openai` embeddings, for the `cohere` reranker on a Foundry base URL and for
-markitdown's image OCR (`HINDSIGHT_API_FILE_PARSER_MARKITDOWN_OCR_API_KEY`):
+markitdown's image OCR (`HINDSIGHT_API_FILE_PARSER_MARKITDOWN_OCR_API_KEY`).
+
+**Figure: Azure with Microsoft Entra ID: tokens, no static key.** An animated diagram on the docs site; its narration, step by step:
+
+- **a request**
+  1. Set the API key to azure-entra. There is no key to store, rotate or leak.
+  2. Hindsight asks Microsoft Entra ID for a token for the identity the server runs as.
+  3. Entra hands back a short-lived token. Hindsight renews it before it expires.
+  4. Every request to Azure carries the token. Remove the identity's role and access stops.
+
+Set the key, and the identity:
 
 ```bash
 export HINDSIGHT_API_LLM_API_KEY=azure-entra

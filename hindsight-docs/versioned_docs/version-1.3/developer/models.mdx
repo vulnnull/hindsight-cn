@@ -2,6 +2,8 @@ import {ModelProviderSearch} from '@site/src/components/ModelProviderSearch';
 import ThemedImage from '@theme/ThemedImage';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import {ProviderSetup} from '@site/src/components/ProviderSetup';
+import Figure from '@site/src/components/Figure';
+import entraFigure from '@site/figures/azure-entra.json';
 
 # Models
 
@@ -1128,7 +1130,11 @@ export HINDSIGHT_API_LLM_BASE_URL=https://<resource>.openai.azure.com/openai/dep
 access disabled, set the key to `azure-entra`. Hindsight then fetches an Entra
 token for every request and refreshes it before it expires. It works for the LLM,
 for `openai` embeddings, for the `cohere` reranker on a Foundry base URL and for
-markitdown's image OCR (`HINDSIGHT_API_FILE_PARSER_MARKITDOWN_OCR_API_KEY`):
+markitdown's image OCR (`HINDSIGHT_API_FILE_PARSER_MARKITDOWN_OCR_API_KEY`).
+
+<Figure doc={entraFigure} />
+
+Set the key, and the identity:
 
 ```bash
 export HINDSIGHT_API_LLM_API_KEY=azure-entra

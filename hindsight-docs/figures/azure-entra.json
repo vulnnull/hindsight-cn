@@ -1,0 +1,194 @@
+{
+  "title": "Azure with Microsoft Entra ID: tokens, no static key",
+  "speed": 2600,
+  "elements": [
+    {
+      "id": "cfg",
+      "type": "rectangle",
+      "width": 400,
+      "tone": "gray",
+      "content": [
+        {
+          "type": "title",
+          "text": "Configuration"
+        },
+        {
+          "type": "code",
+          "text": "HINDSIGHT_API_LLM_API_KEY=azure-entra"
+        },
+        {
+          "type": "subtitle",
+          "text": "the same value on the embeddings and reranker keys"
+        }
+      ]
+    },
+    {
+      "id": "hs",
+      "type": "rectangle",
+      "width": 400,
+      "minCardHeight": 70,
+      "tone": "blue",
+      "content": [
+        {
+          "type": "title",
+          "text": "Hindsight"
+        },
+        {
+          "type": "chips",
+          "items": [
+            "LLM",
+            "embeddings",
+            "reranker",
+            "image OCR"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "g-hs",
+      "type": "group",
+      "x": 0,
+      "y": 0,
+      "children": [
+        "cfg",
+        "hs"
+      ],
+      "layout": {
+        "direction": "column",
+        "gap": 30,
+        "align": "stretch"
+      }
+    },
+    {
+      "id": "entra",
+      "type": "rectangle",
+      "x": 580,
+      "y": -40,
+      "width": 280,
+      "minCardHeight": 40,
+      "tone": "purple",
+      "content": [
+        {
+          "type": "title",
+          "text": "Microsoft Entra ID"
+        },
+        {
+          "type": "subtitle",
+          "text": "finds the identity the server runs as:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "service principal (certificate or secret)",
+            "workload or managed identity",
+            "`az login`"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "azure",
+      "type": "cylinder",
+      "x": 580,
+      "y": 250,
+      "width": 280,
+      "minCardHeight": 40,
+      "tone": "green",
+      "content": [
+        {
+          "type": "title",
+          "text": "Azure OpenAI / Foundry"
+        },
+        {
+          "type": "subtitle",
+          "text": "the identity needs the Cognitive Services User role"
+        }
+      ]
+    },
+    {
+      "id": "get",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "hs"
+      },
+      "end": {
+        "id": "entra"
+      },
+      "label": {
+        "text": "get or renew a token"
+      }
+    },
+    {
+      "id": "call",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "hs"
+      },
+      "end": {
+        "id": "azure"
+      },
+      "label": {
+        "text": "request + Bearer token"
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "label": "a request",
+      "beats": [
+        {
+          "light": [
+            "cfg"
+          ],
+          "say": "Set the API key to azure-entra. There is no key to store, rotate or leak."
+        },
+        {
+          "edges": {
+            "edge": "get",
+            "data": "token request"
+          },
+          "light": [
+            "hs"
+          ],
+          "say": "Hindsight asks Microsoft Entra ID for a token for the identity the server runs as."
+        },
+        {
+          "edges": {
+            "edge": "get",
+            "back": true,
+            "data": "short-lived token"
+          },
+          "show": {
+            "entra": [
+              {
+                "tag": "found",
+                "tone": "purple",
+                "text": "managed identity"
+              }
+            ]
+          },
+          "say": "Entra hands back a short-lived token. Hindsight renews it before it expires."
+        },
+        {
+          "edges": {
+            "edge": "call",
+            "data": "Bearer token"
+          },
+          "show": {
+            "azure": [
+              {
+                "tag": "200",
+                "tone": "green",
+                "text": "chat, embeddings, rerank, OCR"
+              }
+            ]
+          },
+          "say": "Every request to Azure carries the token. Remove the identity's role and access stops.",
+          "ms": 3400
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,511 @@
+{
+  "title": "Scan chunking: cut a conversation by task, not by size",
+  "speed": 2600,
+  "elements": [
+    {
+      "id": "conv",
+      "type": "rectangle",
+      "x": 0,
+      "y": 120,
+      "width": 260,
+      "tone": "gray",
+      "content": [
+        {
+          "type": "title",
+          "text": "A conversation"
+        },
+        {
+          "type": "subtitle",
+          "text": "JSON lines of turns"
+        },
+        {
+          "type": "chat",
+          "turns": [
+            {
+              "who": "User",
+              "text": "The login test fails 1 run in 5. Fix it."
+            },
+            {
+              "who": "Agent",
+              "text": "Tried a longer timeout: still flaky."
+            },
+            {
+              "who": "Agent",
+              "text": "Cause: tests share one DB row. Isolated it, 20/20 green."
+            },
+            {
+              "who": "User",
+              "text": "Right fix, thanks."
+            },
+            {
+              "who": "User",
+              "text": "Now add CSV export to reports."
+            },
+            {
+              "who": "Agent",
+              "text": "Added /reports.csv."
+            },
+            {
+              "who": "User",
+              "text": "Works, ship it."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "f-cut",
+      "type": "rectangle",
+      "width": 190,
+      "tone": "orange",
+      "content": [
+        {
+          "type": "title",
+          "text": "Cut by size"
+        },
+        {
+          "type": "subtitle",
+          "text": "every ~3,000 characters"
+        }
+      ]
+    },
+    {
+      "id": "f-chunks",
+      "type": "rectangle",
+      "width": 210,
+      "minCardHeight": 120,
+      "tone": "orange",
+      "content": [
+        {
+          "type": "title",
+          "text": "Chunks"
+        },
+        {
+          "type": "subtitle",
+          "text": "cuts land mid-task"
+        }
+      ]
+    },
+    {
+      "id": "f-extract",
+      "type": "rectangle",
+      "width": 190,
+      "tone": "orange",
+      "content": [
+        {
+          "type": "title",
+          "text": "Extract each chunk"
+        },
+        {
+          "type": "subtitle",
+          "text": "one LLM call per chunk"
+        }
+      ]
+    },
+    {
+      "id": "f-facts",
+      "type": "cylinder",
+      "width": 260,
+      "minCardHeight": 120,
+      "tone": "orange",
+      "content": [
+        {
+          "type": "title",
+          "text": "Memories"
+        },
+        {
+          "type": "subtitle",
+          "text": "a thread in pieces"
+        }
+      ]
+    },
+    {
+      "id": "lane-fixed",
+      "type": "group",
+      "label": {
+        "title": "fixed (default): cut by size"
+      },
+      "tone": "orange",
+      "children": [
+        "f-cut",
+        "f-chunks",
+        "f-extract",
+        "f-facts"
+      ],
+      "layout": {
+        "direction": "row",
+        "gap": 34,
+        "align": "center"
+      }
+    },
+    {
+      "id": "s-outline",
+      "type": "rectangle",
+      "width": 180,
+      "tone": "blue",
+      "content": [
+        {
+          "type": "title",
+          "text": "Outline"
+        },
+        {
+          "type": "subtitle",
+          "text": "one line per turn: who, when, size, first 160 characters"
+        }
+      ]
+    },
+    {
+      "id": "s-split",
+      "type": "rectangle",
+      "width": 170,
+      "tone": "blue",
+      "content": [
+        {
+          "type": "title",
+          "text": "Split call"
+        },
+        {
+          "type": "subtitle",
+          "text": "one LLM call: where does each task start?"
+        }
+      ]
+    },
+    {
+      "id": "s-pieces",
+      "type": "rectangle",
+      "width": 210,
+      "minCardHeight": 120,
+      "tone": "blue",
+      "content": [
+        {
+          "type": "title",
+          "text": "Pieces"
+        },
+        {
+          "type": "subtitle",
+          "text": "one per task · 3+ turns · up to 40k characters"
+        }
+      ]
+    },
+    {
+      "id": "s-extract",
+      "type": "rectangle",
+      "width": 170,
+      "tone": "blue",
+      "content": [
+        {
+          "type": "title",
+          "text": "Extract each piece"
+        },
+        {
+          "type": "subtitle",
+          "text": "normal fact extraction"
+        }
+      ]
+    },
+    {
+      "id": "s-facts",
+      "type": "cylinder",
+      "width": 260,
+      "minCardHeight": 120,
+      "tone": "green",
+      "content": [
+        {
+          "type": "title",
+          "text": "Memories"
+        },
+        {
+          "type": "subtitle",
+          "text": "each holds a whole thread"
+        }
+      ]
+    },
+    {
+      "id": "lane-scan",
+      "type": "group",
+      "label": {
+        "title": "scan: cut by task"
+      },
+      "tone": "blue",
+      "children": [
+        "s-outline",
+        "s-split",
+        "s-pieces",
+        "s-extract",
+        "s-facts"
+      ],
+      "layout": {
+        "direction": "row",
+        "gap": 34,
+        "align": "center"
+      }
+    },
+    {
+      "id": "lanes",
+      "type": "group",
+      "x": 330,
+      "y": 0,
+      "children": [
+        "lane-fixed",
+        "lane-scan"
+      ],
+      "layout": {
+        "direction": "column",
+        "gap": 60,
+        "align": "start"
+      }
+    },
+    {
+      "id": "c-f",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "conv"
+      },
+      "end": {
+        "id": "f-cut"
+      }
+    },
+    {
+      "id": "f1",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "f-cut"
+      },
+      "end": {
+        "id": "f-chunks"
+      }
+    },
+    {
+      "id": "f2",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "f-chunks"
+      },
+      "end": {
+        "id": "f-extract"
+      }
+    },
+    {
+      "id": "f3",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "f-extract"
+      },
+      "end": {
+        "id": "f-facts"
+      }
+    },
+    {
+      "id": "c-s",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "conv"
+      },
+      "end": {
+        "id": "s-outline"
+      }
+    },
+    {
+      "id": "s1",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "s-outline"
+      },
+      "end": {
+        "id": "s-split"
+      }
+    },
+    {
+      "id": "s2",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "s-split"
+      },
+      "end": {
+        "id": "s-pieces"
+      }
+    },
+    {
+      "id": "s3",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "s-pieces"
+      },
+      "end": {
+        "id": "s-extract"
+      }
+    },
+    {
+      "id": "s4",
+      "type": "arrow",
+      "route": "curved",
+      "start": {
+        "id": "s-extract"
+      },
+      "end": {
+        "id": "s-facts"
+      }
+    }
+  ],
+  "scenes": [
+    {
+      "label": "fixed",
+      "beats": [
+        {
+          "edges": {
+            "edge": "c-f",
+            "data": "7 turns"
+          },
+          "light": [
+            "conv"
+          ],
+          "say": "With fixed chunking, retain cuts the text every ~3,000 characters, wherever that lands."
+        },
+        {
+          "edges": "f1",
+          "show": {
+            "f-chunks": [
+              {
+                "tag": "#1",
+                "tone": "orange",
+                "text": "login test fails · longer timeout"
+              },
+              {
+                "tag": "#2",
+                "tone": "orange",
+                "text": "shared DB row, 20/20 · “right fix” · CSV export"
+              },
+              {
+                "tag": "#3",
+                "tone": "orange",
+                "text": "/reports.csv · “ship it”"
+              }
+            ]
+          },
+          "say": "The cuts fall in the middle of tasks: the fix and the user's verdict on it end up in different chunks."
+        },
+        {
+          "edges": "f2",
+          "say": "Each chunk is extracted on its own, so no call sees a whole task."
+        },
+        {
+          "edges": "f3",
+          "show": {
+            "f-facts": [
+              {
+                "text": "Agent tried a longer timeout for the login test."
+              },
+              {
+                "text": "The login test failures came from a shared DB row."
+              },
+              {
+                "text": "User called a fix right; user asked for CSV export."
+              },
+              {
+                "text": "User approved shipping."
+              }
+            ]
+          },
+          "say": "The memories hold pieces of each thread. Which fix was right? Which change was shipped?",
+          "ms": 3600
+        }
+      ]
+    },
+    {
+      "label": "scan",
+      "beats": [
+        {
+          "edges": {
+            "edge": "c-s",
+            "data": "7 turns"
+          },
+          "light": [
+            "conv"
+          ],
+          "show": {
+            "s-outline": [
+              {
+                "tag": "1",
+                "tone": "gray",
+                "text": "user · The login test fails…",
+                "mono": true
+              },
+              {
+                "tag": "…",
+                "tone": "gray",
+                "text": "one line per turn",
+                "mono": true
+              },
+              {
+                "tag": "7",
+                "tone": "gray",
+                "text": "user · Works, ship it.",
+                "mono": true
+              }
+            ]
+          },
+          "say": "With scan, Hindsight first writes a short outline: one line per turn."
+        },
+        {
+          "edges": "s1",
+          "show": {
+            "s-split": [
+              {
+                "text": "tasks start at turns **1** and **5**"
+              }
+            ]
+          },
+          "say": "One LLM call reads the outline and says where each task starts."
+        },
+        {
+          "edges": "s2",
+          "show": {
+            "s-pieces": [
+              {
+                "tag": "turns 1–4",
+                "tone": "blue",
+                "text": "flaky login test: try, cause, fix, verdict"
+              },
+              {
+                "tag": "turns 5–7",
+                "tone": "blue",
+                "text": "CSV export: ask, build, approve"
+              }
+            ]
+          },
+          "say": "The conversation becomes one piece per task. Tiny pieces join a neighbour; huge ones are capped at 40k characters."
+        },
+        {
+          "edges": "s3",
+          "say": "Each piece goes through normal fact extraction as one chunk."
+        },
+        {
+          "edges": "s4",
+          "show": {
+            "s-facts": [
+              {
+                "text": "The flaky login test was caused by a shared DB row; a longer timeout didn't help, isolating the row did (20/20). The user confirmed the fix."
+              },
+              {
+                "text": "The agent added CSV export at /reports.csv, and the user approved shipping it."
+              }
+            ]
+          },
+          "light": [
+            "s-facts"
+          ],
+          "say": "Fewer memories, each holding a whole thread: what was tried, what worked, and the verdict.",
+          "ms": 4200
+        }
+      ]
+    }
+  ]
+}
