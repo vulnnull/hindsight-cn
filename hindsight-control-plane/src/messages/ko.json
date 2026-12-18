@@ -2935,7 +2935,6 @@
     "roleUser": "사용자",
     "roleAgent": "에이전트",
     "stepKind": {
-      "decision_pick": "판단 모델: 남길 기억을 골랐음",
       "decision_prune": "판단 모델: 맞지 않는 기억을 뺐음",
       "decision_evidence_sufficiency": "판단 모델: 근거가 충분한가?",
       "reflect": "모델 호출",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "모델 호출: 답을 다시 썼음",
       "closing_done": "모델 호출: 끝남",
       "round_query": "순간을 검색으로 바꿈",
-      "abstain_answer": "생각을 작성함",
       "decision_rank": "판단 모델: 기억 순위 매김"
     },
     "flow": {

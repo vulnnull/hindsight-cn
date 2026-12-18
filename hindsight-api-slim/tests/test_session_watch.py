@@ -161,18 +161,42 @@ def test_a_saved_chat_reads_as_its_words():
     assert W.readable('[{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]') == "a\nb"
 
 
-def test_the_end_of_a_turn_drops_the_work_not_checked_yet_but_not_a_request():
+def test_the_end_of_a_turn_keeps_a_waiting_moment_and_drops_a_batch_still_filling():
+    """Work waiting for its check is checked after the turn too: its thought goes out with the next one."""
     s = W.WatchState()
     _feed(s, _call("e", "Edit", file_path="a.py"))
-    (ended,) = _feed(
+    passed = _feed(
         s,
         ("message", "assistant", {"text": "All tests pass. I changed the rounding to ROUND_HALF_DOWN as recorded."}),
         ("turn_end", "assistant", {}),
     )
-    assert ended.reason == "the turn ended before it was checked" and ended.trigger == "work"
-    assert s.pending is None and s.batch == [] and s.batch_actions == 0
+    assert passed == [] and s.pending is not None and s.pending.trigger == "work"
+    assert "ROUND_HALF_DOWN" in s.pending.text
+    W.take_moment(s)
+    _feed(s, _call("f", "Read", file_path="b.py"), ("turn_end", "assistant", {}))
+    assert s.pending is None and s.batch == [] and s.batch_actions == 0, "one read is no moment yet"
     _feed(s, ("message", "user", {"text": "Now fix the footer links please"}), ("turn_end", "assistant", {}))
     assert s.pending is not None and s.pending.trigger == "request"
+
+
+def test_a_thought_names_its_source_in_words_never_by_memory_id():
+    """Reflect resolves the handles a model cites (o3) to UUIDs; a thought keeps none of them."""
+    assert (
+        W.strip_refs(
+            "includes `to_csv` (Observation `d398f8e3-4007-4426-8f9e-af4c90d8330e`, "
+            "Commit `33fe4ca9-998b-49f3-8dda-c9fc44173216`)."
+        )
+        == "includes `to_csv`."
+    )
+    assert (
+        W.strip_refs(
+            "recorded as X (commit `7f5cbe86a616`, mentioned in `854548f7-0ba3-43d3-ac66-490a08a66dfa`, "
+            "`700be5da-9707-48a4-9188-cc7d836be811`)."
+        )
+        == "recorded as X (commit `7f5cbe86a616`)."
+    )
+    assert W.strip_refs("Decided 2026-12-11 (REF-ID: chat:x:chat0).") == "Decided 2026-12-11."
+    assert W.strip_refs("Keep this (in the chat) and this.") == "Keep this (in the chat) and this."
 
 
 def test_the_same_request_is_judged_once_and_a_note_never_repeats_in_words_or_memories():

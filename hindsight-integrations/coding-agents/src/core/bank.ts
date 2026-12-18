@@ -43,6 +43,8 @@ export interface BankConfig {
   resolveWorktrees?: boolean; // default true: worktrees share the main repo's bank
   optInOnly?: boolean; // memory runs ONLY where opted in (see isOptedIn)
   optInPaths?: string[]; // directories opted in, matched as prefixes
+  banks?: Record<string, { bank?: string }>; // only the `bank` rename is read here
+  requireGitRepo?: boolean; // memory runs only inside a git repo or a mapPathToBank path (see meetsGitRepoRequirement)
 }
 
 const DEFAULT_BANK_NAME = "coding";
@@ -139,7 +141,20 @@ function nearestExistingDir(directory: string): string {
 /** Basename of a directory, or "unknown" — never the empty string. `basename("/")` is "", which
  *  would otherwise produce a bank id like `coding-agent::` that names nothing. */
 function dirName(directory: string): string {
-  return (directory && basename(directory)) || "unknown";
+  return (directory && nfc(basename(directory))) || "unknown";
+}
+
+/**
+ * NFC form of a name or path, used wherever one becomes a bank id or tag or is compared against a
+ * configured path. macOS hands the same folder over in two byte forms: Claude Code passes the cwd
+ * precomposed (NFC), Codex passes it as stored on disk, often decomposed (NFD). Unnormalized, one
+ * folder named `Çalışma` became two banks that look identical (#7268). NFC because that is what
+ * Claude Code already sends, so the NFC spelling keeps its bank byte for byte; only NFD spellings
+ * move. Paths handed to the filesystem are left as given: APFS matches either form, but a Linux
+ * filesystem compares bytes, so rewriting a path there could point it at a folder that is not there.
+ */
+export function nfc(s: string): string {
+  return s.normalize("NFC");
 }
 
 /**
@@ -176,7 +191,7 @@ function mainWorktreeRoot(directory: string, sessionRoot = ""): ProjectRoot {
 function gitProjectName(directory: string, resolveWorktrees: boolean, sessionRoot = ""): string {
   if (resolveWorktrees) {
     const projectRoot = mainWorktreeRoot(directory, sessionRoot);
-    if (projectRoot.status === "resolved") return basename(projectRoot.root);
+    if (projectRoot.status === "resolved") return nfc(basename(projectRoot.root));
     // The fallback below is right for a directory outside any repository and WRONG for a failed
     // probe inside one — for a linked worktree it names the worktree instead of the repo, forking
     // it into a bank of its own, forever and silently (#3950). Refuse to guess instead.
@@ -208,6 +223,9 @@ export function isWithin(
   configured: string,
   platform: NodeJS.Platform = process.platform
 ): boolean {
+  // Either side may arrive in NFD on macOS (see `nfc`); compare the same spelling.
+  directory = nfc(directory);
+  configured = nfc(configured);
   if (platform === "win32") {
     directory = directory.toLowerCase();
     configured = configured.toLowerCase();
@@ -277,6 +295,29 @@ export function isOptedIn(config: BankConfig, directory: string): boolean {
   return Boolean(pathMap && directories.some((candidate) => mapLookup(pathMap, candidate)));
 }
 
+/** Whether a directory is inside a git repository: "unknown" when the probe could not tell. */
+export function gitRepoStatus(directory: string): "repo" | "none" | "unknown" {
+  const projectRoot = mainWorktreeRoot(directory);
+  if (projectRoot.status === "resolved") return "repo";
+  return projectRoot.status === "absent" ? "none" : "unknown";
+}
+
+/**
+ * `requireGitRepo`: whether memory may run here, given that only repositories should get it (#7452).
+ * Without it every scratch folder a tool starts an agent in becomes a bank named after it.
+ *
+ * Probes on its own rather than through `lookupDirectories`, so it holds with `resolveWorktrees:
+ * false` too, where bank naming never asks git. A `mapPathToBank` entry still allows the directory:
+ * mapping a non-git folder is the deliberate way to give it memory. A probe that FAILED allows it
+ * too, keeping today's behaviour (bank resolution then skips the session itself) — only a clear
+ * "no repository here" turns memory off.
+ */
+export function meetsGitRepoRequirement(config: BankConfig, directory: string): boolean {
+  if (!config.requireGitRepo) return true;
+  if (config.mapPathToBank && directory && mapLookup(config.mapPathToBank, directory)) return true;
+  return gitRepoStatus(directory) !== "none";
+}
+
 /** The `paths.<prefix>` section for a directory, if any: longest prefix, checked against the
  *  directory first and then its main Git root, the same cascade as `mapPathToBank`, so a linked
  *  worktree outside the tree still gets its checkout's section. */
@@ -342,9 +383,10 @@ export function deriveBankId(
  * a static `bankId`, a `mapPathToBank` destination, a template keyed on `{channel}` — can collect
  * several repositories, and naming one of them after whichever session happened to run last is how
  * the seeded pages ended up flipping their scope sentence between repos on every session
- * start (#4146). Callers write this into per-BANK state, so it may only be answered when the bank
- * and the repository are the same unit; `undefined` means "this bank is not one repo's" and leaves
- * the caller to name it some other way.
+ * start (#4146). The same holds for a bank one repo derives natively while another directory is
+ * mapped or renamed onto it (#7058). Callers write this into per-BANK state, so it may only be
+ * answered when the bank and the repository are the same unit; `undefined` means "this bank is not
+ * one repo's" and leaves the caller to name it some other way.
  *
  * Deliberately failure-tolerant where `deriveBankId` refuses to guess: a probe that cannot name the
  * repository yields `undefined` rather than throwing, because the strict rule protects bank
@@ -353,7 +395,8 @@ export function deriveBankId(
 export function bankProjectName(
   config: BankConfig,
   directory: string,
-  sessionRoot?: string
+  sessionRoot?: string,
+  harness = "coding"
 ): string | undefined {
   if (mappedBank(config, directory, sessionRoot)) return undefined;
 
@@ -368,11 +411,37 @@ export function bankProjectName(
   try {
     // The IDENTICAL call `deriveBankId` makes for the placeholder, `resolveWorktrees` and
     // `sessionRoot` included — a second, subtly different derivation is the bug being fixed.
-    return gitProjectName(directory, config.resolveWorktrees ?? true, sessionRoot);
+    const name = gitProjectName(directory, config.resolveWorktrees ?? true, sessionRoot);
+    // A bank other directories are ALSO sent to is shared even when this one reaches it natively:
+    // answering here would make the native repo write its own scope sentence and the mapped one the
+    // shared sentence, re-queueing every page on each switch between them (#7058). Only consulted
+    // when some redirect exists, so a bank nothing points at keeps its sentence.
+    const shared = redirectedBankIds(config);
+    if (shared.size && shared.has(deriveBankId(config, directory, harness, sessionRoot)))
+      return undefined;
+    return name;
   } catch (error) {
     if (error instanceof BankResolutionError) return undefined;
     throw error;
   }
+}
+
+/** Every bank id something else is sent to: `mapPathToBank` destinations (after the single-hop
+ *  `banks.<id>.bank` rename `applyBankConfig` gives them) and every rename destination. */
+function redirectedBankIds(config: BankConfig): Set<string> {
+  const banks = config.banks ?? {};
+  const renameOf = (id: string): string | undefined => {
+    const to = banks[id]?.bank;
+    return typeof to === "string" && to && to !== id ? to : undefined;
+  };
+  const ids = new Set<string>();
+  for (const target of Object.values(config.mapPathToBank ?? {}))
+    ids.add(renameOf(target) ?? target);
+  for (const id of Object.keys(banks)) {
+    const to = renameOf(id);
+    if (to) ids.add(to);
+  }
+  return ids;
 }
 
 /**

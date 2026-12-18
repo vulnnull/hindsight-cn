@@ -47,6 +47,17 @@ const LOCK_WAIT_MS = 5_000;
 const APPEND_TIMEOUT_MS = 10_000;
 /** Messages per append: a long transcript read for the first time goes in a few requests. */
 const BATCH = 200;
+/** What memory must mind in a coding session, added to the server's own question at every check
+ *  (`state.thought_query`, kept by the server until changed). The server's question serves any agent;
+ *  these are the code-specific rules the published start reflect asks for (`buildReflectQuery`), plus
+ *  the two lines the server's question carried until 2026-12-17. */
+export const THOUGHT_QUERY =
+  "This is coding work in a software repository. Report recorded DECISIONS and their rationale, never the " +
+  "current implementation: what the code does (a commit's diff, how a function works now) is a state, never " +
+  "a decision, and does not supersede a recorded decision however recent; say it departs from the decision. " +
+  "When a decided rule bears on my work, reproduce it COMPLETELY and VERBATIM: every condition, value, " +
+  "carve-out and exception. Memory saw the code as it was then, not as it is now: never say what a file " +
+  "holds now.";
 
 export type SessionClient = Pick<HindsightClient, "appendSession">;
 
@@ -220,6 +231,9 @@ export async function syncSession(args: {
    *  ends (Claude Code writes it after Stop runs), and it is the message that credits memory. */
   reply?: string;
   files?: (cwd: string) => FileChange[];
+  /** false = tool calls and their output are not sent (`retainActions`, #7588): the server would
+   *  save each call as an action line. The files they changed still go as `state`. */
+  sendTools?: boolean;
 }): Promise<SyncResult> {
   const none: SyncResult = { notes: [], unsupported: false };
   mkdirSync(args.dir, { recursive: true });
@@ -270,17 +284,30 @@ export async function syncSession(args: {
       }
     }
 
+    const sent =
+      args.sendTools === false
+        ? messages.filter((m) => m.role !== "tool" && !m.tool_calls?.length)
+        : messages;
+
     const notes: SessionThought[] = [];
     let checking = false;
     // At least one append, even with nothing new: it is also how notes written since are fetched.
     // The files and the turn end go with the last one, after every message they follow.
-    for (let i = 0; i === 0 || i < messages.length; i += BATCH) {
-      const last = i + BATCH >= messages.length;
+    for (let i = 0; i === 0 || i < sent.length; i += BATCH) {
+      const last = i + BATCH >= sent.length;
       const r = await args.client.appendSession(
         args.sessionId,
         {
-          messages: messages.slice(i, i + BATCH),
-          ...(last && filesState ? { state: filesState } : {}),
+          messages: sent.slice(i, i + BATCH),
+          // The thought query goes with the session's first append; the server keeps it from then on.
+          ...((last && filesState) || !state.opened
+            ? {
+                state: {
+                  ...(last ? filesState : {}),
+                  ...(state.opened ? {} : { thought_query: THOUGHT_QUERY }),
+                },
+              }
+            : {}),
           ...(last && args.turnEnd ? { turn_end: true } : {}),
           acked_thought: state.ack,
           ...(state.opened ? {} : { session: args.options() }),

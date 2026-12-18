@@ -208,19 +208,17 @@ async def test_document_text_follows_the_document(memory, scoped_bank):
             conn,
             scoped_bank,
             [rule["id"], private["id"]],
-            "document",
             tags=None,
             tags_match="any",
             tag_groups=DAN_SCOPE,
         )
-        unscoped = await tool_expand(
-            conn, scoped_bank, [rule["id"]], "document", tags=None, tags_match="any", tag_groups=None
-        )
+        unscoped = await tool_expand(conn, scoped_bank, [rule["id"]], tags=None, tags_match="any", tag_groups=None)
     by_id = {r["memory_id"]: r for r in expanded["results"]}
     assert "Fridays" in by_id[rule["id"]]["memory"]["text"]
-    assert "chunk" not in by_id[rule["id"]] and "document" not in by_id[rule["id"]]
+    assert "chunk" not in by_id[rule["id"]]
     assert "error" in by_id[private["id"]]
-    assert "interviewing" in unscoped["results"][0]["document"]["full_text"]
+    # Unscoped, the rule's chunk is the private note's text it was extracted from.
+    assert "interviewing" in unscoped["results"][0]["chunk"]["text"]
 
 
 @pytest.mark.asyncio

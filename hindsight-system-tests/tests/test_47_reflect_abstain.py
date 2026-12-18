@@ -1,18 +1,16 @@
 """Reflect that may say nothing: a memory watcher asks at every step, and most steps it must stay silent.
 
 A watcher beside a coding agent asks reflect, at each thing the agent does, whether memory holds
-something the agent must hear, allowing no answer (``abstain``). It meets the decision-orchestrated
-path end to end: the decision model's pick ("which memory, or none") replaces the sufficiency check,
-and an empty answer comes back as ``abstained`` instead of a failure.
+something the agent must hear, allowing no answer (``abstain``). ``abstain`` only allows the empty
+answer: reflect retrieves and reasons as it always does on the decision-orchestrated path, and a
+closing ``done`` that found nothing comes back as ``abstained`` instead of a failure.
 
-The decision model is server-level, so the server under test is ``typesafe_server``; the stub
-answers the pick's "none" with ``stubs.rerank.pick_none``.
+The decision model is server-level, so the server under test is ``typesafe_server``.
 """
 
 from __future__ import annotations
 
 import contextlib
-import json
 import uuid
 from collections.abc import AsyncIterator
 
@@ -20,7 +18,6 @@ import pytest
 
 from hindsight_system_tests import wait_until_settled
 from hindsight_system_tests.payloads import consolidation, extracted, fact
-from hindsight_system_tests.steps import anchor_for
 
 pytestmark = pytest.mark.asyncio
 
@@ -57,27 +54,19 @@ def _round_query(llm):
     llm.on_step("reflect_round_query").returns_text("parse_quantity units")
 
 
-def _llm_turns(llm, step: str) -> int:
-    anchor = anchor_for(step)
-    return sum(1 for call in llm.calls if anchor in call.all_text)
-
-
-async def test_nothing_to_say_costs_no_answer_call(typesafe_client, llm, stubs, decision_bank):
-    """The decision model sees no memory the answer depends on: empty, abstained, no answer call."""
+async def test_a_reflect_that_finds_nothing_comes_back_empty(typesafe_client, llm, stubs, decision_bank):
+    """The loop runs as for any reflect; its closing "nothing found" is silence, not a sentence."""
     stubs.rerank.cut_level = 5
-    stubs.rerank.pick_none = 0.97
-    llm.calls.clear()
+    llm.on_step("reflect", tool="done").returns_tool_call("done", answer="", answer_found=False)
 
     response = await typesafe_client.areflect(bank_id=decision_bank, query=QUESTION, abstain=True)
 
     assert response.abstained and response.text == ""
-    assert _llm_turns(llm, "reflect") == 0 and _llm_turns(llm, "reflect_abstain_answer") == 0, "no answer call"
 
 
-async def test_something_to_say_is_written_from_what_was_picked(typesafe_client, llm, stubs, decision_bank):
+async def test_a_reflect_that_finds_the_decision_answers_with_its_memories(typesafe_client, llm, stubs, decision_bank):
     stubs.rerank.cut_level = 5
-    stubs.rerank.pick_none = 0.1
-    llm.on_step("reflect_abstain_answer").returns_text(json.dumps({"applies": True, "answer": NOTE}))
+    llm.on_step("reflect", tool="done").returns_tool_call("done", answer=NOTE)
 
     response = await typesafe_client.areflect(
         bank_id=decision_bank,
@@ -88,26 +77,15 @@ async def test_something_to_say_is_written_from_what_was_picked(typesafe_client,
     )
 
     assert not response.abstained and response.text == NOTE
-    assert response.based_on and response.based_on.memories, "the note carries the memory it came from"
-    (answer_call,) = [call for call in llm.calls if anchor_for("reflect_abstain_answer") in call.all_text]
-    assert "I changed parse_quantity to read K as 1000." in answer_call.all_text, "the context reaches the answer"
-
-
-async def test_the_llm_finding_nothing_applies_is_silence_not_text(typesafe_client, llm, stubs, decision_bank):
-    """Unsure, the decision model leaves it to the LLM; its "does not apply" comes back empty, not as text."""
-    stubs.rerank.cut_level = 5
-    stubs.rerank.pick_none = 0.6
-    llm.on_step("reflect_abstain_answer").returns_text(json.dumps({"applies": False, "answer": ""}))
-
-    response = await typesafe_client.areflect(bank_id=decision_bank, query=QUESTION, abstain=True)
-
-    assert response.abstained and response.text == ""
+    assert response.based_on and response.based_on.memories, "the note carries the memories it came from"
+    assert any("I changed parse_quantity to read K as 1000." in c.all_text for c in llm.calls), (
+        "the context reaches reflect"
+    )
 
 
 async def test_without_abstain_the_same_request_answers(typesafe_client, llm, stubs, decision_bank):
-    """The pick is only asked for an abstain request: an ordinary reflect is unchanged."""
+    """An ordinary reflect with the same answer is unchanged: abstain only allows silence."""
     stubs.rerank.cut_level = 5
-    stubs.rerank.pick_none = 0.97
     llm.on_step("reflect", tool="done").returns_tool_call("done", answer=NOTE)
 
     response = await typesafe_client.areflect(bank_id=decision_bank, query=QUESTION)

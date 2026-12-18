@@ -43,6 +43,7 @@ from .._pg_extensions import (
     VCHORD_SEARCH_SCHEMAS,
     vchord_search_path,
 )
+from .._text_search import text_search_index_name
 from .._vector_index import (
     ann_search_tuning_settings,
     configured_vector_extension,
@@ -2026,7 +2027,7 @@ def _check_directive_priority(priority: int) -> None:
 #: timestamp — the two must not compare equal or a reconcile would skip a genuinely missing entry.
 _MISSING_FROM_INDEX = object()
 
-from .db_utils import acquire_with_retry, retry_with_backoff, use_or_acquire
+from .db_utils import acquire_with_retry, escape_like, retry_with_backoff, use_or_acquire
 from .storage import bank_storage_prefix
 
 
@@ -17180,6 +17181,7 @@ class MemoryEngine(MemoryEngineInterface):
         created_before: datetime | None = None,
         answer_as_document: bool = False,
         abstain: bool = False,
+        evidence_text_only: bool = False,
         _skip_span: bool = False,
         _operation_label: str = "reflect",
     ) -> ReflectResult:
@@ -17393,11 +17395,6 @@ class MemoryEngine(MemoryEngineInterface):
         reflect_source_facts_max_tokens = config_dict.get(
             "reflect_source_facts_max_tokens", DEFAULT_REFLECT_SOURCE_FACTS_MAX_TOKENS
         )
-        if abstain and reflect_source_facts_max_tokens == -1:
-            # An abstain answer reads the source text under the memory it picked (see the agent's
-            # _answer_picked), reached through the observation's source fact ids — which recall
-            # attaches only when source facts are on. A small budget: the ids are what is needed.
-            reflect_source_facts_max_tokens = 1000
 
         # Reflect options an operator can default per bank: caller arg (the reflect
         # request) → bank reflect_default_options →
@@ -17514,10 +17511,10 @@ class MemoryEngine(MemoryEngineInterface):
                 kb_images=kb_images,
             )
 
-        async def expand_fn(memory_ids: list[str], depth: str) -> dict[str, Any]:
+        async def expand_fn(memory_ids: list[str]) -> dict[str, Any]:
             async with backend.acquire() as conn:
                 return await tool_expand(
-                    conn, bank_id, memory_ids, depth, tags=tags, tags_match=tags_match, tag_groups=tag_groups
+                    conn, bank_id, memory_ids, tags=tags, tags_match=tags_match, tag_groups=tag_groups
                 )
 
         # Load directives from the dedicated directives table.
@@ -17626,7 +17623,7 @@ class MemoryEngine(MemoryEngineInterface):
                             evidence_is_sufficient_fn=decision_model.evidence_is_sufficient if decision_model else None,
                             prune_evidence_fn=self._prune_reflect_evidence if decision_model else None,
                             abstain=abstain,
-                            pick_evidence_fn=decision_model.pick_answering if decision_model and abstain else None,
+                            evidence_text_only=evidence_text_only,
                             reflect_id=reflect_id,
                             tz=bank_timezone(resolved_reflect_config),
                         )
@@ -17677,9 +17674,7 @@ class MemoryEngine(MemoryEngineInterface):
 
             # Convert agent LLM trace to LLMCallTrace objects
             llm_trace_result = [
-                LLMCallTrace(
-                    scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms, detail=lc.detail
-                )
+                LLMCallTrace(scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms)
                 for lc in agent_result.llm_trace
             ]
 
@@ -18204,8 +18199,8 @@ class MemoryEngine(MemoryEngineInterface):
             pattern_clause = ""
             params: list[Any] = [bank_id]
             if pattern:
-                sql_pattern = pattern.replace("*", "%")
-                pattern_clause = "AND tag ILIKE $2"
+                sql_pattern = escape_like(pattern).replace("*", "%")
+                pattern_clause = "AND tag ILIKE $2 ESCAPE '!'"
                 params.append(sql_pattern)
 
             # Get backend-specific SQL fragments for tag listing
@@ -22615,7 +22610,9 @@ class MemoryEngine(MemoryEngineInterface):
                         pg_search_function_schema=pg_search_function_schema,
                         pg_search_tokenizer=cfg.text_search_extension_pg_search_tokenizer,
                         max_query_terms=cfg.bm25_max_query_terms,
+                        pgroonga_max_query_matches=cfg.text_search_extension_pgroonga_max_query_matches,
                         backend_type=backend_type,
+                        index_name=fq_table(text_search_index_name("mental_models")),
                     )
                     # Vector arm (ANN over mm.embedding) + BM25 arm, each ranked
                     # independently, then RRF-fused (k=60) in SQL.
@@ -22666,7 +22663,9 @@ class MemoryEngine(MemoryEngineInterface):
                         pg_search_function_schema=pg_search_function_schema,
                         pg_search_tokenizer=cfg.text_search_extension_pg_search_tokenizer,
                         max_query_terms=cfg.bm25_max_query_terms,
+                        pgroonga_max_query_matches=cfg.text_search_extension_pgroonga_max_query_matches,
                         backend_type=backend_type,
+                        index_name=fq_table(text_search_index_name("mental_models")),
                     )
                     # Ranked, not raw: each backend's BM25 operator returns its own scale
                     # (ts_rank_cd, a negated distance, paradedb.score), and those have

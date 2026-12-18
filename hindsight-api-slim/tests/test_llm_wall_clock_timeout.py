@@ -12,6 +12,8 @@ import asyncio
 import time
 from collections.abc import Awaitable
 
+import anthropic
+import openai
 import pytest
 from aiohttp import web
 from pydantic import BaseModel
@@ -23,6 +25,10 @@ from hindsight_api.engine.providers.openai_responses_llm import OpenAIResponsesL
 from tests.aiohttp_stub import stub_server
 
 TIMEOUT = 0.5
+# The connect phase is capped at the same TIMEOUT, so on a busy runner the connect
+# to the local stub can time out first (#7578). That is still a call that did not
+# hang, which is all this test is about.
+BOUNDED = (TimeoutError, openai.APITimeoutError, anthropic.APITimeoutError)
 MESSAGES = [{"role": "user", "content": "hi"}]
 
 
@@ -86,7 +92,7 @@ async def test_trickling_upstream_times_out_on_the_wall_clock(case: str):
         try:
             # The outer wait_for is only the test's own safety net: before the fix
             # the call never returned, and it is what fails the test then.
-            with pytest.raises(TimeoutError):
+            with pytest.raises(BOUNDED):
                 await asyncio.wait_for(invoke(llm), timeout=10)
             assert time.monotonic() - start < 5, "the outer safety net fired, not the provider's own deadline"
         finally:

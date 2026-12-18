@@ -28,7 +28,7 @@ from hindsight_api.engine.retain.fact_extraction import _build_extraction_prompt
 from hindsight_api.engine.search import bm25_term_selection as bm25_mod
 from hindsight_api.engine.memories.pg import recall as recall_mod
 from hindsight_api.engine.search.retrieval import tokenize_query
-from hindsight_api.engine.sql.postgresql import PostgreSQLDialect
+from hindsight_api.engine.sql.postgresql import PostgreSQLDialect, pgroonga_query_expr
 
 
 def _baseline_config() -> MagicMock:
@@ -379,18 +379,12 @@ def test_postgresql_extension_bm25_keeps_raw_query_text():
         )
 
 
-def test_postgresql_pgroonga_bm25_arm_uses_pgroonga_tokenize():
-    arm = PostgreSQLDialect().build_bm25_arm(
-        table="memory_units",
-        cols="id, text",
-        fact_type="world",
-        bank_id_param="$2",
-        limit_param="$3",
-        text_param="$4",
-        text_search_extension="pgroonga",
-    )
-    assert "pgroonga_tokenize($4, 'tokenizer', 'TokenBigram', 'normalizer', 'NormalizerNFKC150')" in arm
-    assert "string_agg(pgroonga_query_escape(elem->>'value'), ' OR ')" in arm
+def test_pgroonga_query_tokenizes_like_the_index():
+    expr = pgroonga_query_expr("$4", "idx_memory_units_text_search", 16, 3000)
+    assert "pgroonga_tokenize(regexp_replace($4, " in expr
+    assert "'tokenizer', 'TokenBigram', 'normalizer', 'NormalizerNFKC150'" in expr
+    # The rarest terms, counted against the index's lexicon, OR-joined (#7440).
+    assert "pgroonga_table_name('idx_memory_units_text_search')" in expr
 
 
 @pytest.mark.asyncio
@@ -493,6 +487,7 @@ async def test_selective_terms_flag_gates_the_pg_stats_lookup(monkeypatch, selec
         text_search_extension_native_language="english",
         text_search_extension_pg_search_function_schema="paradedb",
         text_search_extension_pg_search_tokenizer="",
+        text_search_extension_pgroonga_max_query_matches=3000,
         bm25_max_query_terms=16,
         bm25_selective_terms=selective,
         text_search_extension_native_max_term_doc_freq=1.0,

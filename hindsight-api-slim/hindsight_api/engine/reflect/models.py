@@ -28,7 +28,6 @@ class ReflectAction(BaseModel):
     query: str | None = Field(default=None, description="Search query for recall")
     max_tokens: int | None = Field(default=None, description="Max tokens for recall results (default 2048)")
     memory_ids: list[str] | None = Field(default=None, description="Memory unit IDs for expand (batched)")
-    depth: Literal["chunk", "document"] | None = Field(default=None, description="Expansion depth for expand")
     observation_sections: list[ObservationSection] | None = Field(
         default=None, description="Observation sections for done action (when output_mode=observations)"
     )
@@ -79,7 +78,6 @@ class LLMCall(BaseModel):
         description="When the call started, in Unix epoch milliseconds",
         json_schema_extra={"format": "int64"},
     )
-    detail: str | None = Field(default=None, description="What the call decided, when it is a decision")
 
 
 class DirectiveInfo(BaseModel):
@@ -146,40 +144,6 @@ class LengthRewrite(BaseModel):
     output_tokens: int = Field(default=0, description="Visible output tokens used by the rewrite call")
     cached_tokens: int = Field(default=0, description="Cached prefix tokens. Subset of input_tokens.")
     thoughts_tokens: int = Field(default=0, description="Reasoning/thinking tokens, when reported by the provider")
-
-
-class AbstainAnswer(BaseModel):
-    """An abstain reflect's answer, written from the memories the decision model picked.
-
-    ``check`` comes first so the model compares before it decides: with ``applies`` as the first field
-    it committed to "nothing conflicts" before reading the code against the rule, and missed a change
-    that broke a recorded rule (an exact-name check where the decision said "ends with").
-    """
-
-    check: str = Field(
-        default="",
-        description="One or two short sentences: what the memories state, held against the context. Never shown.",
-    )
-    applies: bool = Field(
-        description="True only if the memories state what the question asks for; false when the true answer is no or nothing."
-    )
-    answer: str = Field(default="", description="The answer, when it applies; empty otherwise.")
-
-
-class SettledAbstainAnswer(BaseModel):
-    """The answer, for a pick the decision model was sure of (``settled``), then whether it applies.
-
-    No ``check``: writing it first delayed the watcher's heads-up. ``applies`` comes after the answer,
-    so it labels what was written instead of deciding it: without it a settled writer could answer
-    "Nothing conflicts." and the watcher delivered that as a note.
-    """
-
-    answer: str = Field(description="The answer.")
-    applies: bool = Field(
-        default=True,
-        description="False when the answer you wrote says the memories do not apply: nothing conflicts, "
-        "no decision applies, or the answer is no.",
-    )
 
 
 class ReflectAgentResult(BaseModel):

@@ -18,6 +18,7 @@ import { applyBankConfig, loadConfig, type Config } from "./config";
 import { bankProjectName, deriveBankIdOrSkip } from "./bank";
 import { HindsightClient } from "./hindsight";
 import { resolveRecallTags } from "./retain-stamp";
+import { commandHeaders } from "./header-command";
 
 /** A host's resolved memory: the config for THIS workspace, the bank it resolved to, and a client
  *  bound to both. */
@@ -31,9 +32,12 @@ export interface HostMemory {
  *  section for the bank that directory maps to, with `optInOnly` enforced. */
 export function resolveHostConfig(
   harness: string,
-  directory: string
+  directory: string,
+  /** Fields forced over the loaded config, for a caller that must ask "what if" (dsh's tool
+   *  template). Never a way to grant memory: the result is not used for a session. */
+  overrides: Partial<Config> = {}
 ): { cfg: Config; bankId: string; project?: string } {
-  const cfg0 = loadConfig({ harness });
+  const cfg0 = { ...loadConfig({ harness }), ...overrides };
   // A globally disabled plugin stops HERE, before bank derivation: `disabled` exists to be a
   // zero-overhead baseline — the same agent with no memory — not merely a silent one. Callers
   // return early on `cfg.disabled`, so the empty bank id never reaches a request.
@@ -45,7 +49,10 @@ export function resolveHostConfig(
   const resolved = applyBankConfig(cfg0, bankId, directory);
   // The repository the bank is ABOUT, for page scoping — the same rule as deepen.ts: only a bank
   // that is this repo's, not one a `banks.<id>.bank` rename points several repos at (#4490).
-  const project = resolved.bankId === bankId ? bankProjectName(resolved.cfg, directory) : undefined;
+  const project =
+    resolved.bankId === bankId
+      ? bankProjectName(resolved.cfg, directory, undefined, harness)
+      : undefined;
   return { ...resolved, project };
 }
 
@@ -57,8 +64,12 @@ export function resolveHostConfig(
  * the global switch and the per-bank opt-out. Building a client has no side effect: nothing is
  * sent until a caller asks for something.
  */
-export function resolveHostMemory(harness: string, directory: string): HostMemory {
-  const { cfg, bankId, project } = resolveHostConfig(harness, directory);
+export function resolveHostMemory(
+  harness: string,
+  directory: string,
+  overrides: Partial<Config> = {}
+): HostMemory {
+  const { cfg, bankId, project } = resolveHostConfig(harness, directory, overrides);
   return {
     cfg,
     bankId,
@@ -66,6 +77,7 @@ export function resolveHostMemory(harness: string, directory: string): HostMemor
       apiUrl: cfg.apiUrl,
       apiToken: cfg.apiToken,
       headers: cfg.apiHeaders,
+      headersProvider: commandHeaders(cfg.apiHeadersCommand),
       bank: bankId,
       // Names the repo in the initiative pages this host captures, as the seeded pages do.
       project,
@@ -73,6 +85,7 @@ export function resolveHostMemory(harness: string, directory: string): HostMemor
       maxParallelRetains: cfg.maxParallelRetains,
       observationScopes: cfg.observationScopes,
       pageSearchLimit: cfg.pageSearchLimit,
+      pageSearchMinScores: cfg.pageSearchMinScores,
       recallOptions: cfg.recallOptions,
       recallTags: resolveRecallTags(cfg.recallTags, { directory, harness, bankId }),
       recallTagsMatch: cfg.recallTagsMatch,

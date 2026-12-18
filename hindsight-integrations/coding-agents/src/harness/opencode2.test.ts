@@ -31,7 +31,12 @@ function fakeContext() {
   const synthetics: Record<string, unknown>[] = [];
   const pending: unknown[] = [];
   let waiting: (() => void) | undefined;
+  /** Where the host says each session lives; a session missing here makes `session.get` fail. */
+  const sessionDirs: Record<string, string> = {};
+  const getCalls: string[] = [];
   return {
+    sessionDirs,
+    getCalls,
     tools,
     skills,
     contextCalls,
@@ -52,7 +57,14 @@ function fakeContext() {
       return subscribeSignal;
     },
     ctx: {
+      location: { directory: "/proj" },
       session: {
+        get: async ({ sessionID }: { sessionID: string }) => {
+          getCalls.push(sessionID);
+          const directory = sessionDirs[sessionID];
+          if (!directory) throw new Error(`no session ${sessionID}`);
+          return { id: sessionID, location: { directory } };
+        },
         hook: async (name: string, cb: unknown) => {
           hooks[name] = cb;
           return { dispose: async () => {} };
@@ -262,6 +274,7 @@ describe("opencode2 adapter", () => {
     const fake = fakeContext();
     const core = fakeCore();
     await wireOpencode2Runtime(core, fake.ctx);
+    fake.sessionDirs.ses_other_project = "/other";
     await fake.prompt()({ sessionID: "ses_mine", prompt: { text: "only this one is ours" } });
     await fake.emit(
       { type: "session.idle", data: { sessionID: "ses_mine" } },
@@ -344,5 +357,71 @@ describe("opencode2 write-back across a compaction (#6314)", () => {
     expect(sent.map((s) => s.mode)).toEqual(["replace", "replace", "append"]);
     expect(sent[2].content).toContain("after compaction");
     expect(sent[2].content).toContain("still remembered");
+  });
+});
+
+/**
+ * #7463: the prompt hook is not the only way a session of this project shows up. A plugin the host
+ * loads again starts with no admitted sessions, and child sessions or turns started by a synthetic
+ * message never run the hook at all. The host is asked where such a session lives.
+ */
+describe("opencode2 admits this project's sessions the prompt hook never saw (#7463)", () => {
+  it("still writes back a session it admitted before the plugin was loaded again", async () => {
+    const first = fakeContext();
+    const unload = await wireOpencode2Runtime(fakeCore(), first.ctx);
+    await first.prompt()({ sessionID: "ses_1", prompt: { text: "a" } });
+    unload();
+    // The host loads the plugin again; the session goes on without a new prompt.
+    const second = fakeContext();
+    second.sessionDirs.ses_1 = "/proj";
+    const core = fakeCore();
+    await wireOpencode2Runtime(core, second.ctx);
+    await second.emit(
+      { type: "session.execution.succeeded", data: { sessionID: "ses_1" } },
+      { type: "session.compaction.ended", data: { sessionID: "ses_1" } },
+      { type: "session.idle", data: { sessionID: "ses_1" } }
+    );
+    expect(core.onSessionIdle.mock.calls).toEqual([["ses_1"], ["ses_1"]]);
+    expect(core.onCompacted.mock.calls).toEqual([["ses_1"]]);
+    expect(second.getCalls).toEqual(["ses_1"]);
+  });
+
+  it("keeps another project's session out and asks the host about it only once", async () => {
+    const fake = fakeContext();
+    fake.sessionDirs.ses_other = "/other";
+    const core = fakeCore();
+    await wireOpencode2Runtime(core, fake.ctx);
+    await fake.emit({ type: "session.idle", data: { sessionID: "ses_other" } });
+    await fake.emit({ type: "session.idle", data: { sessionID: "ses_other" } });
+    expect(core.onSessionIdle).not.toHaveBeenCalled();
+    expect(fake.getCalls).toEqual(["ses_other"]);
+  });
+
+  it("does not ask the host about events it would not act on", async () => {
+    const fake = fakeContext();
+    await wireOpencode2Runtime(fakeCore(), fake.ctx);
+    await fake.emit({ type: "session.text.delta", data: { sessionID: "ses_1" } });
+    expect(fake.getCalls).toEqual([]);
+  });
+
+  it("fails closed when the host cannot describe a session, and asks again next time", async () => {
+    const fake = fakeContext();
+    const core = fakeCore();
+    await wireOpencode2Runtime(core, fake.ctx);
+    await fake.emit({ type: "session.idle", data: { sessionID: "ses_1" } });
+    expect(core.onSessionIdle).not.toHaveBeenCalled();
+    fake.sessionDirs.ses_1 = "/proj";
+    await fake.emit({ type: "session.idle", data: { sessionID: "ses_1" } });
+    expect(core.onSessionIdle.mock.calls).toEqual([["ses_1"]]);
+    expect(fake.getCalls).toEqual(["ses_1", "ses_1"]);
+  });
+
+  it("trusts only the prompt hook on a host without session.get", async () => {
+    const fake = fakeContext();
+    delete (fake.ctx as unknown as { session: { get?: unknown } }).session.get;
+    const core = fakeCore();
+    await wireOpencode2Runtime(core, fake.ctx);
+    await fake.emit({ type: "session.idle", data: { sessionID: "ses_1" } });
+    expect(core.onSessionIdle).not.toHaveBeenCalled();
   });
 });

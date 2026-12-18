@@ -55,12 +55,12 @@ def setup_test_env():
 
 
 def test_retain_max_completion_tokens_must_be_greater_than_chunk_size():
-    """Test that RETAIN_MAX_COMPLETION_TOKENS > RETAIN_CHUNK_SIZE validation works."""
+    """RETAIN_MAX_COMPLETION_TOKENS must exceed the chunk's size in tokens (~chars / 4)."""
     from hindsight_api.config import HindsightConfig
 
-    # Set invalid config: max_completion_tokens <= chunk_size
+    # Set invalid config: 8000 chars ≈ 2000 tokens > 1000 completion tokens
     os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "1000"
-    os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "2000"
+    os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "8000"
     os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
 
     # Should raise ValueError with helpful message
@@ -73,19 +73,19 @@ def test_retain_max_completion_tokens_must_be_greater_than_chunk_size():
     assert "HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS" in error_message
     assert "1000" in error_message
     assert "HINDSIGHT_API_RETAIN_CHUNK_SIZE" in error_message
-    assert "2000" in error_message
+    assert "8000 chars ≈ 2000 tokens" in error_message
     assert "must be greater than" in error_message
     assert "You have two options to fix this:" in error_message
     assert "Increase HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS" in error_message
     assert "Use a model that supports" in error_message
 
 
-def test_retain_max_completion_tokens_equal_to_chunk_size_fails():
-    """Test that RETAIN_MAX_COMPLETION_TOKENS == RETAIN_CHUNK_SIZE also fails."""
+def test_retain_max_completion_tokens_equal_to_chunk_tokens_fails():
+    """A completion budget equal to the chunk's token size also fails."""
     from hindsight_api.config import HindsightConfig
 
-    # Set invalid config: max_completion_tokens == chunk_size
-    os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "3000"
+    # 3000 chars ≈ 750 tokens
+    os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "750"
     os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "3000"
     os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
 
@@ -95,6 +95,18 @@ def test_retain_max_completion_tokens_equal_to_chunk_size_fails():
 
     error_message = str(exc_info.value)
     assert "must be greater than" in error_message
+
+
+def test_completion_tokens_below_chunk_chars_succeed():
+    """A 4096-token cap fits a 12000-char (~3000-token) chunk: chars are not tokens (#7278)."""
+    from hindsight_api.config import HindsightConfig
+
+    os.environ["HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"] = "4096"
+    os.environ["HINDSIGHT_API_RETAIN_CHUNK_SIZE"] = "12000"
+    os.environ["HINDSIGHT_API_LLM_PROVIDER"] = "mock"
+
+    config = HindsightConfig.from_env()
+    assert config.retain_chunk_size == 12000
 
 
 def test_valid_retain_config_succeeds():
@@ -377,6 +389,22 @@ def test_text_search_extension_native_max_term_doc_freq_defaults_off_reads_env_a
             HindsightConfig.from_env()
 
 
+def test_text_search_extension_pgroonga_max_query_matches_defaults_reads_env_and_rejects_negative(monkeypatch):
+    """The #7440 pgroonga match budget is 3000 unless set, 0 turns it off, and it cannot be negative."""
+    from hindsight_api.config import ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, HindsightConfig
+
+    monkeypatch.delenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, raising=False)
+    assert HindsightConfig.from_env().text_search_extension_pgroonga_max_query_matches == 3000
+
+    for value in ("0", "20000"):
+        monkeypatch.setenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, value)
+        assert HindsightConfig.from_env().text_search_extension_pgroonga_max_query_matches == int(value)
+
+    monkeypatch.setenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES, "-1")
+    with pytest.raises(ValueError):
+        HindsightConfig.from_env()
+
+
 def test_consolidation_max_completion_tokens_defaults_to_unset():
     """By default consolidation sends no explicit output budget (backwards compatible)."""
     from hindsight_api.config import HindsightConfig
@@ -621,6 +649,11 @@ def test_pg_search_bm25_columns_apply_tokenizer():
     assert pg_search_bm25_columns("id", ("text", "context"), "jieba") == "id, (text::pdb.jieba), (context::pdb.jieba)"
     assert pg_search_bm25_columns("id", ("text",), "ngram(2, 3)") == "id, (text::pdb.ngram(2,3))"
     assert pg_search_bm25_columns("id", ("text",), "edge_ngram(2, 5)") == "id, (text::pdb.edge_ngram(2,5))"
+    # Filter columns go last, verbatim, whatever the tokenizer (#7479).
+    assert (
+        pg_search_bm25_columns("id", ("text",), "jieba", ("(bank_id::pdb.literal)", "tags"))
+        == "id, (text::pdb.jieba), (bank_id::pdb.literal), tags"
+    )
 
 
 def test_pg_search_function_schema_defaults_to_paradedb(monkeypatch):

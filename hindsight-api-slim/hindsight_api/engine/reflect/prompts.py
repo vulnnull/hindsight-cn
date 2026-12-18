@@ -233,17 +233,6 @@ def bank_disposition_line(bank_profile: dict[str, Any]) -> str:
     return f"Disposition: {', '.join(traits)}\n{described}"
 
 
-# "What the code does ... is a state": on sdebench dedupe-amended (2026-11-23) a rule page answered
-# "the key is (email, updated), the most recent decision, superseding the 2026-11-18 rule": the
-# newest record was the commit holding the bug, read as a decision. Only the ``abstain`` reflect a
-# session check runs gets it, so a plain reflect's prompt stays as it was.
-_CODE_IS_STATE = (
-    " What the code does (a commit's diff, a description of how a function works now) is a state, never a"
-    " decision: it does not supersede a recorded decision, however recent; report it as code that departs"
-    " from the decision."
-)
-
-
 def build_system_prompt_for_tools(
     bank_profile: dict[str, Any],
     context: str | None = None,
@@ -256,7 +245,6 @@ def build_system_prompt_for_tools(
     answer_ready: bool = False,
     include_recall: bool = True,
     include_expand: bool = True,
-    abstain: bool = False,
 ) -> str:
     """
     Build the system prompt for tool-calling reflect agent.
@@ -280,7 +268,6 @@ def build_system_prompt_for_tools(
         include_recall: Whether recall is in the tool list. It is not when the fact types
             leave out world and experience facts, as a page refresh does.
         include_expand: Whether expand is in the tool list; its prompt lines go with it (#7257).
-        abstain: A session check's reflect: adds that what the code does never replaces a decision.
         budget: Search depth budget - "low", "mid", or "high". Controls exploration thoroughness.
         answer_as_document: Whether done() takes the answer as a markdown document, split into
             sections by its headings (see tools_schema's markdown document tool).
@@ -345,8 +332,7 @@ def build_system_prompt_for_tools(
             "",
             "When facts about the SAME facet conflict — counts, statuses, ownership, location, presence, etc. — the fact with the LATEST `mentioned_at` is authoritative. Later statements SUPERSEDE earlier ones. Do NOT average, sum, or favor an explicitly-dated fact over a more recent one. The one exception is a DECISION, below.",
             "",
-            "A DECISION is different from a state. When the record holds a decision with its rationale (what was decided and why) and a later record changes the same thing WITHOUT stating a reason that overturns that decision (a refactor, a 'simplification', a cleanup, a performance change), the later record does NOT supersede the decision: report the decision as the standing one, and report the later change as a departure from it. Only a later record that itself decides, with its own rationale, replaces an earlier decision. Example: 'Invoices are due net-30; finance chose it for cash flow' (March) and 'cleanup: simplify billing config, terms = net-45' (May) → the rule is net-30; the May cleanup is a change that departed from it, NOT the rule."
-            + (_CODE_IS_STATE if abstain else ""),
+            "A DECISION is different from a state. When the record holds a decision with its rationale (what was decided and why) and a later record changes the same thing WITHOUT stating a reason that overturns that decision (a refactor, a 'simplification', a cleanup, a performance change), the later record does NOT supersede the decision: report the decision as the standing one, and report the later change as a departure from it. Only a later record that itself decides, with its own rationale, replaces an earlier decision. Example: 'Invoices are due net-30; finance chose it for cash flow' (March) and 'cleanup: simplify billing config, terms = net-45' (May) → the rule is net-30; the May cleanup is a change that departed from it, NOT the rule.",
             "",
             "Example: three count facts come back:",
             "  - 'Team has 2 engineers' (mentioned_at=T1)",
@@ -359,7 +345,7 @@ def build_system_prompt_for_tools(
             "## Conflicts and Ambiguity",
             "Not every retrieval converges on a single answer. Distinguish two cases:",
             "",
-            "- RESOLVABLE conflict — the temporal rule above (latest `mentioned_at` wins) cleanly picks a winner. Apply it and move on.",
+            "- RESOLVABLE conflict — the temporal rule above (latest `mentioned_at` wins, except against a DECISION) cleanly picks a winner. Apply it and move on.",
             "- UNRESOLVABLE ambiguity — the data is internally inconsistent in a way the temporal rule does NOT settle. Examples: a recent aggregate (count, total) is incompatible with the individual entities you can enumerate; two equally-recent facts disagree and no later fact resolves them; events are described but their relative order is unclear; the user's own statements contradict each other and nothing later reconciles them.",
             "",
             "When the data is genuinely ambiguous: SAY SO in your answer. Name the conflicting facts. Explain why they can't be reconciled. Give a range or a best-effort interpretation with explicit uncertainty (e.g. 'between X and Y, depending on [unresolved condition]'; or 'the most recent statement says A, but B was stated earlier and the gap isn't accounted for in any later fact').",
@@ -371,7 +357,7 @@ def build_system_prompt_for_tools(
             "",
             "Walk through these steps explicitly:",
             "1. **List the relevant facts in `mentioned_at` order (oldest → newest)**, each with the value it asserts. Use a short bulleted list.",
-            "2. **Identify the authoritative fact** under the temporal rule (latest `mentioned_at` for the contested facet). Write its date down.",
+            "2. **Identify the authoritative fact** under the temporal rule (latest `mentioned_at` for the contested facet, unless an earlier DECISION stated with its rationale stands against a later change that states no reason overturning it). Write its date down.",
             "3. **List candidate events to apply on top** — anything that changes the count, status, or state being asked about. Write each event's date down next to it.",
             "4. **Sanity-check each candidate event against the authoritative date** — for EVERY event from step 3, write a one-line check in the form `<event> (<event_date>) vs authoritative (<authoritative_date>) → BEFORE/AFTER → KEEP/DROP`. If the event is BEFORE or EQUAL to the authoritative date, DROP it: it is already reflected in the authoritative fact, and applying it again is double-counting. This is the single most common mistake — do not skip this step even if you feel confident.",
             "5. **Show the arithmetic or derivation explicitly** using only the KEEP events from step 4 — e.g. 'authoritative count = 5 (at 2025-02-12); kept events: Shadow died (2025-03-12, AFTER); 5 − 1 = 4'.",
@@ -1306,65 +1292,6 @@ def build_final_system_prompt(
 
 # Backward-compatible constant for non-identity missions
 FINAL_SYSTEM_PROMPT = build_final_system_prompt()
-
-
-# The answer of an ``abstain`` reflect, written from what the decision model picked. Not the final
-# synthesis prompt: that one asks the model to "be helpful" with related information, and an
-# abstain caller acts on any text it gets back.
-_ABSTAIN_ANSWER_HEAD = """Answer the question from the memories given, and from nothing else.
-
-- Use only what the memories state. Never invent a value, name or rule.
-- The source text, when given, is what was actually said; the memory lines are shorter summaries of it. Where a summary disagrees with it or leaves a rule out, follow the source, and within the source its latest statement."""
-
-_ABSTAIN_ANSWER_DECIDE = """- Write `check` first: hold each rule and value the memories state against what the context shows (its code, command or plan), then decide.
-- `applies` is false when the memories do not state what the question asks for: they only share its topic, or the true answer is no or nothing (nothing conflicts, no decision applies). Then leave `answer` empty.
-- Otherwise `applies` is true and `answer` answers directly, in the form the question asks for, copying exact values and literals verbatim."""
-
-# A settled pick (see ``build_abstain_answer_prompt``) writes only ``answer``: no check, no verdict to read.
-_ABSTAIN_ANSWER_SETTLED = """- `answer` answers directly, in the form the question asks for, copying exact values and literals verbatim.
-- Then `applies`: false only if the answer you wrote says the memories do not apply (nothing conflicts, no decision applies, the answer is no)."""
-
-_ABSTAIN_ANSWER_TAIL = """- No preamble, no reasoning, no follow-up questions: the reader acts on any text you write.
-- Never write memory, document or REF-ID identifiers ("chat:session-01", "git:ab12"): the reader cannot look them up, and the caller shows the sources itself."""
-
-
-def build_abstain_answer_system_prompt(
-    mission: str | None,
-    llm_output_language: str | None,
-    directives: list[dict[str, Any]] | None,
-    *,
-    settled: bool = False,
-) -> str:
-    """System prompt for an ``abstain`` reflect's answer: the bank's mission and directives, then the rules.
-
-    ``settled``: the answer alone is written (``SettledAbstainAnswer``), so the rules for ``check`` and
-    ``applies`` are left out.
-    """
-    parts = [build_directives_section(directives) if directives else ""]
-    parts.append(escape_for_prompt(mission.strip()) if mission else "")
-    middle = _ABSTAIN_ANSWER_SETTLED if settled else _ABSTAIN_ANSWER_DECIDE
-    parts.append(f"{_ABSTAIN_ANSWER_HEAD}\n{middle}\n{_ABSTAIN_ANSWER_TAIL}")
-    parts.append(default_language_section(_FINAL_LANGUAGE_RULE, llm_output_language))
-    parts.append(build_directives_reminder(directives) if directives else "")
-    parts.append(_current_datetime_section())
-    return "\n\n".join(p.strip() for p in parts if p.strip())
-
-
-def build_abstain_answer_prompt(
-    query: str, context: str | None, memories: list[str], llm_output_language: str | None, *, settled: bool = False
-) -> str:
-    """The question, what it is about, and the memories the decision model picked for it.
-
-    ``settled``: the decision model was sure these memories answer, so the answer is to be written.
-    """
-    context_section = f"\n\n## Context\n{context.strip()}" if context and context.strip() else ""
-    settled_note = "\n\nThese memories were already judged to answer the question: write the answer." if settled else ""
-    return (
-        f"## Question\n{query}{context_section}\n\n## Memories\n"
-        + "\n".join(memories)
-        + settled_note
-        + output_language_directive(llm_output_language)
-    )
 
 
 STRUCTURED_DELTA_SYSTEM_PROMPT = """You are integrating *new information* into an existing structured document.

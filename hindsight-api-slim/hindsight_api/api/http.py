@@ -1884,11 +1884,6 @@ class ReflectLLMCall(BaseModel):
         description="When the call started, in Unix epoch milliseconds",
         json_schema_extra={"format": "int64"},
     )
-    detail: str | None = Field(
-        default=None,
-        description="What the call decided, when it is a decision: for an abstain reflect's decision_pick, "
-        "the decision model's 'none' score, how many memories it kept, and which path follows",
-    )
 
 
 class ReflectBasedOn(BaseModel):
@@ -6288,9 +6283,7 @@ def _register_routes(app: FastAPI):
                     for tc in core_result.tool_trace
                 ]
                 llm_calls = [
-                    ReflectLLMCall(
-                        scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms, detail=lc.detail
-                    )
+                    ReflectLLMCall(scope=lc.scope, duration_ms=lc.duration_ms, started_at_ms=lc.started_at_ms)
                     for lc in core_result.llm_trace
                 ]
                 trace_result = ReflectTrace(

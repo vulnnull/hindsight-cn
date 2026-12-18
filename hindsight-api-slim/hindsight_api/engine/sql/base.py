@@ -468,7 +468,9 @@ class SQLDialect(ABC):
             fact_type: Fact type literal (inlined, not parameterized).
             bank_id_param: Parameter placeholder for bank_id.
             limit_param: Parameter placeholder for result limit.
-            text_param: Parameter placeholder for the search text.
+            text_param: Parameter placeholder for the search text. On pgroonga it must hold the
+                query already built by ``pgroonga_query_expr`` (quoted terms), not raw text:
+                raw text reaches Groonga's query parser.
             tags_clause: Optional WHERE clause fragment for tag filtering.
             groups_clause: Optional WHERE clause fragment for tag group filtering.
             arm_index: Index of this arm in the UNION ALL (used by Oracle for

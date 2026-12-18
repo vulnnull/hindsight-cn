@@ -103,17 +103,18 @@ never a moment of its own: fixing it is the agent's job.
 
 A batch waiting for its check keeps taking the agent's newest steps, so the check reads the work as
 it is when it starts. A new request always comes first: the work still waiting from the last one is
-not checked. When the turn ends, nothing is checked any more: the agent is done.
+not checked. When the turn ends, a batch still filling up is dropped, but a moment already waiting
+for its check is still checked: its thought goes out with the agent's next turn.
 
 ### 3. One check: one reflect call
 
 Each check runs in the background as one [reflect](./reflect.md) call with **abstain**. Reflect is
 given the request, the batch, the files changed so far, and every note the agent already got or set
-aside. It picks its own searches over the bank's [observations](./observations.md), and a
-[decision model](./decision-models.md) first asks whether any memory found answers the question at
-all. Most of the time the answer is no, and the check ends there, silently, without an LLM call.
-Otherwise reflect writes a note from the memories the decision model picked, and stays silent when
-the note would not be new to the agent.
+aside. It searches as any reflect does, over [observations](./observations.md), facts and the text they
+came from (not mental models), and reads each memory as its text and dates. When it finds nothing the
+agent needs, the check ends silently; otherwise it writes a note, which is held back when it would
+not be new to the agent. A client can add to the question every check asks with the append's
+`state.thought_query`, as the coding-agents plugin does with its rules for code.
 
 The rules that stay fixed are exact ones: never the same note twice word for word, never the same
 situation judged twice, and no heads-up for a request too short to name any work.

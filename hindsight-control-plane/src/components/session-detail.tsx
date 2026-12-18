@@ -96,7 +96,6 @@ const OUTCOMES = new Set(["thought", "silent", "repeat", "skipped", "error"]);
 type Outcome = "thought" | "silent" | "repeat" | "skipped" | "error" | "notChecked";
 // Reflect's model calls that have a plain-words name; any other kind is shown as is.
 const STEP_KINDS = new Set([
-  "decision_pick",
   "decision_prune",
   "decision_evidence_sufficiency",
   "reflect",
@@ -105,11 +104,9 @@ const STEP_KINDS = new Set([
   "final_rewrite",
   "closing_done",
   "round_query",
-  "abstain_answer",
   "decision_rank",
 ]);
 type StepKind =
-  | "decision_pick"
   | "decision_prune"
   | "decision_evidence_sufficiency"
   | "reflect"
@@ -118,7 +115,6 @@ type StepKind =
   | "final_rewrite"
   | "closing_done"
   | "round_query"
-  | "abstain_answer"
   | "decision_rank";
 
 function triggerLabel(t: Translate, trigger: string) {

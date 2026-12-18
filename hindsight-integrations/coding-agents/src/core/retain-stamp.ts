@@ -29,7 +29,7 @@
  */
 import { applyTemplate, type Resolvers } from "./template";
 import { log } from "./log";
-import { projectNameOf } from "./bank";
+import { nfc, projectNameOf } from "./bank";
 import { gitBranch } from "./git";
 import { basename } from "node:path";
 
@@ -81,7 +81,7 @@ function resolversFor(ctx: RetainStampContext, branchOf: () => string | null): R
     // Worktree-aware like the bank id, so every linked worktree of a repo stamps the SAME name —
     // otherwise a shared bank ends up with `project:app` and `project:app-wt2` for one repository.
     gitProject: () => projectNameOf(ctx.directory, ctx.sessionRoot),
-    project: () => (ctx.directory ? basename(ctx.directory) : "unknown"),
+    project: () => (ctx.directory ? nfc(basename(ctx.directory)) : "unknown"),
     harness: () => ctx.harness,
     bankId: () => ctx.bankId,
     sessionId: () => ctx.sessionId ?? "unknown",

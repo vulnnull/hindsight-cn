@@ -19,12 +19,30 @@ import {
   pageTriggerDrifted,
   pageTriggerFor,
   pageTriggerPatch,
+  RETAIN_STRATEGIES,
   type RetainExtractionMode,
 } from "./missions";
 import { version as PKG_VERSION } from "../../package.json";
 import { pool, semverGte, sleep } from "./util";
 import type { RetainStamp } from "./retain-stamp";
 import type { AppendResult, SessionAppend, SessionThought } from "./session-events";
+
+/**
+ * `d` as ISO 8601 local wall-clock time with its numeric UTC offset, e.g. `2026-12-06T00:30:00+08:00`.
+ * Recall sends it as `query_timestamp` so "yesterday" means the user's yesterday (#7276): the server
+ * reads the calendar fields as the caller's local day, so `toISOString()` (always UTC `Z`) would put
+ * a UTC+8 user one day behind from 00:00 to 07:59 every day.
+ */
+export function localIsoTimestamp(d: Date = new Date()): string {
+  const p = (n: number): string => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  const abs = Math.abs(off);
+  return (
+    `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` +
+    `T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` +
+    `${off < 0 ? "-" : "+"}${p(Math.floor(abs / 60))}:${p(abs % 60)}`
+  );
+}
 
 /** Sent on every request so the server can tell which integration is calling. */
 export const USER_AGENT = `hindsight-coding-agents/${PKG_VERSION}`;
@@ -155,6 +173,9 @@ export interface ClientOpts {
   /** Pages one page search returns. Default `DEFAULT_PAGE_SEARCH_LIMIT`. Lives on the
    *  client so every caller — the hook's injection and the MCP tool — shares one value. */
   pageSearchLimit?: number;
+  /** Score floors every page search sends as `min_scores` (config `pageSearchMinScores`). Absent
+   *  = no floor, the server's own default. */
+  pageSearchMinScores?: PageSearchMinScores;
   /** Recall-body overrides, merged key-by-key over `DEFAULT_RECALL_OPTIONS`. Passed through to
    *  the API as given (`types`, `max_tokens`, `budget`, …); `query` is never overridable. */
   recallOptions?: Record<string, unknown>;
@@ -166,11 +187,18 @@ export interface ClientOpts {
    *  `apiToken` alone is a construction-time snapshot: a long-lived host (dsh, Cline, Kilo, the
    *  MCP server, any persistent plugin) kept signing with it forever, so enabling auth or rotating
    *  the key mid-session 401'd every call until the host restarted (#3600). Consulted only on a
-   *  401, so the happy path never touches the filesystem. See `core/host-client.ts`. */
+   *  401/403 or an off-host redirect, so the happy path never touches the filesystem. See
+   *  `core/host-client.ts`. */
   tokenProvider?: () => string | undefined;
   /** Extra headers sent with every request (config `apiHeaders`, e.g. a Cloudflare Access service
    *  token, #6651). The plugin's own `Authorization` wins over one set here when a token is set. */
   headers?: Record<string, string>;
+  /** Headers whose values come from running commands (config `apiHeadersCommand`, e.g. a
+   *  short-lived Cloudflare Access SSO token, #7286), applied over `headers`. Called with
+   *  `refresh: false` before each request (the provider caches) and `refresh: true` after a
+   *  401/403 or a redirect to another host, so an expired value is replaced and the request
+   *  replayed once. See `core/header-command.ts`. */
+  headersProvider?: (refresh: boolean) => Promise<Record<string, string>>;
   /** How long one request may spend waiting out rate limits (HTTP 429) before it throws
    *  `RateLimitedError`. Default 0: a hook answers to its host's deadline and must fail fast.
    *  Background work that has nobody waiting on it (deepen) sets this, because a 429 it does not
@@ -183,6 +211,13 @@ export interface ClientOpts {
  *  memories that carry no tags at all. */
 export const TAGS_MATCH_MODES = ["any", "all", "any_strict", "all_strict"] as const;
 export type TagsMatch = (typeof TAGS_MATCH_MODES)[number];
+
+/** The `min_scores` floors page search accepts (#7576): only these two, since it runs no reranker
+ *  and its `final` score is a rank, not a relevance. Each prunes only its own search arm. */
+export interface PageSearchMinScores {
+  semantic?: number;
+  keyword?: number;
+}
 
 export interface RetainOpts {
   timestamp?: string; // when the content occurred (temporal ranking)
@@ -494,6 +529,12 @@ function signalOnlyDispatcher(timeoutMs = CONNECT_TIMEOUT_MS): unknown {
   );
 }
 
+/** fetch followed a redirect that left the API's host: whatever answered is not Hindsight. Compared
+ *  by hostname so an http -> https upgrade (port 80 -> 443) still counts as the same server. */
+function offHostRedirect(r: Response, url: string): boolean {
+  return r.redirected && new URL(r.url).hostname !== new URL(url).hostname;
+}
+
 export class HindsightClient {
   readonly apiUrl: string;
   /** The credential the NEXT request will sign with — NOT the one the config file holds. The two
@@ -501,6 +542,7 @@ export class HindsightClient {
   private token: string | undefined;
   private readonly tokenProvider?: () => string | undefined;
   private readonly extraHeaders: Record<string, string>;
+  private readonly headersProvider?: (refresh: boolean) => Promise<Record<string, string>>;
   readonly bank: string;
   readonly project?: string;
   private readonly pageScope?: string;
@@ -513,6 +555,7 @@ export class HindsightClient {
   readonly maxParallelRetains: number;
   readonly observationScopes: ObservationScopes;
   readonly pageSearchLimit: number;
+  private readonly pageSearchMinScores?: PageSearchMinScores;
   readonly recallOptions: Record<string, unknown>;
   /** The tag filter recall and reflect send: `{}` when no recallTags are configured. */
   private readonly tagFilter: { tags?: string[]; tags_match?: TagsMatch };
@@ -523,6 +566,7 @@ export class HindsightClient {
     this.token = o.apiToken;
     this.tokenProvider = o.tokenProvider;
     this.extraHeaders = o.headers ?? {};
+    this.headersProvider = o.headersProvider;
     this.bank = o.bank;
     this.project = o.project;
     this.pageScope = o.pageScope;
@@ -530,6 +574,7 @@ export class HindsightClient {
     this.maxParallelRetains = o.maxParallelRetains || DEFAULT_MAX_PARALLEL_RETAINS;
     this.observationScopes = o.observationScopes ?? DEFAULT_OBSERVATION_SCOPES;
     this.pageSearchLimit = o.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT;
+    this.pageSearchMinScores = o.pageSearchMinScores;
     // Merged once here, not per call, and copied rather than aliased: the default is a
     // module-level object, and handing every client the same reference makes one caller's
     // mutation everyone's.
@@ -545,7 +590,7 @@ export class HindsightClient {
     return this.token;
   }
 
-  private headers(): Record<string, string> {
+  private headers(fromCommands: Record<string, string>): Record<string, string> {
     // `identity`: the server gzips bodies >= 1 KB, and some hosts (DSH runs plugins on its own
     // fetch) hand back the compressed bytes undecoded, so `.json()` dies on the gzip magic (#4868).
     const h: Record<string, string> = {
@@ -553,6 +598,7 @@ export class HindsightClient {
       "Accept-Encoding": "identity",
       "User-Agent": USER_AGENT,
       ...this.extraHeaders,
+      ...fromCommands,
     };
     if (this.token) {
       // Header names are case-insensitive: a configured `authorization` would otherwise travel
@@ -585,10 +631,15 @@ export class HindsightClient {
    * failing forever, which is how #3600 read from the outside: hooks worked, in-session tools did
    * not.
    *
-   * On a 401 the credential is re-resolved and the request replayed ONCE (its body is already a
-   * string, so replay is exact). A 401 means the server did nothing, so replaying is side-effect
-   * free even for retain. The retry shares the caller's `signal`, deliberately: one deadline still
-   * bounds the whole call.
+   * On a 401 or 403 the credential and the command headers are re-resolved and the request
+   * replayed ONCE if either changed (its body is already a string, so replay is exact). Neither
+   * status means the server did anything, so replaying is side-effect free even for retain. The
+   * retry shares the caller's `signal`, deliberately: one deadline still bounds the whole call.
+   *
+   * A redirect to ANOTHER host is treated the same way, then thrown if it persists. An auth proxy
+   * (Cloudflare Access) answers an expired token with a 302 to its login page; fetch followed it
+   * and got a 200 HTML page, which every caller read as success, so a session save was marked done
+   * and the transcript lost (#7286). Same-host redirects (http -> https) are still followed.
    */
   private async fetchWithAuth(
     url: string,
@@ -603,16 +654,38 @@ export class HindsightClient {
     // dispatcher does for undici; the signal still aborts on time. `timeout` is a Bun RequestInit
     // extension; other runtimes ignore the extra field.
     const bunTimeout = init.signal && "Bun" in globalThis ? { timeout: false as const } : {};
+    let fromCommands = (await this.headersProvider?.(false)) ?? {};
     const send = () =>
       fetch(url, {
         ...init,
-        headers: this.headers(),
+        headers: this.headers(fromCommands),
         ...bunTimeout,
         ...(dispatcher ? { dispatcher } : {}),
       } as RequestInit);
-    const r = await send();
-    if (r.status !== 401 || !this.refreshToken()) return r;
-    return send();
+    let r = await send();
+    // 403 too, not only 401: an auth proxy rejects a stale header with 403. The cost on a real
+    // permission 403 is one re-run of the header command (cached otherwise) and no retry, since
+    // nothing changed.
+    if (r.status === 401 || r.status === 403 || offHostRedirect(r, url)) {
+      const tokenChanged = this.refreshToken();
+      const fresh = (await this.headersProvider?.(true)) ?? {};
+      const headersChanged = JSON.stringify(fresh) !== JSON.stringify(fromCommands);
+      if (tokenChanged || headersChanged) {
+        fromCommands = fresh;
+        await r.body?.cancel(); // free the connection; the retry replaces this answer
+        r = await send();
+      }
+    }
+    if (offHostRedirect(r, url)) {
+      await r.body?.cancel();
+      throw new Error(
+        `${init.method ?? "GET"} ${url.split("?")[0]} was redirected to ${new URL(r.url).origin} ` +
+          "and never reached Hindsight — most likely an auth proxy (e.g. Cloudflare Access) " +
+          "sending an expired or missing credential to its login page. Check apiHeaders / " +
+          "apiHeadersCommand in ~/.hindsight/coding-agent.json"
+      );
+    }
+    return r;
   }
 
   /** A 401 with no `Authorization` header is a different failure from a rejected key, and the
@@ -887,7 +960,26 @@ export class HindsightClient {
       if (!manifest) {
         this.log(`[bank] ${this.bank} already carries the coding structure — nothing to apply`);
       } else {
-        await this.req("POST", this.bankUrl("/import"), manifest);
+        const r = await this.req("POST", this.bankUrl("/import"), manifest, [400]);
+        if (r.status === 400) {
+          // Servers before #7278 compared the strategies' chunk size (characters) with their
+          // output-token cap, so a low cap rejects the whole import. Retry without the chunk
+          // sizes of the plugin's own strategies: they keep their missions and use the bank's
+          // chunk size. That sticks after a server upgrade (the manifest only adds what is
+          // missing), which costs bigger chunks, not a working bank.
+          const detail = await r.text();
+          const strategies = manifest.bank.retain_strategies as
+            | Record<string, Record<string, unknown>>
+            | undefined;
+          if (!strategies || !detail.includes("retain_chunk_size"))
+            throw new Error(`POST ${this.bankUrl("/import")} -> 400 ${detail}`);
+          this.log(
+            `[bank] ${this.bank} rejected the strategy chunk sizes, retrying without: ${detail}`
+          );
+          for (const name of Object.keys(RETAIN_STRATEGIES))
+            delete strategies[name]?.retain_chunk_size;
+          await this.req("POST", this.bankUrl("/import"), manifest);
+        }
         this.log(`[bank] applied to ${this.bank}: ${Object.keys(manifest.bank).sort().join(", ")}`);
       }
     }
@@ -1093,7 +1185,8 @@ export class HindsightClient {
       // wrong question on every turn.
       // The tag filter wins over a `tags` in recallOptions: recallTags is the setting that also
       // narrows reflect, and two settings answering differently would be a silent split.
-      { ...this.recallOptions, ...this.tagFilter, query },
+      // `query_timestamp` goes BEFORE the spread so a pinned one in recallOptions still wins.
+      { query_timestamp: localIsoTimestamp(), ...this.recallOptions, ...this.tagFilter, query },
       [],
       opts.timeoutMs
     );
@@ -1237,8 +1330,12 @@ export class HindsightClient {
     opts: { limit?: number; timeoutMs?: number } = {}
   ): Promise<{ id: string; name: string; source_query?: string; snippet: string }[]> {
     if (this.pagesSupported === false) throw new PagesUnavailableError();
-    const q = `?q=${encodeURIComponent(query)}&limit=${opts.limit ?? this.pageSearchLimit}`;
-    const r = await this.pagesReq("GET", `/search${q}`, undefined, [], opts.timeoutMs);
+    const q = new URLSearchParams({ q: query, limit: String(opts.limit ?? this.pageSearchLimit) });
+    // No `recallTags` here (#6967): seeded pages carry `knowledge:*` topic tags, not repo tags, so
+    // a repo filter would hide every one of them.
+    // A GET carries no body, so the floors ride JSON-encoded (#7576). Older servers ignore it.
+    if (this.pageSearchMinScores) q.set("min_scores", JSON.stringify(this.pageSearchMinScores));
+    const r = await this.pagesReq("GET", `/search?${q}`, undefined, [], opts.timeoutMs);
     // Routed through the same check as every other page endpoint. Without it a server with no
     // pages API parsed its own 404 body into zero hits and reported "nothing matched"
     // forever, which reads as an empty bank rather than a missing feature.

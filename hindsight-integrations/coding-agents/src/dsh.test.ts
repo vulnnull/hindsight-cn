@@ -15,7 +15,7 @@ import { readDshEvents } from "./core/transcript-dsh";
 import type { ToolSpec } from "./core/page-tools";
 import { z } from "zod";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -128,6 +128,74 @@ describe("dsh pre-step injection", () => {
 
     expect(core.onPrompt).not.toHaveBeenCalled();
     expect((decision as { messages: unknown[] }).messages).toHaveLength(1);
+  });
+
+  it("recalls on a goal round's objective, not on its template (#7033)", async () => {
+    const core = {
+      onPrompt: vi.fn(async () => {}),
+      getInjection: vi.fn(() => "<hindsight_memory>past decision</hindsight_memory>"),
+      seedIfCold: vi.fn(async () => {}),
+    };
+    const hooks = createDshHooks(() => fakeWorkspace(core));
+    // The message @deepseek-ai/dsh-goal-round-driver appends for an autonomous round.
+    const goalRound = {
+      id: "g-1",
+      role: "user" as const,
+      content: [
+        {
+          type: "text",
+          text:
+            "<goal_round>\nObjective: " +
+            JSON.stringify('migrate the "retry" helper to the new client') +
+            "\nRound: 2/8\n\nContinue working toward the objective in this same session.\n</goal_round>",
+        },
+      ],
+      source: { kind: "goal", goalId: "goal-1", revision: 1, round: 2 },
+    };
+
+    const decision = await hooks.preStep(
+      { agent: agentWith("s-1"), signal: new AbortController().signal },
+      enter([goalRound])
+    );
+
+    expect(core.onPrompt).toHaveBeenCalledWith(
+      "s-1",
+      'migrate the "retry" helper to the new client'
+    );
+    expect((decision as { messages: unknown[] }).messages).toHaveLength(2);
+  });
+
+  it("logs a step whose messages carry no prompt, once per session and kinds (#7033)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hs-dsh-diag-"));
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", join(dir, "diag.jsonl"));
+    try {
+      const core = { onPrompt: vi.fn(async () => {}), getInjection: vi.fn(() => "memory") };
+      const hooks = createDshHooks(() => fakeWorkspace(core));
+      const step = (id: string, messages: unknown[]) =>
+        hooks.preStep(
+          { agent: agentWith(id), signal: new AbortController().signal },
+          enter(messages)
+        );
+      const unknownKind = { ...userMessage("x"), source: { kind: "some-new-round" } };
+
+      await step("s-1", [unknownKind]);
+      await step("s-1", [unknownKind]); // same kinds again: already said
+      await step("s-1", []); // a plain tool continuation: nothing to say
+      await step("s-2", [unknownKind]);
+
+      expect(core.onPrompt).not.toHaveBeenCalled();
+      const lines = readFileSync(join(dir, "diag.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l));
+      expect(lines.map((l) => [l.event, l.session, l.reason, l.kinds])).toEqual([
+        ["inject_skipped", "s-1", "no-user-message", "some-new-round"],
+        ["inject_skipped", "s-2", "no-user-message", "some-new-round"],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("leaves a rejected step and an aborted step untouched", async () => {

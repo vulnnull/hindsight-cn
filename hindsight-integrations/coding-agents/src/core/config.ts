@@ -15,15 +15,16 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SEED_LIMIT } from "./seed";
-import { isOptedIn, pathSection } from "./bank";
+import { isOptedIn, meetsGitRepoRequirement, pathSection } from "./bank";
 import { log } from "./log";
 import { parseSessionContext, type SessionContextRef } from "./session-context";
-import { type KeptToolInput, setKeptToolInputs } from "./transcript-util";
+import { type KeptToolInput, setKeptToolInputs, setRetainActions } from "./transcript-util";
 import { SESSION_HARNESSES } from "./session-events";
 import {
   DEFAULT_OBSERVATION_SCOPES,
   DEFAULT_PAGE_SEARCH_LIMIT,
   type ObservationScopes,
+  type PageSearchMinScores,
   TAGS_MATCH_MODES,
   type TagsMatch,
 } from "./hindsight";
@@ -64,15 +65,27 @@ export interface RawConfig {
   serverMode?: "cloud" | "self-hosted" | "daemon";
   apiUrl?: string; // Hindsight API base URL (default https://api.hindsight.ai — Cloud; set to http://localhost:8888 for a local server)
   apiToken?: string; // bearer token (optional)
+  /** The NAME of an environment variable holding the bearer token, so each `paths`/`banks`/
+   *  `harnesses` section can take its own secret from the agent's environment instead of the file
+   *  (#7462). An `apiToken` in the same section wins; this wins over the token a less specific
+   *  layer or `HINDSIGHT_API_TOKEN` supplied. A missing or blank variable is logged once and falls
+   *  back to that inherited token, exactly as if this field were absent. */
+  apiTokenEnv?: string;
   /** The name the installer registers the MCP server under in every agent (`install --mcp-name`,
    *  default "hindsight"), so it can sit beside a server of the user's own called "hindsight".
    *  Letters, digits, "-" and "_", at most 64. Top level only: never read from a layer. */
   mcpServerName?: string;
   /** Extra HTTP headers sent with every request to the Hindsight API, e.g. the
    *  `CF-Access-Client-Id` / `CF-Access-Client-Secret` pair of a Cloudflare Access service token
-   *  for a server behind Access (#6651). Fixed values: the plugin never runs a command to get them.
+   *  for a server behind Access (#6651). Fixed values; `apiHeadersCommand` runs commands for ones that expire.
    *  `Authorization` stays the plugin's own when `apiToken` is set. File-only, like the other maps. */
   apiHeaders?: Record<string, string>;
+  /** Headers whose values come from commands, as a map of header name to shell command; each
+   *  command's trimmed stdout is the value. For a credential that expires mid-session, e.g. an
+   *  SSO-only Cloudflare Access app: `{"cf-access-token": "cloudflared access token -app=<url>"}`
+   *  (#7286). Run on the first request and again after a 401/403 or a redirect to another host,
+   *  then the request is retried once. Applied over `apiHeaders`. File-only, like the other maps. */
+  apiHeadersCommand?: Record<string, string>;
   /** Daemon mode: port the local daemon listens on (default 9077).
    *  NOT 8888 — that is the conventional port for a server you run yourself, and a daemon must
    *  never squat on it. A healthy server already on this port is adopted rather than restarted. */
@@ -105,6 +118,10 @@ export interface RawConfig {
    *  the repos beneath it, and each still gets its own dynamic bank. A `mapPathToBank` entry counts
    *  as opted in too, since routing a path to a named bank already declares that project. */
   optInPaths?: string[];
+  /** Run memory ONLY inside a git repository (default false). A directory git says is not in one
+   *  is inert, exactly like an unapproved one under `optInOnly` — unless it is under a
+   *  `mapPathToBank` entry. Keeps tools' scratch folders from each becoming a bank (#7452). */
+  requireGitRepo?: boolean;
   harness?: string; // runtime adapter (default "opencode")
   disabled?: boolean; // hard off-switch — inert plugin, for a no-memory baseline (default false)
   /** Session transcript write-back (default true; set false to opt out). Honored by every
@@ -118,6 +135,12 @@ export interface RawConfig {
    *  (Hermes, 2026-12-17). A server with sessions off answers 404 on the first sync, and the session
    *  is then written back per turn. `autoInject: "thoughts"` uses the sessions API whatever this says. */
   sessionsApi?: boolean;
+  /** false = leave tool calls (the `role:"action"` lines) out of every saved session: the Stop
+   *  write-back, its appends, the history import, and the sessions API's saves. What was said is kept;
+   *  a long Codex session was ~77% action lines (#7588). Default true. Process-wide, like
+   *  `keepToolInputs`: set it globally or under `harnesses.<name>`, not per bank. With
+   *  `autoInject: "thoughts"` tool calls still go to the session, which follows them. */
+  retainActions?: boolean;
   /** Codex only: don't write back a session whose rollout says another client started it, e.g.
    *  ["Claude Code"] for jobs Claude Code's Codex plugin delegates — the parent session already
    *  holds the brief and the result (#5507). Matched against each rollout's own
@@ -151,6 +174,11 @@ export interface RawConfig {
    *  ~500-token bound. A long question makes a slow reranker on a CPU-only server spend the whole
    *  `injectTimeoutMs`, so memory never arrives (#5089). */
   injectQueryMaxChars?: number;
+  /** Regexes (applied with the `g` and `m` flags) removed from the prompt before it becomes the
+   *  reflect goal or the page-search/recall query, for host banners the built-in cleaning does not
+   *  know (#7063). Default none. When they leave nothing, the prompt is used as it came. Invalid
+   *  ones are dropped with a warning. The text that is retained is not affected. File-only. */
+  injectQueryStrip?: string[];
   /** Reflect budget for the `hindsight_reflect` tool: "low" | "mid" | "high" (default "high").
    *  Drop to "mid"/"low" on a large bank where high-budget synthesis exceeds the server's wall
    *  timeout. The automatic session-start reflect is NOT affected — it always uses "low" to fit
@@ -169,6 +197,10 @@ export interface RawConfig {
    *  the query (default 0 = first prompt only). For long sessions whose topic moves on, where the
    *  first prompt's memory no longer fits. Ignored for `"reflect"`: an LLM call per turn (#5713). */
   autoInjectEveryTurns?: number;
+  /** false = hide the routine notices hooks show the user: the session banner and the preview of a
+   *  successful memory injection. Failure lines and the model's context are unchanged (default true;
+   *  #7530 — Codex renders every hook notice as a warning box). */
+  showHookNotices?: boolean;
   /** false = the agent is never told to call the two tools that write to the bank
    *  (`hindsight_capture_initiative`, `hindsight_ingest_document`), and they are not registered —
    *  for a host that denies them, so the guide does not contradict the host (default true; #6487). */
@@ -180,12 +212,20 @@ export interface RawConfig {
    *  `autoInject: "pages"` injection, the reflect fallback, and the agent's
    *  `hindsight_search_pages` tool — the limit lives on the client so they can't drift. */
   pageSearchLimit?: number;
+  /** Score floors for page search, sent as its `min_scores`: `{"semantic": 0.5}` keeps only
+   *  pages whose vector similarity is at least 0.5, `{"keyword": 2}` sets a minimum BM25 score.
+   *  Each floor prunes only its own search arm. Only `semantic` and `keyword` apply (page search
+   *  has no reranker); any other key is dropped with a warning. Unset (the default) = no floor.
+   *  Same reach as `pageSearchLimit`: every page search. File-only, like `recallOptions`. */
+  pageSearchMinScores?: PageSearchMinScores;
   /** Recall-request overrides, merged key-by-key into the body every recall sends (the
    *  `autoInject: "recall"` source and the reflect fallback) — `{"types": ["world",
    *  "experience"], "max_tokens": 4000}`. Keys are the API's own recall parameters, passed
    *  through unchanged, so a parameter the API gains needs no new setting here; `query` is the
    *  one field a config cannot replace. Defaults to `{"types": ["observation"], "budget": "low",
    *  "max_tokens": 2000, "include": {"entities": null}}`.
+   *  Every recall also sends `query_timestamp` (local time with its UTC offset, #7276); one set
+   *  here replaces it.
    *
    *  A bank with consolidation disabled never grows observations, and the default recall comes
    *  back empty on it: those set `{"types": ["world", "experience"]}`, or `{"types": null}` for
@@ -307,7 +347,8 @@ export interface RawConfig {
    *  `hindsight_reflect` tool — e.g. ["project:{gitProject}"]. Same placeholders as retainTags.
    *  The other half of a shared bank: retainTags records which repo a memory came from, this keeps
    *  another repo's memories out of this one's answers (#4226). Unset (the default) reads the
-   *  whole bank. Page search is not narrowed: the server cannot filter pages by tag yet (#6967). */
+   *  whole bank. Page search is not narrowed: seeded pages carry `knowledge:*` topic tags, not
+   *  repo tags, so a repo filter would hide them all (#6967). */
   recallTags?: string[];
   /** How `recallTags` match (default "any": memories with any of the tags, plus untagged ones,
    *  so knowledge shared across repos still answers). "any_strict"/"all_strict" leave out
@@ -384,6 +425,7 @@ export interface Config {
   apiUrl: string;
   apiToken?: string;
   apiHeaders: Record<string, string>;
+  apiHeadersCommand: Record<string, string>;
   apiPort: number;
   /** Undefined = never told the daemon to auto-exit; see RawConfig above. */
   daemonIdleTimeout?: number;
@@ -397,10 +439,12 @@ export interface Config {
   resolveWorktrees?: boolean;
   optInOnly: boolean;
   optInPaths: string[];
+  requireGitRepo: boolean;
   harness: string;
   disabled: boolean;
   retainSessions: boolean;
   sessionsApi: boolean;
+  retainActions: boolean;
   skipOriginators: string[];
   maxParallelRetains: number;
   reflectTimeoutMs: number;
@@ -408,11 +452,15 @@ export interface Config {
   injectTimeoutMs: number;
   /** Positive integer, or undefined for no extra cap — see RawConfig.injectQueryMaxChars. */
   injectQueryMaxChars: number | undefined;
+  /** Valid regex sources only — see RawConfig.injectQueryStrip. */
+  injectQueryStrip: string[];
   reflectBudget: "low" | "mid" | "high";
   autoInject: AutoInject;
   autoInjectEveryTurns: number;
+  showHookNotices: boolean;
   writeTools: boolean;
   pageSearchLimit: number;
+  pageSearchMinScores?: PageSearchMinScores;
   recallOptions: Record<string, unknown>;
   keepToolInputs: Record<string, KeptToolInput>;
   toolGuideExtra?: string;
@@ -672,6 +720,55 @@ function resolveDefaultBankConfig(raw: RawConfig["defaultBankConfig"]): Record<s
   return out;
 }
 
+/**
+ * Validate `pageSearchMinScores`: only finite `semantic` / `keyword` numbers survive. Anything else
+ * is dropped with a warning instead of sent, because the server answers `reranker`/`final` (or a
+ * non-number) with a 400 and the whole search would fail. `undefined` when nothing is left.
+ */
+function resolvePageSearchMinScores(
+  raw: RawConfig["pageSearchMinScores"]
+): PageSearchMinScores | undefined {
+  const value: unknown = raw;
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    log.warn("config", 'ignoring pageSearchMinScores — expected an object like {"semantic": 0.5}');
+    return undefined;
+  }
+  const out: PageSearchMinScores = {};
+  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    if ((key === "semantic" || key === "keyword") && typeof v === "number" && Number.isFinite(v)) {
+      out[key] = v;
+    } else {
+      log.warn(
+        "config",
+        `ignoring pageSearchMinScores.${key}=${JSON.stringify(v)} — page search takes only numeric semantic and keyword floors`
+      );
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** The valid `injectQueryStrip` regexes; each bad one is dropped on its own, with a warning. */
+function resolveInjectQueryStrip(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) {
+    log.warn("config", "ignoring injectQueryStrip — expected a list of regexes");
+    return [];
+  }
+  return raw.filter((re): re is string => {
+    try {
+      if (typeof re === "string" && re) {
+        new RegExp(re, "gm");
+        return true;
+      }
+    } catch {
+      /* warned below */
+    }
+    log.warn("config", `injectQueryStrip: invalid regex ${JSON.stringify(re)}, ignored`);
+    return false;
+  });
+}
+
 /** Apply defaults to a raw (file) config. Pure — the single place the defaults live. */
 export type AutoInject = "reflect" | "pages" | "recall" | "none" | "thoughts";
 const AUTO_INJECT_MODES: readonly AutoInject[] = ["reflect", "pages", "recall", "none", "thoughts"];
@@ -729,6 +826,24 @@ function resolveAutoInject(raw: RawConfig): AutoInject {
   return "reflect";
 }
 
+const warnedTokenEnv = new Set<string>();
+
+/** The token in the environment variable `name` (config `apiTokenEnv`), or undefined when unset or
+ *  blank — said once per variable, never with a value. */
+function tokenFromEnv(name: string | undefined): string | undefined {
+  if (typeof name !== "string" || !name) return undefined;
+  const value = process.env[name]?.trim();
+  if (value) return value;
+  if (!warnedTokenEnv.has(name)) {
+    warnedTokenEnv.add(name);
+    log.warn(
+      "config",
+      `apiTokenEnv: ${name} is not set — using the token from the enclosing config`
+    );
+  }
+  return undefined;
+}
+
 export const CLOUD_URL = "https://api.hindsight.ai";
 
 export function resolveConfig(raw: RawConfig = {}): Config {
@@ -743,8 +858,9 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     // builds its client from cfg.apiUrl, so collapsing the mode into that one field means the
     // daemon needs no plumbing through eight separate constructors.
     apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : (raw.apiUrl ?? CLOUD_URL),
-    apiToken: raw.apiToken || undefined,
+    apiToken: raw.apiToken || tokenFromEnv(raw.apiTokenEnv),
     apiHeaders: resolveApiHeaders(raw.apiHeaders),
+    apiHeadersCommand: resolveApiHeaders(raw.apiHeadersCommand),
     apiPort,
     daemonIdleTimeout: raw.daemonIdleTimeout,
     daemonProfile: raw.daemonProfile || DEFAULT_DAEMON_PROFILE,
@@ -760,10 +876,12 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     optInPaths: Array.isArray(raw.optInPaths)
       ? raw.optInPaths.filter((p): p is string => typeof p === "string" && p.trim() !== "")
       : [],
+    requireGitRepo: raw.requireGitRepo ?? false,
     harness: raw.harness ?? "opencode",
     disabled: raw.disabled ?? false,
     retainSessions: raw.retainSessions ?? true, // write sessions back by default, every harness
     sessionsApi: raw.sessionsApi ?? true,
+    retainActions: raw.retainActions !== false,
     manageBankConfig: raw.manageBankConfig ?? true,
     retainExtractionMode: RETAIN_EXTRACTION_MODES.includes(raw.retainExtractionMode!)
       ? raw.retainExtractionMode!
@@ -782,11 +900,14 @@ export function resolveConfig(raw: RawConfig = {}): Config {
       raw.injectQueryMaxChars && raw.injectQueryMaxChars >= 1
         ? Math.floor(raw.injectQueryMaxChars)
         : undefined,
+    injectQueryStrip: resolveInjectQueryStrip(raw.injectQueryStrip),
     reflectBudget: resolveReflectBudget(raw),
     autoInject: resolveAutoInject(raw),
     autoInjectEveryTurns: Math.max(0, Math.floor(raw.autoInjectEveryTurns || 0)),
+    showHookNotices: raw.showHookNotices !== false,
     writeTools: raw.writeTools !== false,
     pageSearchLimit: raw.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT,
+    pageSearchMinScores: resolvePageSearchMinScores(raw.pageSearchMinScores),
     // Same shape as retainMetadata: an object, or nothing. An array would spread into numeric
     // keys and reach the API as garbage, so it is rejected like any other non-object.
     recallOptions:
@@ -889,9 +1010,14 @@ function readRaw(path: string): RawConfig {
  *  `paths` by prefix. */
 function mergeRaw(a: RawConfig, b: RawConfig): RawConfig {
   const { harnesses: _drop, ...flat } = b;
+  // A layer naming its own token variable overrides a token inherited from a less specific layer
+  // (env HINDSIGHT_API_TOKEN, the top level) — resolved here because the merged result no longer
+  // says which layer a token came from. Unset variable: the inherited token stays (#7462).
+  const fromEnv = b.apiToken ? undefined : tokenFromEnv(b.apiTokenEnv);
   return {
     ...a,
     ...flat,
+    ...(fromEnv ? { apiToken: fromEnv } : {}),
     banks: { ...(a.banks ?? {}), ...(b.banks ?? {}) },
     paths: { ...(a.paths ?? {}), ...(b.paths ?? {}) },
   };
@@ -927,7 +1053,7 @@ function applyLayer(raw: RawConfig, layer: RawConfig, harness?: string): RawConf
  * containers, CI, and secret managers that inject `HINDSIGHT_API_TOKEN` rather than writing a
  * credential to disk.
  *
- * The map-valued settings (apiHeaders, mapPathToBank, harnesses, banks, retainMetadata, recallOptions,
+ * The map-valued settings (apiHeaders, apiHeadersCommand, mapPathToBank, harnesses, banks, retainMetadata, recallOptions,
  * pages, customPages, defaultBankConfig, keepToolInputs) are deliberately
  * absent: they are structures whose whole point is per-repo/per-harness/per-key branching, which
  * does not survive flattening into one env var. They stay file-only.
@@ -949,10 +1075,12 @@ const ENV_KEYS = {
   resolveWorktrees: "HINDSIGHT_RESOLVE_WORKTREES",
   optInOnly: "HINDSIGHT_OPT_IN_ONLY",
   optInPaths: "HINDSIGHT_OPT_IN_PATHS",
+  requireGitRepo: "HINDSIGHT_REQUIRE_GIT_REPO",
   harness: "HINDSIGHT_HARNESS",
   disabled: "HINDSIGHT_DISABLED",
   retainSessions: "HINDSIGHT_RETAIN_SESSIONS",
   sessionsApi: "HINDSIGHT_SESSIONS_API",
+  retainActions: "HINDSIGHT_RETAIN_ACTIONS",
   maxParallelRetains: "HINDSIGHT_MAX_PARALLEL_RETAINS",
   reflectTimeoutMs: "HINDSIGHT_REFLECT_TIMEOUT_MS",
   reflectToolTimeoutMs: "HINDSIGHT_REFLECT_TOOL_TIMEOUT_MS",
@@ -961,6 +1089,7 @@ const ENV_KEYS = {
   reflectBudget: "HINDSIGHT_REFLECT_BUDGET",
   autoInject: "HINDSIGHT_AUTO_INJECT",
   autoInjectEveryTurns: "HINDSIGHT_AUTO_INJECT_EVERY_TURNS",
+  showHookNotices: "HINDSIGHT_SHOW_HOOK_NOTICES",
   writeTools: "HINDSIGHT_WRITE_TOOLS",
   pageSearchLimit: "HINDSIGHT_PAGE_SEARCH_LIMIT",
   toolGuideExtra: "HINDSIGHT_TOOL_GUIDE_EXTRA",
@@ -997,9 +1126,12 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "dynamicBankId",
   "resolveWorktrees",
   "optInOnly",
+  "requireGitRepo",
   "disabled",
   "retainSessions",
+  "showHookNotices",
   "sessionsApi",
+  "retainActions",
   "autoReflect",
   "autoSeed",
   "codebaseSurvey",
@@ -1071,6 +1203,7 @@ export function loadConfig(opts: LoadOptions | string = {}): Config {
   if (!raw.harness && o.harness) raw.harness = o.harness;
   const cfg = resolveConfig(raw);
   setKeptToolInputs(cfg.keepToolInputs);
+  setRetainActions(cfg.retainActions);
   return cfg;
 }
 
@@ -1116,10 +1249,12 @@ const BANK_OVERRIDE_EXCLUDED = [
   // only ever arrive too late to matter — strip them rather than let them read as effective.
   "optInOnly",
   "optInPaths",
+  "requireGitRepo",
   "harness",
   // Applied once per process, before any bank is resolved (core/transcript-util.ts): a per-bank
   // rule could never take effect, so strip it rather than let it read as effective.
   "keepToolInputs",
+  "retainActions",
 ] as const;
 
 /**
@@ -1142,7 +1277,8 @@ export function applyBankConfig(
     log.warn(
       "config",
       "Hindsight Cloud needs an API key and none is set — memory is off. Set apiToken in " +
-        "~/.hindsight/coding-agent.json (or HINDSIGHT_API_TOKEN), or point apiUrl at your own server."
+        "~/.hindsight/coding-agent.json (or HINDSIGHT_API_TOKEN, or name a variable with apiTokenEnv), " +
+        "or point apiUrl at your own server."
     );
     return { cfg: { ...out.cfg, disabled: true }, bankId: out.bankId };
   }
@@ -1157,7 +1293,10 @@ function applyOverrides(
   // Rides the `disabled` gate every entry point already checks after bank resolution, rather than
   // adding a second thing eight call sites must remember — and that gate is known to stop the run
   // before anything creates a bank.
-  if (directory !== undefined && !isOptedIn(cfg, directory))
+  if (
+    directory !== undefined &&
+    (!isOptedIn(cfg, directory) || !meetsGitRepoRequirement(cfg, directory))
+  )
     return { cfg: { ...cfg, disabled: true }, bankId: resolvedId };
   const byPath = directory === undefined ? undefined : pathSection(cfg, cfg.paths, directory);
   if (byPath) {
@@ -1196,6 +1335,9 @@ function resolvePartial(cfg: Config, patch: RawConfig): Partial<Config> {
     if (key in full)
       (out as Record<string, unknown>)[key] = (full as unknown as Record<string, unknown>)[key];
   }
+  // `apiTokenEnv` resolves into `apiToken`, which the loop only copies when the patch names it. An
+  // unset variable leaves the token this section inherited, as if the field were absent (#7462).
+  if (!("apiToken" in patch) && full.apiToken) out.apiToken = full.apiToken;
   // The legacy key resolves into a differently-named field, so the loop above can't carry it.
   if ("autoReflect" in patch && !("autoInject" in patch)) out.autoInject = full.autoInject;
   // `apiUrl` is derived from `serverMode` + `apiPort`, so an override naming any of the three

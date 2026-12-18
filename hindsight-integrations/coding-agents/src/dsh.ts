@@ -171,6 +171,8 @@ export interface Workspace {
   /** Started by the first SESSION in this repo, then shared by every later one. */
   seeded?: Promise<void>;
   tools?: ToolSpec[];
+  /** Built only to name the tools (see `toolTemplate`): never runs a call. */
+  schemaOnly?: boolean;
 }
 
 /** `null` caches "memory is off for this repo" so a disabled bank isn't re-derived every turn. */
@@ -275,17 +277,40 @@ function workspaceForAgent(agent: DshAgent): Workspace | undefined {
  *
  * `agent/pre-step` fires before EVERY step, including tool continuations that claimed no new input,
  * and other plugins contribute their own context messages to the same batch (V3 hosts tag them
- * `kind: 'plugin'`, V4 hosts use a producer-owned kind such as `time-context`). Only a
- * `kind: 'user'` message is a prompt worth recalling on.
+ * `kind: 'plugin'`, V4 hosts use a producer-owned kind such as `time-context`). Two kinds carry a
+ * prompt worth recalling on: `user`, and `goal` (#7033).
+ *
+ * A goal round is dsh continuing a long task with no human in between: its goal-round driver
+ * (`@deepseek-ai/dsh-goal-round-driver`) appends a `kind: 'goal'` message built from a fixed
+ * template. Only accepting `user` left memory silent for the whole autonomous run. The template is
+ * the host's boilerplate, identical every round, so only its `Objective: "<objective>"` line (the
+ * user's goal, JSON-quoted) is used as the query; a round without that line yields no query.
  */
 function promptOf(messages: readonly DshUserMessage[]): string {
   return (messages || [])
-    .filter((message) => message?.source?.kind === "user")
-    .flatMap((message) => message.content || [])
-    .filter((block) => block?.type === "text" && block.text)
-    .map((block) => block.text!)
+    .flatMap((message) => {
+      const kind = message?.source?.kind;
+      if (kind !== "user" && kind !== "goal") return [];
+      const text = (message.content || [])
+        .filter((block) => block?.type === "text" && block.text)
+        .map((block) => block.text!)
+        .join("\n");
+      return kind === "goal" ? goalObjective(text) : text;
+    })
     .join("\n")
     .trim();
+}
+
+/** The objective a goal round's template carries, or "" when it has none. */
+function goalObjective(text: string): string {
+  const line = /^Objective: (.*)$/m.exec(text)?.[1];
+  if (!line) return "";
+  try {
+    const objective: unknown = JSON.parse(line);
+    return typeof objective === "string" ? objective : "";
+  } catch {
+    return line; // not JSON-quoted after all: the rest of the line is still the objective
+  }
 }
 
 /**
@@ -332,6 +357,8 @@ export function lastInjectedText(events: readonly DshSessionEvent[]): string | u
  * real Cordis events; the tests drive them with a stand-in agent and core.
  */
 export function createDshHooks(resolve: (agent: DshAgent) => Workspace | undefined) {
+  /** sessionId -> the message kinds an `inject_skipped` was already logged for. */
+  const skipped = new Map<string, Set<string>>();
   return {
     sessionStart({ agent }: { agent: DshAgent }): void {
       const workspace = resolve(agent);
@@ -356,7 +383,20 @@ export function createDshHooks(resolve: (agent: DshAgent) => Workspace | undefin
       // No new human input means a tool continuation: recall already ran for this turn, and its
       // block is already in the history the model is about to be sent.
       const prompt = promptOf(decision.messages);
-      if (!prompt) return decision;
+      if (!prompt) {
+        // A batch with messages but no prompt is the case that once went silent (#7033): a kind
+        // this adapter does not read. Say so, once per session and set of kinds, since a plugin's
+        // context message can ride along on every tool step. An empty batch is a plain
+        // continuation and stays quiet.
+        const kinds = [...new Set(decision.messages.map((m) => m?.source?.kind))].sort().join(",");
+        const seen = skipped.get(sessionId) ?? new Set<string>();
+        if (decision.messages.length && !seen.has(kinds)) {
+          seen.add(kinds);
+          skipped.set(sessionId, seen);
+          diag(HARNESS, "inject_skipped", { session: sessionId, reason: "no-user-message", kinds });
+        }
+        return decision;
+      }
       await workspace.core.onPrompt(sessionId, prompt);
       const injection = workspace.core.getInjection(sessionId);
       if (!injection) {
@@ -383,6 +423,7 @@ export function createDshHooks(resolve: (agent: DshAgent) => Workspace | undefin
 
     disposed({ agent }: { agent: DshAgent }): void {
       liveAgents.delete(agent.session.header.id);
+      skipped.delete(agent.session.header.id);
     },
   };
 }
@@ -453,6 +494,19 @@ export function toolTemplate(launchDir: string): Workspace | undefined {
     const workspace = workspaceFor(dir);
     if (workspace) return workspace;
   }
+  // `requireGitRepo` (#7452): the launch directory is a profile folder, not a repo, and nothing
+  // says any configured path is one, so the loop above finds nothing even though every session in
+  // a repo has memory. The tool schemas do not depend on the directory being a repo, so build
+  // them as if it did not matter. Not cached in `workspaces` and flagged `schemaOnly`, so it can
+  // never serve a call: each call and each tool's visibility still go through the caller's own
+  // workspace, where the requirement holds.
+  if (cfg.requireGitRepo) {
+    const host = resolveHostMemory(HARNESS, launchDir, { requireGitRepo: false });
+    if (!host.cfg.disabled) {
+      const core = new RuntimeCore(host.client, host.bankId, host.cfg, HARNESS, launchDir);
+      return { core, root: launchDir, schemaOnly: true };
+    }
+  }
   return undefined;
 }
 
@@ -487,7 +541,11 @@ function registerTools(toolCtx: DshToolContext, fallbackRoot: string): void {
         },
         async execute(args: Record<string, unknown>, exec: DshToolRunContext): Promise<string> {
           // Bind to the caller's repository, not to whichever workspace happened to load first.
-          const workspace = exec?.agent ? workspaceForAgent(exec.agent) : template;
+          const workspace = exec?.agent
+            ? workspaceForAgent(exec.agent)
+            : template.schemaOnly
+              ? undefined
+              : template;
           if (!workspace) return "Hindsight memory is disabled for this workspace.";
           const bound = specsOf(workspace).find((candidate) => candidate.name === spec.name);
           if (!bound) return `Hindsight tool ${spec.name} is unavailable.`;

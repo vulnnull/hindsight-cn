@@ -42,4 +42,16 @@ describe("dsh tool registry template (#5817)", () => {
     );
     expect(toolTemplate(profile)).toBeUndefined();
   });
+
+  it("still names the tools under requireGitRepo when no configured directory is a repo", () => {
+    // The Desktop host starts in a non-git profile folder; sessions in repos still need the tools.
+    const profile = dir("profiles/git-only");
+    writeFileSync(
+      configFile,
+      JSON.stringify({ apiUrl: "http://127.0.0.1:9", apiToken: "k", requireGitRepo: true })
+    );
+    const template = toolTemplate(profile);
+    expect(template?.schemaOnly).toBe(true);
+    expect(template?.core.toolSpecs().length).toBeGreaterThan(0);
+  });
 });

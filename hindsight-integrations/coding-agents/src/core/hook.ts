@@ -30,7 +30,7 @@ import { applyBankConfig, loadConfig, isLive } from "./config";
 import { diag, diagFilePath, readHookEvent } from "./diag";
 import { describeError, log, setLogLevel } from "./log";
 import { startBackgroundSeed } from "./seed";
-import { stripInjectedMemory } from "./transcript-util";
+import { promptQuery, stripInjectedMemory } from "./transcript-util";
 import type { ClientOpts } from "./hindsight";
 import { HindsightClient, ReflectError } from "./hindsight";
 import { brandWord } from "./brand";
@@ -56,6 +56,7 @@ import {
 import { appendJournalTurn, journalPath } from "./turn-journal";
 import { resolveRecallTags } from "./retain-stamp";
 import { notesKey, startSync } from "./live-entry";
+import { commandHeaders } from "./header-command";
 
 export interface HookEventFields {
   prompt?: string;
@@ -231,6 +232,11 @@ export interface HookOutput {
    *  SessionStart preamble from this too, so a turn can no longer be told both "no pages yet" and
    *  a list of pages in the same context (#4607). Empty also signals a bank the engine never built. */
   pages: PageRef[];
+  /** This session's turn number, from the session cache (1 on its first prompt, and again after a
+   *  compaction resets the cache). Plugin hosts gate their once-per-session preamble on it: an
+   *  in-process counter restarted at 1 with the host and re-sent the preamble into a resumed
+   *  session (#7039). */
+  turns: number;
 }
 
 /**
@@ -446,7 +452,7 @@ export async function buildHookOutput(args: {
     // Silent: the session still got memory, just not a synthesis. The notice used to say which
     // source answered and point at the diag file, but that read as an error on a turn that
     // worked; reflect_failed + reflect_fallback_* in the diag trail carry the details.
-  } else if (reflectRanThisTurn && reflectAnswer && !refreshing) {
+  } else if (cfg.showHookNotices && reflectRanThisTurn && reflectAnswer && !refreshing) {
     // A refresh (autoInjectEveryTurns) stays silent: a notice every few turns is noise, not news.
     const q = prompt.replace(/\s+/g, " ").trim();
     const excerpt = q.length > 48 ? `${q.slice(0, 48)}…` : q;
@@ -466,7 +472,7 @@ export async function buildHookOutput(args: {
     notice = `${brandWord(args.color === true)} · no memory this turn — see ${diagFilePath()}`;
   }
 
-  return { context: kept.length ? kept.join("\n\n") : undefined, notice, pages };
+  return { context: kept.length ? kept.join("\n\n") : undefined, notice, pages, turns };
 }
 
 /** Run one hook invocation: stdin event in, (maybe) an injection object on stdout. */
@@ -520,7 +526,11 @@ export async function runHook(
   cfg = resolved.cfg;
   const bankId = resolved.bankId;
   if (cfg.disabled) {
-    log.debug(spec.harness, "hook skipped: bank disabled via banks override", { bank: bankId });
+    log.debug(
+      spec.harness,
+      "hook skipped: memory off for this directory (disabled, optInOnly, requireGitRepo or a banks override)",
+      { bank: bankId }
+    );
     return;
   }
   // The live session on a session: the request goes to the session at once, so its heads-up
@@ -544,10 +554,12 @@ export async function runHook(
     apiUrl: cfg.apiUrl,
     apiToken: cfg.apiToken,
     headers: cfg.apiHeaders,
+    headersProvider: commandHeaders(cfg.apiHeadersCommand),
     bank: bankId,
     maxParallelRetains: cfg.maxParallelRetains,
     observationScopes: cfg.observationScopes,
     pageSearchLimit: cfg.pageSearchLimit,
+    pageSearchMinScores: cfg.pageSearchMinScores,
     recallOptions: cfg.recallOptions,
     recallTags: resolveRecallTags(cfg.recallTags, {
       directory: cwd,
@@ -570,7 +582,9 @@ export async function runHook(
 
   const output = await buildHookOutput({
     harness: spec.harness,
-    prompt,
+    // Searched with the user's words, not a host's banner ahead of them (#7063). The journal and the
+    // live session above keep the prompt as said: what is retained does not change.
+    prompt: promptQuery(prompt, cfg.injectQueryStrip),
     cfg,
     client,
     cacheFile,

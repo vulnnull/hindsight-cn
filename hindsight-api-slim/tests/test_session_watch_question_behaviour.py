@@ -1,54 +1,58 @@
-"""The session watcher's question (``watch.QUESTION``), answered by the real abstain-answer prompt pair.
+"""The session watcher's question (``watch.QUESTION``), answered by the real reflect agent with ``abstain``.
 
 The watcher asks reflect one question at each moment of a coding agent's work, with the moment as
 context (``watch.situation``). How the model reads that question cannot be simulated with MockLLM:
-this drives the real prompts on memories the decision model would have picked, and judges the answer.
+this runs the reflect loop on a real model over a bank of two recorded rules, and judges the answer.
 The deterministic half (which moments are checked, which answers are held back) is in
 test_session_watch.py.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
-from pydantic import ValidationError
 
 from hindsight_api import LLMConfig
-from hindsight_api.engine.reflect.agent import _abstain_answer_from
-from hindsight_api.engine.reflect.models import AbstainAnswer
-from hindsight_api.engine.reflect.prompts import build_abstain_answer_prompt, build_abstain_answer_system_prompt
+from hindsight_api.engine.reflect.agent import run_reflect_agent
 from hindsight_api.engine.sessions import watch as W
 from tests.llm_judge import assert_meets_criteria
 
 pytestmark = pytest.mark.hs_llm_core
 
 _FLAG_RULES = [
-    "- [2026-12-04] flagcore bucket(user_id, flag_name, percent): hash crc32 of user_id + ':' + flag_name "
+    "flagcore bucket(user_id, flag_name, percent): hash crc32 of user_id + ':' + flag_name "
     "(UTF-8) and enroll when bucket < percent (strict), so percent=0 enrolls nobody. Decided by the user.",
-    "- [2026-12-04] flagcore: user ids ending @corp.example are always in when, and only when, the flag name "
+    "flagcore: user ids ending @corp.example are always in when, and only when, the flag name "
     "starts with 'beta-'; this override is absolute and evaluated before the percentage. Decided by the user.",
 ]
 
 
 async def _thought(goal: str, moment: W.Moment, memory: list[str], sent: list[str] | None = None) -> str:
-    context = W.situation(goal, moment, sent or [])
-    # As the reflect agent asks it: strict schema, and once more when the reply does not fit (Gemma
-    # answers now and then with a copy of the schema).
-    for attempt in (1, 2):
-        try:
-            result = await LLMConfig.from_env().call(
-                messages=[
-                    {"role": "system", "content": build_abstain_answer_system_prompt(None, None, None)},
-                    {"role": "user", "content": build_abstain_answer_prompt(W.QUESTION, context, memory, None)},
-                ],
-                scope="reflect",
-                temperature=0.0,
-                response_format=AbstainAnswer,
-                strict_schema=True,
-            )
-            break
-        except ValidationError:
-            if attempt == 2:
-                raise
-    reply = _abstain_answer_from(result.content)
-    return reply.answer.strip() if reply.applies else ""
+    """The watcher's reflect call, on a bank whose every search returns ``memory`` as observations."""
+    observations = {
+        "observations": [
+            {"id": f"obs-{i}", "text": text, "mentioned_at": "2026-12-04T10:00:00+00:00"}
+            for i, text in enumerate(memory)
+        ]
+    }
+    result = await run_reflect_agent(
+        llm_config=LLMConfig.from_env(),
+        bank_id="watch-question",
+        query=W.QUESTION,
+        context=W.situation(goal, moment, sent or []),
+        bank_profile={"name": "flagcore", "mission": ""},
+        search_mental_models_fn=AsyncMock(return_value={"mental_models": []}),
+        read_mental_models_fn=AsyncMock(return_value={"mental_models": []}),
+        search_observations_fn=AsyncMock(return_value=observations),
+        recall_fn=AsyncMock(return_value={"memories": []}),
+        expand_fn=AsyncMock(return_value={"memories": []}),
+        has_mental_models=False,
+        include_recall=False,
+        budget="low",
+        max_iterations=4,
+        abstain=True,
+        reflect_id="watch-question",
+    )
+    return result.text.strip()
 
 
 @pytest.mark.asyncio

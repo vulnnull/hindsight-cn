@@ -165,9 +165,45 @@ export async function wireOpencode2Runtime(
 
   await registerCompanionSkill(ctx, harness);
 
-  // Sessions THIS plugin instance owns. See the event loop below for why the write-back cannot do
-  // without it.
-  const ownSessions = new Set<string>();
+  // Sessions THIS plugin instance owns, as a verdict per session id (true = ours). See the event
+  // loop below for why the write-back cannot do without it.
+  const ownSessions = new Map<string, boolean>();
+  const asking = new Map<string, Promise<boolean>>();
+
+  /**
+   * Whether `sessionID` lives in this instance's location. The prompt hook admits the sessions it
+   * sees, but many never pass through it: every session already open when the host loads this
+   * plugin again, a child session, a turn started by a synthetic message (#7463). For those the host
+   * is asked once, comparing the session's location with ours, and the verdict is remembered either
+   * way. A host that cannot answer fails closed and is asked again at the next event.
+   */
+  const admit = (sessionID: string): Promise<boolean> => {
+    const pending = asking.get(sessionID);
+    if (pending) return pending;
+    // A host too old to describe a session can only be trusted for what its prompt hook saw.
+    if (typeof ctx.session.get !== "function") return Promise.resolve(false);
+    const p = (async () => {
+      try {
+        const info = (await ctx.session.get({ sessionID })) as {
+          location?: { directory?: string; workspaceID?: string };
+        };
+        const ours =
+          !!ctx.location?.directory &&
+          info?.location?.directory === ctx.location.directory &&
+          info.location.workspaceID === ctx.location.workspaceID;
+        ownSessions.set(sessionID, ours);
+        if (!ours) diag(harness, "session_ignored", { session: sessionID });
+        return ours;
+      } catch (e) {
+        diag(harness, "session_admit_failed", { session: sessionID, error: describeError(e) });
+        return false;
+      } finally {
+        asking.delete(sessionID);
+      }
+    })();
+    asking.set(sessionID, p);
+    return p;
+  };
 
   // Each user turn: recall on the prompt, then add this turn's injection (recalled memories +
   // attribution/user-feedback framing, plus the pages preamble on turn 1 and the roster refresh
@@ -178,7 +214,7 @@ export async function wireOpencode2Runtime(
   // which made the system prompt change between turns and broke the provider's prefix cache
   // (#5914).
   await ctx.session.hook("prompt", async (input) => {
-    ownSessions.add(input.sessionID);
+    ownSessions.set(input.sessionID, true);
     await core.onPrompt(input.sessionID, input.prompt?.text ?? "");
     const inj = core.getInjection(input.sessionID);
     if (!inj) {
@@ -210,22 +246,32 @@ export async function wireOpencode2Runtime(
   // project A receives session.idle for a session running in project B, carrying no location to
   // tell them apart (the envelope's `location` arrives undefined; verified against
   // 0.0.0-beta-18743). Acting on those ids would fetch another project's transcript and retain it
-  // into THIS project's bank. So only sessions our own scoped prompt hook has admitted are eligible.
+  // into THIS project's bank. So only sessions that live in this instance's location are eligible:
+  // the ones our own scoped prompt hook has admitted, and any other the host places here (`admit`).
   const events = new AbortController();
+  const act = (type: string, sessionID: string) => {
+    // A compaction counts as a new session start (#6527): the next prompt delivers memory again.
+    if (type === "session.compaction.ended") {
+      core.onCompacted(sessionID);
+      return;
+    }
+    diag(harness, "idle_signal", { signal: type, session: sessionID });
+    // Deliberately NOT awaited: a retain must never stall delivery of the next event.
+    void core.onSessionIdle(sessionID);
+  };
   void (async () => {
     for await (const event of ctx.event.subscribe({ signal: events.signal })) {
       const e = event as Oc2Event;
       const sessionID = e.data?.sessionID;
-      if (!sessionID || !ownSessions.has(sessionID)) continue;
-      // A compaction counts as a new session start (#6527): the next prompt delivers memory again.
-      if (e.type === "session.compaction.ended") {
-        core.onCompacted(sessionID);
-        continue;
-      }
-      if (!e.type || !IDLE_EVENTS.has(e.type)) continue;
-      diag(harness, "idle_signal", { signal: e.type, session: sessionID });
-      // Deliberately NOT awaited: a retain must never stall delivery of the next event.
-      void core.onSessionIdle(sessionID);
+      const type = e.type;
+      if (!sessionID || !type) continue;
+      if (type !== "session.compaction.ended" && !IDLE_EVENTS.has(type)) continue;
+      const known = ownSessions.get(sessionID);
+      if (known === true) act(type, sessionID);
+      // An unknown session waits on the host off the loop, so a slow lookup never stalls the next
+      // event; events for the same session share one lookup and run in arrival order.
+      else if (known === undefined)
+        void admit(sessionID).then((ours) => ours && act(type, sessionID));
     }
     // Falling out of the loop (rather than throwing) means the host closed the stream — teardown.
     diag(harness, "idle_stream_closed", {});

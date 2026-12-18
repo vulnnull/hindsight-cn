@@ -21,6 +21,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from ...db_utils import escape_like
 from ...search.tags import (
     TagGroup,
     TagsMatch,
@@ -146,8 +147,8 @@ async def list_memory_units(
     if search_query:
         # Full-text search on text and context fields using ILIKE
         param_count += 1
-        query_conditions.append(f"(text ILIKE ${param_count} OR context ILIKE ${param_count})")
-        query_params.append(f"%{search_query}%")
+        query_conditions.append(f"(text ILIKE ${param_count} ESCAPE '!' OR context ILIKE ${param_count} ESCAPE '!')")
+        query_params.append(f"%{escape_like(search_query)}%")
 
     if consolidation_state:
         # Named apart from `state`, which the engine method used to shadow here;
@@ -477,8 +478,8 @@ async def list_entities(
     if search:
         # Substring match, same ILIKE shape entity lookup uses elsewhere. Applied
         # to the count too, so the UI pages over the filtered set.
-        params.append(f"%{search}%")
-        conditions.append(f"canonical_name ILIKE ${len(params)}")
+        params.append(f"%{escape_like(search)}%")
+        conditions.append(f"canonical_name ILIKE ${len(params)} ESCAPE '!'")
     where_clause = " AND ".join(conditions)
 
     # Get total count
@@ -685,8 +686,8 @@ async def _list_entities_tag_filtered(
     search_clause = ""
     matching_ids_sql = None
     if search:
-        params.append(f"%{search}%")
-        search_clause = f"AND canonical_name ILIKE ${len(params)}"
+        params.append(f"%{escape_like(search)}%")
+        search_clause = f"AND canonical_name ILIKE ${len(params)} ESCAPE '!'"
         # Count only the entities the name matches, not every entity in scope.
         matching_ids_sql = f"SELECT id FROM {fq_table('entities')} WHERE bank_id = $1 {search_clause}"
     # The stats are aggregated first and joined after, rather than grouping the

@@ -14,6 +14,7 @@ import {
   sessionsUnsupported,
   syncSession,
   type SessionClient,
+  THOUGHT_QUERY,
 } from "./session-sync";
 import { NOTE_CREDIT, NOTE_DISMISS, NOTE_LEAD, noteCredit, noteDismiss } from "./live";
 import type { Config } from "./config";
@@ -220,9 +221,10 @@ describe("syncSession", () => {
       [],
       ["u2a:0", "u2b:0"],
     ]);
-    // An edit ran and the tree changed: the changed files ride along.
+    // The first append carries the coding rules for the server's thoughts; an edit ran and the tree
+    // changed: the changed files ride along.
     expect(appends.map((a) => a.state)).toEqual([
-      undefined,
+      { thought_query: THOUGHT_QUERY },
       undefined,
       { files: [{ path: "units.py", added: 1, removed: 0 }] },
     ]);
@@ -243,11 +245,21 @@ describe("syncSession", () => {
     await syncSession({ ...base(s, client), files });
     // Unchanged since the last send: not sent again.
     expect(appends.map((a) => a.state)).toEqual([
-      undefined,
+      { thought_query: THOUGHT_QUERY },
       { files: [{ path: "units.py", added: 1, removed: 0 }] },
       undefined,
     ]);
     expect(files).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends no tool calls or output with sendTools: false, but still the files they changed (#7588)", async () => {
+    const s = session();
+    const { client, appends } = server();
+    appendFileSync(s.transcript, prompt("u1", "Fix units.") + edit("u2", "t1"));
+    appendFileSync(s.transcript, reply("u3", "Done."));
+    await syncSession({ ...base(s, client), sendTools: false });
+    expect(appends[0].messages.map((m) => m.id)).toEqual(["u1:0", "u3:0"]);
+    expect(appends[0].state?.files).toEqual([{ path: "units.py", added: 1, removed: 0 }]);
   });
 
   it("keeps a half-written last line for the next sync", async () => {

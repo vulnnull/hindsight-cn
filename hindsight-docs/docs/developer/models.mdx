@@ -46,7 +46,7 @@ A card without "Prompt caching" does not mean a provider has no caching. OpenAI 
 ### Model requirements
 
 - **Follows a JSON schema.** Every call, reflect's tool calls included, is a reply to a response schema (structured output); native tool calling is not used, so the model needs no tool support.
-- **At least 65,000 output tokens.** Retain asks for long structured output. For a model with a smaller output limit, lower `HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS` (for example to `32000` or `16000`). It must stay above `HINDSIGHT_API_RETAIN_CHUNK_SIZE` (default `3000`); the server checks this on startup.
+- **At least 65,000 output tokens.** Retain asks for long structured output. For a model with a smaller output limit, lower `HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS` (for example to `32000` or `16000`). It must stay above the token size of one chunk: `HINDSIGHT_API_RETAIN_CHUNK_SIZE` (default `3000` characters) divided by 4. The server checks this on startup.
 - **Thinking models share the output budget with their reasoning.** On Gemini 2.5+/3.x, GPT-5 and o-series, Grok reasoning and Claude extended thinking, the provider's output cap covers reasoning plus the visible answer, so a small cap can be used up by reasoning and leave the answer cut off. Reflect's synthesis call is uncapped by default for that reason; `HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS` sets a hard ceiling, so leave room for reasoning above your page length. A Gemini call that hits its cap logs a `truncated at max_output_tokens` warning instead of returning half an answer.
 
 The LLM is the main bottleneck for retain. See [Performance](./performance) for ways to speed it up.

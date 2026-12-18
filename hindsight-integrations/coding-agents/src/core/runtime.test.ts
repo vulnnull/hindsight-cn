@@ -102,6 +102,36 @@ describe("RuntimeCore", () => {
     expect(runtime.getInjection(id)).toContain("<hindsight_pages>");
   });
 
+  it("does not send the preamble again when the host restarts mid-session (#7039)", async () => {
+    const client = {
+      listDocumentIds: vi.fn(async () => new Set(["git:existing"])),
+      listPages: vi.fn(async () => ({ items: [] })),
+      reflect: vi.fn(async () => "a memory"),
+    } as unknown as HindsightClient;
+    const id = `session-restart-${randomUUID()}`;
+
+    const before = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    await before.onPrompt(id, "first prompt");
+    expect(before.getInjection(id)).toContain("<hindsight_pages>");
+
+    // A new process resumes the same session; the bank is new, so its SessionStart also hands
+    // over a reflect deferral, which must not wipe the session's turn count.
+    const after = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    forceDefer.on = true;
+    try {
+      await after.seedIfCold("/definitely-not-a-git-repository");
+    } finally {
+      forceDefer.on = false;
+    }
+    await after.onPrompt(id, "second prompt");
+    expect(after.getInjection(id) ?? "").not.toContain("<hindsight_pages>");
+
+    // A brand-new session in the restarted host still gets it.
+    const fresh = `session-restart-new-${randomUUID()}`;
+    await after.onPrompt(fresh, "first prompt");
+    expect(after.getInjection(fresh)).toContain("<hindsight_pages>");
+  });
+
   it("sends the tool guide once on turn 1: the preamble, not also the roster refresh (#5977)", async () => {
     const client = {
       listDocumentIds: vi.fn(async () => new Set(["git:existing"])),
@@ -161,6 +191,26 @@ describe("RuntimeCore", () => {
     expect(reflect).toHaveBeenCalledTimes(1);
     expect(reflect.mock.calls[0][0]).not.toContain("system-reminder");
     expect(reflect.mock.calls[0][0]).toContain("why does upload retry fail?");
+  });
+
+  it("reflects on the user's words, not a host's context lines or injectQueryStrip matches (#7063)", async () => {
+    const client = {
+      listDocumentIds: vi.fn(async () => new Set(["git:existing"])),
+      listPages: vi.fn(async () => ({ items: [] })),
+      reflect: vi.fn(async () => "a memory"),
+    } as unknown as HindsightClient;
+    const runtime = new RuntimeCore(
+      client,
+      "bank-1",
+      resolveConfig({ injectQueryStrip: ["^\\[Payload:.*$"] })
+    );
+    await runtime.onPrompt(
+      `session-7063-${randomUUID()}`,
+      '[Orca: your other chats]\n<<<\nchat:1 "x"\n>>>\n[Payload: {}]\n\nwhy does upload retry fail?'
+    );
+    const goal = vi.mocked(client.reflect).mock.calls[0][0];
+    expect(goal).not.toMatch(/Orca|Payload|chat:1/);
+    expect(goal).toContain("why does upload retry fail?");
   });
 
   it("shows the recall toast as plain text, without the terminal's color codes (#6257)", async () => {

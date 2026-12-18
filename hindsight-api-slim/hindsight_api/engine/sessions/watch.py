@@ -116,15 +116,16 @@ QUESTION = (
     "my latest step: a fact, a name, where something lives, how we did it before, what was tried and how it "
     "went, a rule we follow? Search for what my latest step needs (something I am missing, unsure about, "
     "about to try or got stuck on), not for my request in general. Never tell me what I just did, said or "
-    "asked, nor what my request already says: only what I can't see. Always say where it comes from: when, "
-    "in which work or for what, and who decided it if memory says. How something else was done is a "
+    "asked, nor what my request already says: only what I can't see. Always say where it comes from, in "
+    "words: when, in which work (a commit, a conversation, an issue) or for what, and who decided it if memory "
+    "says; never as a memory id. How something else was done is a "
     "precedent for my work, not an instruction for it: say so. If my step seems to break a rule, say so only "
     "when what I did shows it (name the command or change), quote the whole rule with its conditions, and "
     "never cite a step or line the source does not show; my own request outranks a rule's default. "
-    # Memory saw code as it was when saved: on the coding bench (2026-12-10) 2 of 3 wrong thoughts told
-    # the agent "your current file uses X" from an old commit, when the file had already changed.
-    "Memory saw the code as it was then, not as it is now: never say what a file holds now. "
-    "Tell me in at most 80 words, plainly, as a "
+    # What is specific to code ("memory saw the code as it was then", "the code is never a decision") is
+    # the coding-agents client's to add, through the session's ``thought_query`` (2026-12-17): this
+    # question serves any agent.
+    "Tell me in at most 200 words, plainly, as a "
     "teammate would, copying exact values and quotes verbatim. If memory holds nothing that helps this step, "
     "reply with nothing. I am the agent doing this work: speak to me as 'you'."
 )
@@ -165,6 +166,8 @@ class WatchState(BaseModel):
     # an old rule against the change the first request asked for.
     earlier_goals: list[str] = Field(default_factory=list)
     files: list[FileChange] = Field(default_factory=list)
+    # The client's own addition to QUESTION (``SessionState.thought_query``): the latest one it sent.
+    thought_query: str = ""
     sent: list[str] = Field(default_factory=list)
     # The memories the sent notes were built from: a note built only from these is a repeat.
     sent_memories: list[str] = Field(default_factory=list)
@@ -293,23 +296,12 @@ def read_step(state: WatchState, step: Step, seq: int = 0, at: str = "") -> list
     moment of its own; everything after it goes into the batch of work (see the module docstring).
     Returns the moments this step leaves unchecked."""
     if step.kind == "end":
-        # The turn is over, so the assistant's last words describe work it has finished ("All tests
-        # pass. I changed..."): there is nothing left for a note to change before the next turn, and
-        # the sde-bench measurements showed these closing checks to be most of a session's wasted
-        # ones (13 of 77 reflects). The work not checked by then is dropped with it.
+        # A batch still filling is dropped: it holds too little work to check. A moment already
+        # waiting for its check keeps its place, and its thought goes out with the next turn. It
+        # used to be dropped too (most closing checks were wasted: 13 of 77 reflects on sde-bench);
+        # once checks ran the full reflect loop, 9 of 38 moments of a round were lost that way,
+        # among them the work right after a request whose heads-up the agent never got (2026-12-17).
         state.batch, state.batch_actions, state.batch_ready = [], 0, False
-        if state.pending is not None and state.pending.trigger == "work":
-            p, state.pending = state.pending, None
-            return [
-                Passed(
-                    trigger=p.trigger,
-                    text=p.text,
-                    at=p.at,
-                    seq=p.seq,
-                    from_seq=p.from_seq,
-                    reason="the turn ended before it was checked",
-                )
-            ]
         return []
     if step.kind == "ask":
         # A system reminder or our own note rides in the user's turn too: neither is a new request.
@@ -409,6 +401,12 @@ def read_files(state: WatchState, files: list[FileChange]) -> None:
     state.files = files[:FILES_KEPT]
 
 
+def question(state: WatchState) -> str:
+    """What a check asks reflect: QUESTION, then what the client asked to add to it."""
+    extra = state.thought_query.strip()
+    return f"{QUESTION}\n\nAlso: {extra}" if extra else QUESTION
+
+
 def moment_label(trigger: str, text: str) -> str:
     """A moment in short, as the session's record of its checks keeps it: a request's start, or for a
     batch of work what the agent last said in it (else its newest step). The newest step alone made a
@@ -495,10 +493,20 @@ def skip_reason(state: WatchState, m: Moment) -> str | None:
 # The reflect prompt forbids memory ids, yet a small model still cites them ("(REF-ID:
 # conversation:910a...)"): the agent cannot look one up, so cut it from the note.
 _REF_ID = re.compile(r"(?:\s+(?:in|from))?\s*[(\[]?\s*REF-ID:?\s*[\w:.-]+[)\]]?")
+# A memory id written out in full: reflect resolves the short handles a model cites (``o3``) back to
+# UUIDs, and in 2026-12-17's runs thoughts carried lists of a dozen of them, which the agent cannot use.
+_UUID = r"`?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`?"
+_UUIDS = re.compile(
+    rf"\s*(?:(?:Observation|Commit|Memory|memory)\s+)?{_UUID}(?:\s*,\s*(?:(?:Observation|Commit|Memory|memory)\s+)?{_UUID})*"
+)
+# What an id list leaves behind: "()", "( , )", "(mentioned in , )".
+_EMPTY_PARENS = re.compile(r"\s*\((?:\s*(?:mentioned in|in|see|from)?\s*[,;]?\s*)*\)")
 
 
 def strip_refs(text: str) -> str:
-    return _REF_ID.sub("", text).strip()
+    text = _UUIDS.sub("", _REF_ID.sub("", text))
+    text = re.sub(r",?\s*(?:mentioned in|in|see|from)\s*\)", ")", text)
+    return re.sub(r"[ \t]+([,.;:])", r"\1", _EMPTY_PARENS.sub("", text)).strip()
 
 
 # A note that itself says there is nothing wrong. Told to reply with nothing then, the model still

@@ -91,20 +91,25 @@ async def _find_semantic_seeds(
     params.extend(updated_range_params)
 
     rows = await conn.fetch(
+        # The floor is applied to the nearest `limit` rows, not inside the ANN scan — see
+        # PostgreSQLDialect.build_semantic_arm (#7005).
         f"""
-        SELECT id, text, context, event_date, occurred_start, occurred_end,
-               mentioned_at, fact_type, document_id, chunk_id, tags, proof_count,
-               1 - (embedding <=> $1::vector) AS similarity
-        FROM {fq_table("memory_units")}
-        WHERE bank_id = $2
-          AND embedding IS NOT NULL
-          AND fact_type = $3
-          AND (1 - (embedding <=> $1::vector)) >= $4
-          {tags_clause}
-          {groups_clause}
-          {updated_range_clause}
-        ORDER BY embedding <=> $1::vector
-        LIMIT $5
+        SELECT * FROM (
+            SELECT id, text, context, event_date, occurred_start, occurred_end,
+                   mentioned_at, fact_type, document_id, chunk_id, tags, proof_count,
+                   1 - (embedding <=> $1::vector) AS similarity
+            FROM {fq_table("memory_units")}
+            WHERE bank_id = $2
+              AND embedding IS NOT NULL
+              AND fact_type = $3
+              {tags_clause}
+              {groups_clause}
+              {updated_range_clause}
+            ORDER BY embedding <=> $1::vector
+            LIMIT $5
+        ) nearest
+        WHERE similarity >= $4
+        ORDER BY similarity DESC
         """,
         *params,
     )

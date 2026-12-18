@@ -26,9 +26,9 @@ class TraceStep(BaseModel):
     """
     One step reflect took for the check: a search it ran, or a model call and what it decided.
     """ # noqa: E501
-    kind: StrictStr = Field(description="search, or the model call's scope (e.g. decision_pick, final).")
+    kind: StrictStr = Field(description="search, or the model call's scope (e.g. round_query, final).")
     ms: StrictInt
-    detail: Optional[StrictStr] = Field(default='', description="The search's query and how many memories it found, or the decision.")
+    detail: Optional[StrictStr] = Field(default='', description="For a search: its query and how many memories it found.")
     __properties: ClassVar[List[str]] = ["kind", "ms", "detail"]
 
     model_config = ConfigDict(

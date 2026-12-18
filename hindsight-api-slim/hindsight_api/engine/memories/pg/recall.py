@@ -20,6 +20,7 @@ from ...search.retrieval import tokenize_query
 from ...search.tags import TagGroup, TagsMatch, build_tag_groups_where_clause, build_tags_where_clause_simple
 from ...search.types import RetrievalResult
 from ...sql import create_sql_dialect
+from ...sql.postgresql import memory_units_text_search_index, pgroonga_query_expr
 from ...stored_dates import finite_utc
 from ..base import GRAPH_SEED_LIMIT, SemanticBm25Result
 
@@ -186,7 +187,8 @@ async def retrieve_semantic_bm25_combined_sql(
         text_ext = config.text_search_extension
         # Shared with page search (search_pages) so the two BM25
         # paths cannot drift apart on query shape again — see build_bm25_query_text.
-        bm25_text_param: str = await build_bm25_query_text(
+        # None when pgroonga finds no query term in the index: the arms then match no row.
+        bm25_text_param: str | None = await build_bm25_query_text(
             conn,
             dialect,
             tokens=tokens,
@@ -195,6 +197,19 @@ async def retrieve_semantic_bm25_combined_sql(
             language=config.text_search_extension_native_language,
             config=config,
         )
+        if text_ext == "pgroonga":
+            # The rarest of the query's terms, counted against the index once here rather than
+            # once in every fact-type arm (#7440); the arms bind the result.
+            bm25_text_param = await conn.fetchval(
+                "SELECT "
+                + pgroonga_query_expr(
+                    "$1",
+                    memory_units_text_search_index(table),
+                    config.bm25_max_query_terms,
+                    config.text_search_extension_pgroonga_max_query_matches,
+                ),
+                bm25_text_param,
+            )
         for i, ft in enumerate(fact_types):
             arms.append(
                 dialect.build_bm25_arm(
@@ -504,6 +519,7 @@ async def retrieve_temporal_combined_sql(
     table = fq_table("memory_units")
     arms = [
         f"""(
+        SELECT * FROM (
         SELECT {pool_cols}, 1 - (embedding <=> $1::vector) AS similarity
         FROM {table}
         WHERE bank_id = $2
@@ -519,12 +535,13 @@ async def retrieve_temporal_combined_sql(
               OR
               (occurred_end IS NOT NULL AND occurred_end BETWEEN $3 AND $4)
           )
-          AND (1 - (embedding <=> $1::vector)) >= $5
           {tags_clause}
           {groups_clause}
           {updated_range_clause}
         ORDER BY embedding <=> $1::vector
         LIMIT {_TEMPORAL_POOL_SIZE}
+        ) temporal_{ft}
+        WHERE similarity >= $5
         )"""
         for ft in fact_types
     ]

@@ -2935,7 +2935,6 @@
     "roleUser": "User",
     "roleAgent": "Agent",
     "stepKind": {
-      "decision_pick": "Decision model: picked the memories to keep",
       "decision_prune": "Decision model: dropped memories that don't fit",
       "decision_evidence_sufficiency": "Decision model: is the evidence enough?",
       "reflect": "Model call",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "Model call: rewrote the answer",
       "closing_done": "Model call: finished",
       "round_query": "Turned the moment into a search",
-      "abstain_answer": "Wrote the thought",
       "decision_rank": "Decision model: ranked the memories"
     },
     "flow": {

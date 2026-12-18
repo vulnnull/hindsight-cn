@@ -116,7 +116,7 @@ def _reflect_stub(answers: list[tuple[str, list[str]]], calls: list[dict]):
             abstained=not text,
             based_on={"observation": [MemoryFact(id=i, text="rule", fact_type="observation") for i in ids]},
             usage=TokenUsage(input_tokens=100, output_tokens=10, total_tokens=110),
-            llm_trace=[LLMCallTrace(scope="decision_pick", duration_ms=5, detail="none=0.90")],
+            llm_trace=[LLMCallTrace(scope="final", duration_ms=5)],
         )
 
     return reflect_async
@@ -473,6 +473,30 @@ async def test_without_live_no_check_runs(memory, request_context, monkeypatch):
     assert calls == [] and r.thoughts == [] and not r.checking
 
 
+async def test_the_clients_thought_query_is_added_to_every_check_until_cleared(memory, request_context, monkeypatch):
+    """A client adds to the watcher's question through the append's state; the latest one sent is kept."""
+    calls: list[dict] = []
+    monkeypatch.setattr(memory, "reflect_async", _reflect_stub([], calls))
+    bank, s = _bank(), memory.sessions
+    rule = "Report recorded decisions verbatim; what the code does now is never a decision."
+    request = {"id": "1", "role": "user", "text": "Fix the rounding in pay/rounding.py"}
+    await s.append(
+        bank,
+        "s1",
+        _req(request, {"kind": "state", "data": {"thought_query": rule}}, thoughts=True, document=False),
+        request_context=request_context,
+    )
+    await s.append(bank, "s1", _req(*_edit("1", "HALF_UP")), request_context=request_context)
+    await s.append(
+        bank,
+        "s1",
+        _req(*_edit("2", "HALF_EVEN"), {"kind": "state", "data": {"thought_query": ""}}),
+        request_context=request_context,
+    )
+
+    assert [c["query"] for c in calls] == [f"{QUESTION}\n\nAlso: {rule}", f"{QUESTION}\n\nAlso: {rule}", QUESTION]
+
+
 async def test_a_second_rewording_of_a_thought_sent_minutes_ago_is_held_back(memory, request_context, monkeypatch):
     """The agent answers at its turn's end: one reworded thought on new memories goes out as a reminder,
     the next one, before any verdict, is a repeat."""
@@ -515,7 +539,9 @@ async def test_a_note_is_delivered_until_acked_and_never_repeated(memory, reques
     )
     # The check ran during the append (synchronous backend); the note comes back on the next append.
     assert calls and calls[0]["abstain"] is True and calls[0]["query"] == QUESTION
-    assert calls[0]["fact_types"] == ["observation"] and calls[0]["exclude_mental_models"] is True
+    # A check reads every memory type (no filter), as text and dates, and no mental models.
+    assert "fact_types" not in calls[0] and calls[0]["exclude_mental_models"] is True
+    assert calls[0]["evidence_text_only"] is True
     detail = await s.get(bank, "s1", request_context=request_context)
     assert detail.outcomes == {"thought": 1} and [(n.seq, n.trigger) for n in detail.thoughts] == [(1, "request")]
     assert detail.thoughts[0].memory_ids == [m1] and detail.thoughts[0].delivered_at is None
@@ -882,6 +908,23 @@ async def test_sessions_are_bank_scoped_and_listed_newest_first(memory, request_
     assert [x.session_id for x in (await s.list(a, q="SAM", request_context=request_context)).items] == ["same"]
     assert (await s.get(a, "same", request_context=request_context)).message_count == 1
     assert (await s.get(b, "same", request_context=request_context)).message_count == 2
+
+
+async def test_session_search_treats_like_wildcards_as_text(memory, request_context):
+    """ "%", "_" and "!" in q match themselves: "%" is not every session, "_" is not any char."""
+    bank, s = _bank(), memory.sessions
+    for session_id in ("my_chat", "my!chat", "myxchat"):
+        await s.append(
+            bank, session_id, _req({"id": "1", "role": "user", "text": "hi"}), request_context=request_context
+        )
+
+    async def found(q: str) -> list[str]:
+        return sorted(x.session_id for x in (await s.list(bank, q=q, request_context=request_context)).items)
+
+    assert await found("%") == []
+    assert await found("y_c") == ["my_chat"]
+    assert await found("y!c") == ["my!chat"]
+    assert await found("chat") == ["my!chat", "my_chat", "myxchat"]
 
 
 async def test_http_routes(api_client):
@@ -1377,13 +1420,19 @@ async def test_a_note_keeps_every_step_that_made_it_and_each_check_leaves_a_shor
     # Reflect picks its own searches: none are handed to it.
     assert "Fix the half cent rounding" in trace.context
     assert [m.id for m in trace.memories] == [memory_id]
-    assert [(st.kind, st.detail) for st in trace.steps] == [("decision_pick", "none=0.90")]
+    assert [(st.kind, st.ms) for st in trace.steps] == [("final", 5)]
     # The work's check stayed silent; its record names the newest step of the batch.
     assert [(c.trigger, c.outcome, c.thought_number) for c in detail.recent_moments] == [
         ("request", "thought", sent.number),
         ("work", "silent", None),
     ]
     assert detail.recent_moments[1].moment.startswith("agent said: I changed p (2)")
+    # A sent thought keeps its trace on the thought; a silent check keeps its own on the record, so a
+    # wrong silence can be read.
+    assert detail.recent_moments[0].trace is None
+    silent = detail.recent_moments[1].trace
+    assert silent is not None and silent.question == QUESTION and silent.answer == ""
+    assert "agent said: I changed p (2)" in silent.context
 
 
 async def test_turns_are_read_by_seq_in_pages(memory, request_context, api_client):
@@ -1495,9 +1544,18 @@ def test_session_search_uses_each_backends_bm25_over_the_text_column(extension, 
     """The same BM25 clauses as the knowledge passages (one plain `text` column), native included."""
     from hindsight_api.engine.sql.postgresql import page_bm25_arm
 
-    arm = page_bm25_arm(extension, table_alias="t", text_param="$2", table="session_turns")
+    arm = page_bm25_arm(
+        extension, table_alias="t", text_param="$2", table="session_turns", pgroonga_max_query_matches=3000
+    )
     assert match in arm.match_filter and arm.order_by.endswith(order)
-    oracle = page_bm25_arm(extension, table_alias="t", text_param="$2", table="session_turns", backend_type="oracle")
+    oracle = page_bm25_arm(
+        extension,
+        table_alias="t",
+        text_param="$2",
+        table="session_turns",
+        backend_type="oracle",
+        pgroonga_max_query_matches=3000,
+    )
     assert "CONTAINS(t.text," in oracle.match_filter
 
 

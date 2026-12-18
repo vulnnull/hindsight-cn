@@ -4700,28 +4700,6 @@ class MemoriesExtension(Extension, ABC):
                 chunk_map[owner["chunk_id"]] = {**owner, "chunk_text": text}
         return chunk_map
 
-    async def expand_documents(self, *, conn, fq_table, bank_id: str, document_ids: list[str]) -> dict[str, Any]:
-        """document id -> ``id``, ``original_text``, ``retain_params`` for ``document_ids``."""
-        # One read per document: the store addresses a document by id and has no batch form here.
-        # The set is the documents behind the memories being expanded, which is bounded by the
-        # caller's own memory_ids rather than by corpus size.
-        doc_map: dict[str, Any] = {}
-        for did in document_ids:
-            record = await self.get_document_record(bank_id=bank_id, document_id=did, include_text=True)
-            if record is None:
-                continue
-            # The store has no `retain_params` column; it keeps the retain params inside the
-            # document record's metadata bag, under that key and serialised as JSON. So they are
-            # read back out of the bag rather than reconstructed — the expand tool's
-            # `_document_metadata_from_retain_params` already parses the JSON form, which is the
-            # same thing Postgres hands it from JSONB.
-            doc_map[did] = {
-                "id": did,
-                "original_text": record.get("original_text"),
-                "retain_params": (record.get("metadata") or {}).get("retain_params"),
-            }
-        return doc_map
-
     # ------------------------------------------------------------------ transfer, gauges and vector indexes
     #
     # Bank transfer (export / import), the consolidation gauges and the per-bank vector-index

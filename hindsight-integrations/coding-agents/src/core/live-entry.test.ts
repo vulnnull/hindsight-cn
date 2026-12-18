@@ -96,3 +96,55 @@ describe("retrying", () => {
     );
   });
 });
+
+describe("syncHarnessSession: retainActions (#7588)", () => {
+  /** The message roles one Stop sync sends for a prompt, a tool call and its result. */
+  async function sentRoles(cfg: { retainActions: boolean; autoInject?: string }) {
+    const { HindsightClient } = await import("./hindsight");
+    const { resolveConfig } = await import("./config");
+    const { sessionStateDir, syncHarnessSession } = await import("./live-entry");
+    const sessionId = `s-${Math.random().toString(36).slice(2)}`;
+    const bodies: { messages: { role: string }[] }[] = [];
+    vi.spyOn(HindsightClient.prototype, "appendSession").mockImplementation(async (_id, body) => {
+      bodies.push(body as (typeof bodies)[number]);
+      return { supported: true, thoughts: [] };
+    });
+    const transcript = join(root, "t.jsonl");
+    const line = (o: unknown) => `${JSON.stringify(o)}\n`;
+    writeFileSync(
+      transcript,
+      line({ type: "user", uuid: "u1", message: { content: "fix it" } }) +
+        line({
+          type: "assistant",
+          uuid: "a1",
+          message: {
+            content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }],
+          },
+        }) +
+        line({
+          type: "user",
+          uuid: "r1",
+          message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+        })
+    );
+    await syncHarnessSession(
+      "claude-code",
+      { session_id: sessionId, transcript_path: transcript, cwd: root },
+      { cfg: resolveConfig({ apiUrl: "http://localhost:8888", ...cfg } as never), bankId: "b" },
+      true
+    );
+    vi.restoreAllMocks();
+    rmSync(sessionStateDir(sessionId), { recursive: true, force: true });
+    return bodies.flatMap((b) => b.messages.map((m) => m.role));
+  }
+
+  it("sends tool calls by default, none with retainActions false, and all again for the live session", async () => {
+    expect(await sentRoles({ retainActions: true })).toEqual(["user", "assistant", "tool"]);
+    expect(await sentRoles({ retainActions: false })).toEqual(["user"]);
+    expect(await sentRoles({ retainActions: false, autoInject: "thoughts" })).toEqual([
+      "user",
+      "assistant",
+      "tool",
+    ]);
+  });
+});

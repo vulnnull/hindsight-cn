@@ -282,6 +282,15 @@ export function buildPageTools(
           // Limit comes from the client (`pageSearchLimit`), so the tool and the hook's injection
           // can never drift apart — this used to pass its own literal 3.
           const hits = await client.searchPages(args.query);
+          // Said in words, not as a bare `[]`: with `pageSearchMinScores` set, nothing left is an
+          // answer ("no page is about this"), and the agent should move on instead of retrying.
+          if (!hits.length) {
+            return ok({
+              pages: [],
+              message:
+                "No relevant page found for this query. Search with other words or read the code.",
+            });
+          }
           // No `score`. The server fuses BM25 and vector search with reciprocal rank fusion, so the
           // number is ~1/(60+rank) summed over two retrievers: a perfect top hit scores about 0.03
           // and nothing ever approaches 1. Handed that, a model reads a strong match as 3% relevant

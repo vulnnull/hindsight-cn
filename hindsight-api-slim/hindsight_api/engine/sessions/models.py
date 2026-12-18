@@ -154,6 +154,13 @@ class SessionState(BaseModel):
         "`git diff --numstat` prints them). Names and counts only, no code: a check reads which files the "
         "work touches.",
     )
+    thought_query: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="What the client wants memory to look for, added to the watcher's own question at every "
+        "check from now on (e.g. a harness's rules, or what the agent is about to do). The latest one sent is "
+        "kept; an empty string clears it.",
+    )
 
 
 class SessionAppendRequest(BaseModel):
@@ -288,9 +295,9 @@ class ThoughtFeedback(BaseModel):
 class TraceStep(BaseModel):
     """One step reflect took for the check: a search it ran, or a model call and what it decided."""
 
-    kind: str = Field(description="search, or the model call's scope (e.g. decision_pick, final).")
+    kind: str = Field(description="search, or the model call's scope (e.g. round_query, final).")
     ms: int
-    detail: str = Field(default="", description="The search's query and how many memories it found, or the decision.")
+    detail: str = Field(default="", description="For a search: its query and how many memories it found.")
 
 
 class TraceMemory(BaseModel):
@@ -360,6 +367,11 @@ class MomentRecord(BaseModel):
     )
     repeat_of: int | None = Field(default=None, description="The number of the thought a `repeat` repeated.")
     thought: str | None = Field(default=None, description="What a `repeat` would have said: it is not in `thoughts`.")
+    trace: ThoughtTrace | None = Field(
+        default=None,
+        description="For a check that sent no thought (silent, a repeat, an error): what it asked, searched and "
+        "answered. A sent thought keeps its trace with the thought.",
+    )
     steps: int | None = Field(default=None, description="How many steps the moment holds: 1 for a request.")
 
 

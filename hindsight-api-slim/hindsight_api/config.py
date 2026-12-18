@@ -1308,6 +1308,7 @@ ENV_BM25_MIN_SCORE = "HINDSIGHT_API_BM25_MIN_SCORE"
 ENV_BM25_MAX_QUERY_TERMS = "HINDSIGHT_API_BM25_MAX_QUERY_TERMS"
 ENV_BM25_SELECTIVE_TERMS = "HINDSIGHT_API_BM25_SELECTIVE_TERMS"
 ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ"
+ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES = "HINDSIGHT_API_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES"
 ENV_RECALL_MAX_CANDIDATES_PER_SOURCE = "HINDSIGHT_API_RECALL_MAX_CANDIDATES_PER_SOURCE"
 # Per-strategy recall boost. Prioritises specific retrieval arms (semantic,
 # bm25, graph, temporal) on recall via a human priority level — e.g.
@@ -1624,6 +1625,11 @@ DEFAULT_BM25_SELECTIVE_TERMS = True
 # of the bank and can push PostgreSQL off the GIN index (#6953). The rarest term
 # is always kept so the query never goes empty. 1.0 keeps every term (off).
 DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ = 1.0
+# Most rows a pgroonga keyword query's terms may match, summed over the whole table (#7440). The
+# pgroonga index spans every bank and the bank filter runs after it, so a query costs about the rows
+# its terms match table-wide; terms are kept rarest first while their matches fit, and the rarest is
+# always kept. 0 drops the budget (every term kept, up to bm25_max_query_terms).
+DEFAULT_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES = 3000
 # Per-source candidate cap applied to each retrieval arm (semantic, BM25, graph,
 # temporal) before RRF, so a single over-expanding backend cannot fill the
 # reranker's global candidate budget on its own. 0 disables the cap.
@@ -2880,6 +2886,10 @@ def validate_retain_image_chunking_config(
     _validate_retain_chunking_int(retain_max_attachments_per_chunk_name, retain_max_attachments_per_chunk)
 
 
+# Rough characters per token for English text; used to compare a char-sized chunk to a token budget.
+_CHARS_PER_TOKEN = 4
+
+
 def validate_retain_completion_token_budget(
     *,
     llm_provider: str,
@@ -2891,15 +2901,21 @@ def validate_retain_completion_token_budget(
     retain_max_completion_tokens_name: str = "retain_max_completion_tokens",
     retain_chunk_size_name: str = "retain_chunk_size",
 ) -> None:
-    """Validate that retain LLM output capacity exceeds the configured chunk size."""
-    if llm_provider == "none" or retain_max_completion_tokens > retain_chunk_size:
+    """Validate that retain LLM output capacity can hold one chunk's worth of text.
+
+    The chunk size counts characters and the completion budget counts tokens, so the
+    chunk is converted at ~4 characters per token before comparing (#7278). Comparing
+    them raw demanded 12000 output tokens for a 12000-char (~3000-token) chunk.
+    """
+    chunk_tokens = -(-retain_chunk_size // _CHARS_PER_TOKEN)
+    if llm_provider == "none" or retain_max_completion_tokens > chunk_tokens:
         return
     raise ValueError(
         f"Invalid configuration: {retain_max_completion_tokens_name} "
         f"({retain_max_completion_tokens}) must be greater than "
-        f"{retain_chunk_size_name} ({retain_chunk_size}). "
+        f"{retain_chunk_size_name} ({retain_chunk_size} chars ≈ {chunk_tokens} tokens). "
         f"\n\nYou have two options to fix this:"
-        f"\n  1. Increase {retain_max_completion_tokens_name} to a value > {retain_chunk_size}"
+        f"\n  1. Increase {retain_max_completion_tokens_name} to a value > {chunk_tokens}"
         f"\n  2. Use a model that supports at least {retain_max_completion_tokens} output tokens"
         f"\n     (current model: {retain_llm_model or llm_model}, "
         f"provider: {retain_llm_provider or llm_provider})"
@@ -4545,6 +4561,7 @@ class HindsightConfig:
     bm25_max_query_terms: int = DEFAULT_BM25_MAX_QUERY_TERMS
     bm25_selective_terms: bool = DEFAULT_BM25_SELECTIVE_TERMS
     text_search_extension_native_max_term_doc_freq: float = DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ
+    text_search_extension_pgroonga_max_query_matches: int = DEFAULT_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES
 
     # Webhook SSRF hardening (static, server-level only — deliberately NOT
     # per-bank configurable: a tenant must not be able to re-open the private
@@ -5843,6 +5860,11 @@ class HindsightConfig:
                 ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ,
                 os.getenv(ENV_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ),
                 DEFAULT_TEXT_SEARCH_EXTENSION_NATIVE_MAX_TERM_DOC_FREQ,
+            ),
+            text_search_extension_pgroonga_max_query_matches=_parse_non_negative_int(
+                ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES,
+                os.getenv(ENV_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES),
+                DEFAULT_TEXT_SEARCH_EXTENSION_PGROONGA_MAX_QUERY_MATCHES,
             ),
             recall_max_candidates_per_source=int(
                 os.getenv(ENV_RECALL_MAX_CANDIDATES_PER_SOURCE, str(DEFAULT_RECALL_MAX_CANDIDATES_PER_SOURCE))

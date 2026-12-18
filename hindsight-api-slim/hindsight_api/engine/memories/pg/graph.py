@@ -38,7 +38,7 @@ from typing import Any
 
 from ....config import get_config
 from ...db.base import DatabaseConnection
-from ...db_utils import acquire_with_retry
+from ...db_utils import acquire_with_retry, escape_like
 from ...search.tags import TagGroup, TagsMatch, build_tag_filter_clause
 from ..base import GRAPH_MAX_EDGES, EntityPrunePassResult, RelinkPassResult
 from .links import (
@@ -222,8 +222,8 @@ async def graph_units(
         conditions.append(f"(chunk_id = ${len(params)} OR (fact_type = 'observation' AND {obs}))")
 
     if search_query:
-        params.append(f"%{search_query}%")
-        conditions.append(f"(text ILIKE ${len(params)} OR context ILIKE ${len(params)})")
+        params.append(f"%{escape_like(search_query)}%")
+        conditions.append(f"(text ILIKE ${len(params)} ESCAPE '!' OR context ILIKE ${len(params)} ESCAPE '!')")
 
     if tags:
         tag_clause = build_tags_where_clause_simple(tags, len(params) + 1, match=tags_match)

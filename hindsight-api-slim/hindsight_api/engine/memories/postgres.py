@@ -1706,11 +1706,6 @@ class PostgresMemories(MemoriesExtension):
     ) -> dict[str, Any]:
         return await pg_expand.expand_chunks(conn=conn, fq_table=fq_store_table, chunk_ids=chunk_ids)
 
-    async def expand_documents(self, *, conn, fq_table, bank_id: str, document_ids: list[str]) -> dict[str, Any]:
-        return await pg_expand.expand_documents(
-            conn=conn, fq_table=fq_store_table, bank_id=bank_id, document_ids=document_ids
-        )
-
     # ------------------------------------------------------------------ transfer, gauges and vector indexes
 
     async def iter_transfer_documents(

@@ -90,7 +90,7 @@ def test_llm_provider_from_env_surfaces_invalid_configuration(monkeypatch):
     monkeypatch.setenv("HINDSIGHT_API_LLM_PROVIDER", "gemini")
     monkeypatch.setenv("HINDSIGHT_API_LLM_API_KEY", "fake-key")
     monkeypatch.setenv("HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS", "1000")
-    monkeypatch.setenv("HINDSIGHT_API_RETAIN_CHUNK_SIZE", "2000")
+    monkeypatch.setenv("HINDSIGHT_API_RETAIN_CHUNK_SIZE", "8000")  # ~2000 tokens
     clear_config_cache()
 
     with pytest.raises(ValueError, match="HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS"):

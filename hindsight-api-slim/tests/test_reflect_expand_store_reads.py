@@ -49,9 +49,7 @@ async def test_expand_returns_chunk_and_document_for_whichever_store_holds_them(
         assert memory_ids, "retain produced no memories, so the expand assertions would be vacuous"
 
         async with memory._backend.acquire() as conn:
-            result = await tool_expand(
-                conn, bank_id, memory_ids, "document", tags=None, tags_match="any", tag_groups=None
-            )
+            result = await tool_expand(conn, bank_id, memory_ids, tags=None, tags_match="any", tag_groups=None)
 
         assert result["count"] == len(memory_ids)
         for item in result["results"]:
@@ -59,15 +57,11 @@ async def test_expand_returns_chunk_and_document_for_whichever_store_holds_them(
             # not mistaken for one in the chunk/document reads below.
             assert "memory" in item, f"expand returned no memory for {item.get('memory_id')}: {item}"
             assert item["memory"]["text"]
-
-            # The document behind it. `full_text` is what makes this more than a key check: an
-            # empty record would still carry the key.
-            assert "document" in item, f"expand returned no document for {item.get('memory_id')}: {item}"
-            assert item["document"]["full_text"], "the document came back without its text"
-            assert item["document"]["metadata"] == metadata
+            # Never the whole document: a commit or a long chat would flood the prompt.
+            assert "document" not in item
 
         # At least one memory should have carried a chunk, and that chunk's text must come back —
-        # otherwise depth="chunk" is silently degraded to "memory".
+        # otherwise the chunk read is silently degraded to the memory alone.
         with_chunks = [i for i in result["results"] if i.get("chunk")]
         assert with_chunks, "no result carried a chunk, so the chunk read is not being exercised"
         assert all(i["chunk"]["text"] for i in with_chunks), "a chunk came back without its text"

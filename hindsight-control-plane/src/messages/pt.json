@@ -2935,7 +2935,6 @@
     "roleUser": "Usuário",
     "roleAgent": "Agente",
     "stepKind": {
-      "decision_pick": "Modelo de decisão: escolheu as memórias a manter",
       "decision_prune": "Modelo de decisão: descartou memórias que não se encaixam",
       "decision_evidence_sufficiency": "Modelo de decisão: a evidência basta?",
       "reflect": "Chamada ao modelo",
@@ -2944,7 +2943,6 @@
       "final_rewrite": "Chamada ao modelo: reescreveu a resposta",
       "closing_done": "Chamada ao modelo: terminou",
       "round_query": "Transformou o momento numa busca",
-      "abstain_answer": "Escreveu o pensamento",
       "decision_rank": "Modelo de decisão: ordenou as memórias"
     },
     "flow": {

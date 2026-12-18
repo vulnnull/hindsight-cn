@@ -188,7 +188,9 @@ Up to 500 messages per append. Two more fields of the append:
 
 - `state`: a snapshot of the work, said by no one: `{"files": [{"path", "added", "removed"}]}`, the
   files a coding agent changed so far with lines added and removed (as `git diff --numstat` prints
-  them). Names and counts only, never code. Never saved into memory.
+  them). Names and counts only, never code. `state.thought_query` (up to 1,000 characters) is added
+  to the question every check asks, from then on: what this client wants memory to look for. The
+  latest one sent is kept; an empty string clears it. Never saved into memory.
 - `turn_end: true`: the assistant finished its turn. Sent again with nothing new in between, it is
   the same turn end.
 

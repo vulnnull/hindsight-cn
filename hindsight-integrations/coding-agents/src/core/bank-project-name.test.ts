@@ -90,6 +90,64 @@ describe("bankProjectName", () => {
     });
   });
 
+  describe("a bank one repo reaches natively and another directory is sent to (#7058)", () => {
+    const APP = "/src/app";
+    const DEPLOY = "/src/app-deploy";
+    const probeFor = (dir: string) => {
+      mockProbe.mockReturnValue(inRepo(`${dir}/.git`));
+    };
+
+    it("gives the native repo the shared sentence when a mapPathToBank entry targets its bank", () => {
+      const cfg = { mapPathToBank: { [DEPLOY]: "coding-agent::app" } };
+      probeFor(APP);
+      expect(deriveBankId(cfg, APP)).toBe("coding-agent::app");
+      const fromApp = pagesFor(bankProjectName(cfg, APP));
+      probeFor(DEPLOY);
+      expect(deriveBankId(cfg, DEPLOY)).toBe("coding-agent::app");
+      const fromDeploy = pagesFor(bankProjectName(cfg, DEPLOY));
+      // Same text from both directories => no PATCH, no page rebuild on a switch.
+      expect(fromApp).toEqual(fromDeploy);
+      expect(bankProjectName(cfg, APP)).toBeUndefined();
+    });
+
+    it("does the same when a banks.<id>.bank rename targets its bank", () => {
+      const cfg = { banks: { "coding-agent::app-deploy": { bank: "coding-agent::app" } } };
+      probeFor(APP);
+      expect(bankProjectName(cfg, APP)).toBeUndefined();
+    });
+
+    it("follows the rename a mapPathToBank destination takes", () => {
+      const cfg = {
+        mapPathToBank: { [DEPLOY]: "deploy" },
+        banks: { deploy: { bank: "coding-agent::app" } },
+      };
+      probeFor(APP);
+      expect(bankProjectName(cfg, APP)).toBeUndefined();
+    });
+
+    it("matches the bank id the harness derives under a {harness} template", () => {
+      const cfg = {
+        bankIdTemplate: "{harness}::{gitProject}",
+        mapPathToBank: { [DEPLOY]: "codex::app" },
+      };
+      probeFor(APP);
+      expect(bankProjectName(cfg, APP, undefined, "codex")).toBeUndefined();
+      expect(bankProjectName(cfg, APP, undefined, "claude-code")).toBe("app");
+    });
+
+    it("keeps today's sentence for a bank no redirect points at", () => {
+      const cfg = {
+        mapPathToBank: { [DEPLOY]: "deploy-memory" },
+        banks: {
+          "coding-agent::other": { bank: "somewhere-else" },
+          "coding-agent::app": { bank: "coding-agent::app" }, // a no-op self rename
+        },
+      };
+      probeFor(APP);
+      expect(bankProjectName(cfg, APP)).toBe("app");
+    });
+  });
+
   it("returns undefined rather than throwing when the probe cannot name the repository", () => {
     mockProbe.mockReturnValue({ status: "failed", reason: "EAGAIN" });
     // deriveBankId refuses to guess here (#3950) because a wrong bank id is permanent; a page

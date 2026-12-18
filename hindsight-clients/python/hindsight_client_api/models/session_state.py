@@ -29,7 +29,8 @@ class SessionState(BaseModel):
     SessionState
     """ # noqa: E501
     files: Optional[Annotated[List[FileChange], Field(max_length=500)]] = None
-    __properties: ClassVar[List[str]] = ["files"]
+    thought_query: Optional[Annotated[str, Field(strict=True, max_length=1000)]] = None
+    __properties: ClassVar[List[str]] = ["files", "thought_query"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -82,6 +83,11 @@ class SessionState(BaseModel):
         if self.files is None and "files" in self.model_fields_set:
             _dict['files'] = None
 
+        # set to None if thought_query (nullable) is None
+        # and model_fields_set contains the field
+        if self.thought_query is None and "thought_query" in self.model_fields_set:
+            _dict['thought_query'] = None
+
         return _dict
 
     @classmethod
@@ -94,7 +100,8 @@ class SessionState(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "files": [FileChange.from_dict(_item) for _item in obj["files"]] if obj.get("files") is not None else None
+            "files": [FileChange.from_dict(_item) for _item in obj["files"]] if obj.get("files") is not None else None,
+            "thought_query": obj.get("thought_query")
         })
         return _obj
 

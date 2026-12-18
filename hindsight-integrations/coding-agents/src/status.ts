@@ -10,6 +10,7 @@ import { deriveBankIdOrSkip } from "./core/bank";
 import { applyBankConfig, loadConfig } from "./core/config";
 import { HindsightClient } from "./core/hindsight";
 import { syncStatus } from "./core/status";
+import { commandHeaders } from "./core/header-command";
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -35,6 +36,7 @@ const client = new HindsightClient({
   apiUrl: arg("api-url") ?? cfg.apiUrl,
   apiToken: arg("api-token") ?? cfg.apiToken,
   headers: cfg.apiHeaders,
+  headersProvider: commandHeaders(cfg.apiHeadersCommand),
   bank: FINAL_BANK!,
   maxParallelRetains: cfg.maxParallelRetains,
   observationScopes: cfg.observationScopes,

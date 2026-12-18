@@ -101,7 +101,7 @@ async def assert_retain_chunking_race_is_serialized(memory: MemoryEngine, reques
     resolved = await memory._config_resolver.resolve_full_config(bank, request_context)
     if resolved.llm_provider == "none":
         pytest.skip("the retain completion-token budget is not enforced without an LLM provider")
-    oversized_chunk = resolved.retain_max_completion_tokens + 1000
+    oversized_chunk = resolved.retain_max_completion_tokens * 4 + 1000  # chars, ~4 per token
 
     try:
         await memory.update_bank_config(

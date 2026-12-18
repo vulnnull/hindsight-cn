@@ -463,7 +463,7 @@ async def test_retain_strategy_chunk_size_must_remain_below_max_completion_token
             {
                 "retain_strategies": {
                     "bad": {
-                        "retain_chunk_size": 64000,
+                        "retain_chunk_size": 400000,
                     },
                 },
             },

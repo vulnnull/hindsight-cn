@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RateLimitedError, type HindsightClient } from "./hindsight";
 import {
   DEFAULT_RETAIN_CONTEXT,
@@ -12,6 +12,7 @@ import {
 } from "./chat";
 import { log } from "./log";
 import { PENDING_MAX_AGE_MS, memoryCursorStore, type RetainCursorStore } from "./retain-cursor";
+import { setRetainActions } from "./transcript-util";
 
 describe("renderSessionJsonl", () => {
   const turns: TransportTurn[] = [
@@ -146,6 +147,28 @@ describe("ingestChats", () => {
       chat: "s-import",
       ref_id: "chat:s-import",
     });
+  });
+
+  it("leaves action lines out of an imported chat when retainActions is false (#7588)", async () => {
+    const retain = vi.fn().mockResolvedValue(undefined);
+    setRetainActions(false);
+    try {
+      await ingestChats({ retain } as unknown as HindsightClient, [
+        {
+          id: "s",
+          turns: [
+            { role: "user", text: "fix it" },
+            { role: "action", text: "Bash rm -rf build" },
+            { role: "assistant", text: "done" },
+          ],
+        },
+      ]);
+    } finally {
+      setRetainActions(true);
+    }
+    const content = retain.mock.calls[0][0] as string;
+    expect(content).not.toContain("rm -rf");
+    expect(content).toContain("done");
   });
 
   it("dates a backfilled document from the session's own source timestamps, not the import clock", async () => {
@@ -291,6 +314,41 @@ describe("retainLiveSession — incremental write-back", () => {
       turn(4),
     ]);
     expect(second[2]).toBe("conversation:s1"); // same document id — append targets it
+  });
+
+  describe("retainActions: false (#7588)", () => {
+    const act = (i: number): TransportTurn => ({ role: "action", content: `Bash ls ${i}` });
+    afterEach(() => setRetainActions(true));
+
+    it("sends no action lines on replace or append, and skips an append of only actions", async () => {
+      setRetainActions(false);
+      const { retain, client } = stubClient();
+      const cursors = memoryCursorStore();
+      const lines = (call: unknown[]) =>
+        (call[0] as string).split("\n").map((l) => JSON.parse(l) as TransportTurn);
+
+      await write(client, [turn(0), act(1), turn(2)], cursors);
+      expect(lines(retain.mock.calls[0]).map((t) => t.content)).toEqual([
+        "REF-ID: conversation:s1",
+        "turn 0",
+        "turn 2",
+      ]);
+
+      // Only tool lines since the last write: nothing goes out, but the cursor moves past them.
+      await write(client, [turn(0), act(1), turn(2), act(3), act(4)], cursors);
+      expect(retain).toHaveBeenCalledTimes(1);
+      expect(cursors.read("s1")?.turns).toBe(5);
+
+      await write(client, [turn(0), act(1), turn(2), act(3), act(4), act(5), turn(6)], cursors);
+      expect(retain.mock.calls[1][5].updateMode).toBe("append");
+      expect(lines(retain.mock.calls[1])).toEqual([turn(6)]);
+    });
+
+    it("keeps action lines by default", async () => {
+      const { retain, client } = stubClient();
+      await write(client, [turn(0), act(1)], memoryCursorStore());
+      expect(retain.mock.calls[0][0]).toContain("Bash ls 1");
+    });
   });
 
   it("remembers a confirmed append capability, so a failed probe on a later Stop still appends (#4560)", async () => {

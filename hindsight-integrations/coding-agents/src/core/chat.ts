@@ -17,6 +17,7 @@ import {
   type RetainCursorStore,
 } from "./retain-cursor";
 import type { RetainStamp } from "./retain-stamp";
+import { sendable } from "./transcript-util";
 import type { ChatSession } from "./types";
 import { uuidV5 } from "./uuid";
 import { pool, sleep } from "./util";
@@ -85,7 +86,7 @@ export async function ingestChats(
       const baseIso = sourceTs ?? new Date(sessBase).toISOString();
       const turns = withRefId(
         `chat:${id}`,
-        (s.turns || []).map((t, j) => ({
+        sendable(s.turns || []).map((t, j) => ({
           role: t.role,
           content: t.text,
           timestamp: t.timestamp || new Date(anchorMs + (j + 1) * 60000).toISOString(),
@@ -473,7 +474,7 @@ async function writeSession(
   if (plan.mode === "replace") {
     // Only this bank's share: a session that moved here keeps its earlier turns in the bank they
     // were written to (#5812). A move with nothing new since has no share to start a document with.
-    const share = bankTurns(turns, segments, client.bank);
+    const share = sendable(bankTurns(turns, segments, client.bank));
     if (!share.length) return;
     const content = renderSessionJsonl(refId, share, startTs);
     // Nothing to buffer: replace is idempotent by construction, so a later one re-establishes the
@@ -510,15 +511,18 @@ async function writeSession(
 
   const queue = [...outbox];
   if (plan.mode === "append") {
-    const content = turns
-      .slice(plan.fromTurn)
+    const content = sendable(turns.slice(plan.fromTurn))
       .map((t) => JSON.stringify(t))
       .join("\n");
-    // Chained like a replace: the same bytes appended again after a rewind are a new operation.
-    const prev = queue.at(-1)?.operationId ?? lastOp;
-    const operationId = opId("append", prev ? `${prev}\n${content}` : content);
-    lastOp = operationId;
-    queue.push({ content, operationId, at: Date.now() });
+    // Only tool lines, with `retainActions` off: nothing to append, but the cursor below still moves
+    // past them, so they are not looked at again.
+    if (content) {
+      // Chained like a replace: the same bytes appended again after a rewind are a new operation.
+      const prev = queue.at(-1)?.operationId ?? lastOp;
+      const operationId = opId("append", prev ? `${prev}\n${content}` : content);
+      lastOp = operationId;
+      queue.push({ content, operationId, at: Date.now() });
+    }
   }
 
   // Claim the position BEFORE the request, WITH the bytes: a rejected retain — or a process the

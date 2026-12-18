@@ -150,4 +150,7 @@ async def test_recall_with_prune_and_dedup_on_a_cross_encoder_returns_the_same(
     plain = await engine.recall_async(bank_id=bank_id, query="tea", request_context=RC)
     flagged = await engine.recall_async(bank_id=bank_id, query="tea", request_context=RC, prune=True, dedup=True)
     assert plain.results
-    assert [r.id for r in flagged.results] == [r.id for r in plain.results]
+    # Same memories back. Not the same order: candidates that tie in retrieval arrive
+    # in no fixed order, and this stub scores by position (#7548). Order through the
+    # reranker is pinned by test_a_reranker_without_prune_or_dedup_ignores_them.
+    assert sorted(r.id for r in flagged.results) == sorted(r.id for r in plain.results)

@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
-from ...db_utils import acquire_with_retry
+from ...db_utils import acquire_with_retry, escape_like
 from ...search.tags import TagGroup, TagsMatch, build_tag_groups_where_clause, build_tags_where_clause
 from ...time_filter import DOCUMENT_TIME_FIELDS, build_time_clause
 from ..base import (
@@ -366,8 +366,7 @@ async def select_document_ids(
     params: list[Any] = [bank_id]
     if selector.id_prefix is not None:
         # The prefix is a literal: escape LIKE's wildcards ("!" needs no quoting in either dialect).
-        literal = selector.id_prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-        params.append(f"{literal}%")
+        params.append(f"{escape_like(selector.id_prefix)}%")
         where.append(f"id LIKE ${len(params)} ESCAPE '!'")
     tags_clause = build_tags_where_clause(selector.tags, param_offset=len(params) + 1, match=selector.tags_match)
     params.extend(tags_clause.params)
@@ -729,8 +728,7 @@ async def list_documents(
             param_count += 1
             like = f"ILIKE ${param_count} ESCAPE '!'"
             query_conditions.append(f"(id {like} OR original_text {like})")
-            literal = search_query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
-            query_params.append(f"%{literal}%")
+            query_params.append(f"%{escape_like(search_query)}%")
             match_columns = (
                 f"CASE WHEN id {like} THEN 1 ELSE 0 END AS id_matched, "
                 f"CASE WHEN original_text {like} THEN 1 ELSE 0 END AS text_matched"

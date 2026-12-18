@@ -69,6 +69,7 @@ def _config() -> SimpleNamespace:
         text_search_extension_native_language="english",
         text_search_extension_pg_search_function_schema="paradedb",
         text_search_extension_pg_search_tokenizer="",
+        text_search_extension_pgroonga_max_query_matches=3000,
         bm25_max_query_terms=16,
         bm25_selective_terms=True,
         text_search_extension_native_max_term_doc_freq=1.0,

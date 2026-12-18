@@ -443,15 +443,11 @@ the agent must hear — "nothing applies" has to be silence, not a sentence. Wit
 `abstain: true`, when memory holds nothing that answers the query the response has
 an empty `text` and `abstained: true`, instead of reflect searching on or failing.
 
-With a decision model set up for reflect, the check costs no LLM call on most
-requests: after the first search the decision model is asked the query itself,
-about the request's `context`, over the best memories found ("which of these does
-the answer depend on, or none?"). A likely "none" returns at once; otherwise one
-short LLM call answers from only the memories it picked, and may still answer
-nothing. So word the query as the question to decide ("does my change go against
-a recorded decision?") and put what it is about in `context`. Without a decision
-model, reflect runs as usual and a "nothing found" answer comes back empty.
-`based_on` (with `include.facts`) names the memory an answer came from.
+`abstain` changes nothing else: reflect searches and reasons as it always does,
+and only its final "nothing found" comes back empty. Word the query as the question
+to decide ("does my change go against a recorded decision?") and put what it is
+about in `context`. `based_on` (with `include.facts`) names the memories an answer
+came from.
 
 ### Python
 

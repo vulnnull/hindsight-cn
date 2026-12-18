@@ -234,8 +234,8 @@ def _mem(tags: list[str], document_id: str | None, chunk: bool = True) -> dict:
     }
 
 
-async def _expand(conn, mems, depth="document", **scope):
-    return await tool_expand(conn, "bank", [str(m["id"]) for m in mems], depth, **scope)
+async def _expand(conn, mems, **scope):
+    return await tool_expand(conn, "bank", [str(m["id"]) for m in mems], **scope)
 
 
 DAN = {"tags": ["user:dan", "kind:rule"], "tags_match": "any_strict", "tag_groups": None}
@@ -245,12 +245,11 @@ NONE = {"tags": None, "tags_match": "any", "tag_groups": None}
 
 @pytest.mark.asyncio
 @pytest.mark.memory_backend_incompatible
-@pytest.mark.parametrize("depth", ["chunk", "document"])
-async def test_expand_withholds_the_source_of_a_fact_shared_through_a_tag(depth):
+async def test_expand_withholds_the_source_of_a_fact_shared_through_a_tag():
     rule = _mem(["user:kate", "kind:rule"], "kate-sync")
     conn = _FakeExpandConn([rule], {"kate-sync": ["user:kate"]})
 
-    result = await _expand(conn, [rule], depth, **DAN)
+    result = await _expand(conn, [rule], **DAN)
 
     item = result["results"][0]
     assert item["memory"]["text"] == RULE, "the shared fact itself must still be returned"
@@ -269,7 +268,6 @@ async def test_expand_returns_the_source_when_the_document_passes():
     item = (await _expand(conn, [rule], **KATE))["results"][0]
 
     assert PRIVATE in item["chunk"]["text"]
-    assert PRIVATE in item["document"]["full_text"]
     assert "source_withheld" not in item
 
 
@@ -281,7 +279,7 @@ async def test_expand_without_a_filter_is_unchanged():
 
     item = (await _expand(conn, [rule], **NONE))["results"][0]
 
-    assert PRIVATE in item["document"]["full_text"]
+    assert PRIVATE in item["chunk"]["text"]
 
 
 @pytest.mark.asyncio
@@ -325,8 +323,8 @@ async def test_expand_filters_each_memory_on_its_own_document():
 
     hidden, shown = (await _expand(conn, [rule, mine], **DAN))["results"]
 
-    assert "document" not in hidden and hidden["source_withheld"]
-    assert shown["document"]["id"] == "dan-notes" and "source_withheld" not in shown
+    assert "chunk" not in hidden and hidden["source_withheld"]
+    assert shown["chunk"]["document_id"] == "dan-notes" and "source_withheld" not in shown
 
 
 @pytest.mark.asyncio
@@ -339,7 +337,7 @@ async def test_expand_honours_tag_groups():
     item = (await _expand(conn, [rule], tags=None, tags_match="any", tag_groups=groups))["results"][0]
 
     assert item["memory"]["text"] == RULE
-    assert "document" not in item and item["source_withheld"]
+    assert "chunk" not in item and item["source_withheld"]
 
 
 # ---------------------------------------------------------------------------
@@ -523,13 +521,12 @@ async def test_observation_chunks_do_not_carry_a_hidden_document(memory, shared_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("depth", ["chunk", "document"])
-async def test_expand_over_the_real_store(memory, shared_bank, request_context, depth):
+async def test_expand_over_the_real_store(memory, shared_bank, request_context):
     rule_id = await _rule_fact_id(memory, shared_bank, request_context)
 
     async with memory._backend.acquire() as conn:
-        as_dan = await tool_expand(conn, shared_bank, [rule_id], depth, tag_groups=None, **DAN_SCOPE)
-        as_kate = await tool_expand(conn, shared_bank, [rule_id], depth, tag_groups=None, **KATE_SCOPE)
+        as_dan = await tool_expand(conn, shared_bank, [rule_id], tag_groups=None, **DAN_SCOPE)
+        as_kate = await tool_expand(conn, shared_bank, [rule_id], tag_groups=None, **KATE_SCOPE)
 
     dan_item = as_dan["results"][0]
     assert "nobody deploys" in dan_item["memory"]["text"]
@@ -538,8 +535,6 @@ async def test_expand_over_the_real_store(memory, shared_bank, request_context, 
 
     kate_item = as_kate["results"][0]
     assert PRIVATE_MARK in kate_item["chunk"]["text"]
-    if depth == "document":
-        assert PRIVATE_MARK in kate_item["document"]["full_text"]
 
 
 # ---------------------------------------------------------------------------
@@ -548,7 +543,7 @@ async def test_expand_over_the_real_store(memory, shared_bank, request_context, 
 
 
 def _install_expanding_llm(memory: MemoryEngine, rule_id: str) -> list[list[dict[str, Any]]]:
-    """Drive reflect through recall → expand(rule, document) → done, recording every
+    """Drive reflect through recall → expand(rule) → done, recording every
     message list the model was shown. The prompts are what a model would read, so a
     leak anywhere in them — a recall chunk or an expand result — is a leak."""
     seen: list[list[dict[str, Any]]] = []
@@ -567,7 +562,7 @@ def _install_expanding_llm(memory: MemoryEngine, rule_id: str) -> list[list[dict
         if "recall" not in called:
             call = LLMToolCall(id="recall-1", name="recall", arguments={"query": QUERY})
         elif "expand" not in called:
-            call = LLMToolCall(id="expand-1", name="expand", arguments={"memory_ids": [rule_id], "depth": "document"})
+            call = LLMToolCall(id="expand-1", name="expand", arguments={"memory_ids": [rule_id]})
         else:
             call = LLMToolCall(
                 id="done-1", name="done", arguments={"answer": "It is a team rule.", "memory_ids": [rule_id]}
@@ -635,7 +630,7 @@ async def test_reflect_expand_quotes_the_document_to_its_writer(memory, shared_b
     )
 
     expanded = _expand_results(seen)
-    assert expanded and PRIVATE_MARK in expanded[-1]["results"][0]["document"]["full_text"]
+    assert expanded and PRIVATE_MARK in expanded[-1]["results"][0]["chunk"]["text"]
 
 
 @pytest.mark.asyncio

@@ -21,10 +21,10 @@ var _ MappedNullable = &TraceStep{}
 
 // TraceStep One step reflect took for the check: a search it ran, or a model call and what it decided.
 type TraceStep struct {
-	// search, or the model call's scope (e.g. decision_pick, final).
+	// search, or the model call's scope (e.g. round_query, final).
 	Kind string `json:"kind"`
 	Ms int32 `json:"ms"`
-	// The search's query and how many memories it found, or the decision.
+	// For a search: its query and how many memories it found.
 	Detail *string `json:"detail,omitempty"`
 }
 

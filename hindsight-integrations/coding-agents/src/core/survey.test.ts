@@ -167,7 +167,7 @@ describe("startCodebaseSurvey", () => {
     });
     const [bin, argv, options] = launched(spawn);
     expect(bin).toBe("codex");
-    expect(argv.slice(0, 3)).toEqual(["exec", "--sandbox", "read-only"]);
+    expect(argv.slice(0, 4)).toEqual(["exec", "--skip-git-repo-check", "--sandbox", "read-only"]);
     expect(argv).toContain(SURVEY_PROMPT);
     expect(argv).toContain(`mcp_servers.hindsight.command=${JSON.stringify(nodeBinary())}`);
     expect(argv).toContain(`mcp_servers.hindsight.args=[ "/x/mcp-server.js" ]`);
