@@ -541,11 +541,18 @@ function signalOnlyDispatcher(timeoutMs = CONNECT_TIMEOUT_MS): unknown {
   );
 }
 
-/** fetch followed a redirect that left the API's host: whatever answered is not Hindsight. Compared
- *  by hostname so an http -> https upgrade (port 80 -> 443) still counts as the same server. */
-function offHostRedirect(r: Response, url: string): boolean {
-  return r.redirected && new URL(r.url).hostname !== new URL(url).hostname;
-}
+/** The statuses fetch itself follows (Fetch spec "redirect status"). */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+/** Same-host redirects followed per request before giving up; fetch's own cap is 20. */
+const MAX_REDIRECTS = 5;
+/** Headers fetch removes once a redirect changes origin, and once one drops the body. */
+const CROSS_ORIGIN_DROPPED = new Set(["authorization", "proxy-authorization", "cookie"]);
+const BODY_HEADERS = new Set([
+  "content-type",
+  "content-encoding",
+  "content-language",
+  "content-location",
+]);
 
 export class HindsightClient {
   readonly apiUrl: string;
@@ -652,7 +659,11 @@ export class HindsightClient {
    * A redirect to ANOTHER host is treated the same way, then thrown if it persists. An auth proxy
    * (Cloudflare Access) answers an expired token with a 302 to its login page; fetch followed it
    * and got a 200 HTML page, which every caller read as success, so a session save was marked done
-   * and the transcript lost (#7286). Same-host redirects (http -> https) are still followed.
+   * and the transcript lost (#7286). Redirects are followed here, not by fetch: fetch drops only
+   * `Authorization` when it follows one to another host, so `apiHeaders` and the header command's
+   * output (Cloudflare Access secrets) reached it (#7675). Same-host redirects (http -> https, a
+   * moved path) are followed with fetch's method and header rules; another host is never sent a
+   * request, and neither is a plain-http downgrade of the API's own host.
    */
   private async fetchWithAuth(
     url: string,
@@ -668,18 +679,78 @@ export class HindsightClient {
     // extension; other runtimes ignore the extra field.
     const bunTimeout = init.signal && "Bun" in globalThis ? { timeout: false as const } : {};
     let fromCommands = (await this.headersProvider?.(false)) ?? {};
-    const send = () =>
-      fetch(url, {
-        ...init,
-        headers: this.headers(fromCommands),
-        ...bunTimeout,
-        ...(dispatcher ? { dispatcher } : {}),
-      } as RequestInit);
+    // Compared by hostname so an http -> https upgrade (port 80 -> 443) still counts as the same
+    // server. Set by send() when it stopped at a redirect to another host, or at an https -> http
+    // downgrade: fetch followed that one, sending `apiHeaders` in clear text.
+    const host = new URL(url).hostname;
+    let offHost: URL | undefined;
+    const send = async (): Promise<Response> => {
+      offHost = undefined;
+      let target = url;
+      let method = init.method ?? "GET";
+      let body = init.body;
+      // fetch's header rules once a hop changes origin (another port or scheme on the same
+      // hostname) or drops the body: those headers stay behind for the rest of the chain.
+      let crossOrigin = false;
+      let bodyDropped = false;
+      for (let hops = 0; ; hops++) {
+        const headers = this.headers(fromCommands);
+        for (const k of Object.keys(headers)) {
+          const name = k.toLowerCase();
+          if (
+            (crossOrigin && CROSS_ORIGIN_DROPPED.has(name)) ||
+            (bodyDropped && BODY_HEADERS.has(name))
+          )
+            delete headers[k];
+        }
+        const r = await fetch(target, {
+          ...init,
+          method,
+          body,
+          headers,
+          redirect: "manual",
+          ...bunTimeout,
+          ...(dispatcher ? { dispatcher } : {}),
+        } as RequestInit);
+        // A host whose own fetch ignores `redirect: "manual"` (DSH runs plugins on its own) has
+        // already followed it: at least still refuse another host's answer as Hindsight's (#7286).
+        if (r.redirected && new URL(r.url).hostname !== host) {
+          offHost = new URL(r.url);
+          return r;
+        }
+        const location = REDIRECT_STATUSES.has(r.status) ? r.headers.get("location") : null;
+        if (!location) return r;
+        const next = new URL(location, target);
+        const from = new URL(target);
+        if (next.hostname !== host || (from.protocol === "https:" && next.protocol !== "https:")) {
+          offHost = next;
+          return r;
+        }
+        await r.body?.cancel();
+        if (hops === MAX_REDIRECTS)
+          throw new Error(
+            `${init.method ?? "GET"} ${url.split("?")[0]} redirected more than ${MAX_REDIRECTS} times`
+          );
+        // fetch's rules: 303 turns anything but GET/HEAD into a bodiless GET, 301/302 do so for POST
+        // only, 307/308 replay the method and body as they were.
+        if (
+          r.status === 303
+            ? method !== "GET" && method !== "HEAD"
+            : r.status <= 302 && method === "POST"
+        ) {
+          method = "GET";
+          body = undefined;
+          bodyDropped = true;
+        }
+        if (next.origin !== from.origin) crossOrigin = true;
+        target = next.href;
+      }
+    };
     let r = await send();
     // 403 too, not only 401: an auth proxy rejects a stale header with 403. The cost on a real
     // permission 403 is one re-run of the header command (cached otherwise) and no retry, since
     // nothing changed.
-    if (r.status === 401 || r.status === 403 || offHostRedirect(r, url)) {
+    if (r.status === 401 || r.status === 403 || offHost) {
       const tokenChanged = this.refreshToken();
       const fresh = (await this.headersProvider?.(true)) ?? {};
       const headersChanged = JSON.stringify(fresh) !== JSON.stringify(fromCommands);
@@ -689,13 +760,19 @@ export class HindsightClient {
         r = await send();
       }
     }
-    if (offHostRedirect(r, url)) {
+    if (offHost) {
       await r.body?.cancel();
+      // Only a downgrade stops on the API's own hostname.
+      const why =
+        offHost.hostname === host
+          ? "plain http, refused so the credentials are not sent unencrypted. Use the https URL " +
+            "as apiUrl in ~/.hindsight/coding-agent.json"
+          : "most likely an auth proxy (e.g. Cloudflare Access) sending an expired or missing " +
+            "credential to its login page. Check apiHeaders / apiHeadersCommand in " +
+            "~/.hindsight/coding-agent.json";
       throw new Error(
-        `${init.method ?? "GET"} ${url.split("?")[0]} was redirected to ${new URL(r.url).origin} ` +
-          "and never reached Hindsight — most likely an auth proxy (e.g. Cloudflare Access) " +
-          "sending an expired or missing credential to its login page. Check apiHeaders / " +
-          "apiHeadersCommand in ~/.hindsight/coding-agent.json"
+        `${init.method ?? "GET"} ${url.split("?")[0]} was redirected to ${offHost.origin} ` +
+          `and never reached Hindsight — ${why}`
       );
     }
     return r;
