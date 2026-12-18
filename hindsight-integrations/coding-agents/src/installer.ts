@@ -56,7 +56,7 @@ import { importLocalHistory } from "./core/history";
 import { PRIME_AGENT_DIR_ENV, PRIME_SESSION_ID_ENV } from "./prime-agent";
 import { detectLlm, hasRustToolchain, hasUvx, type LlmChoice } from "./core/daemon";
 import { readLegacyEndpoint } from "./core/legacy";
-import { hookNode, hookNodeShell, isOurMcpEntry, nodeBinary } from "./core/util";
+import { binOnPath, hookNode, hookNodeShell, isOurMcpEntry, nodeBinary } from "./core/util";
 import { SKILL_DIRS, SKILL_NAMES, resolveSkillDirs, traecodeDotDirName } from "./core/skill-dirs";
 import { leftoversOf, replaceSkillDir } from "./core/skill-sync";
 import {
@@ -426,14 +426,8 @@ export interface HarnessInstaller {
   uninstall(ctx: InstallCtx): void | boolean;
 }
 
-function onPath(bin: string): boolean {
-  try {
-    execFileSync("which", [bin], { stdio: "pipe" });
-    return true;
-  } catch {
-    return false;
-  }
-}
+/** PATHEXT-aware, so `claude.cmd` counts on Windows — `which` does not exist there (#7547). */
+const onPath = (bin: string): boolean => binOnPath(bin) !== undefined;
 
 function runClinePlugin(args: string[]): boolean {
   try {

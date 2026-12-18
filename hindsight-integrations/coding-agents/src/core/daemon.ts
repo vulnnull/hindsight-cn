@@ -43,7 +43,7 @@ import type { Config } from "./config";
 import { USER_AGENT } from "./hindsight";
 import { diag } from "./diag";
 import { log } from "./log";
-import { nodeBinary } from "./util";
+import { binOnPath, nodeBinary } from "./util";
 
 /**
  * How long each hook is willing to block waiting for a cold daemon. Both sit well inside the
@@ -149,23 +149,10 @@ export function detectLlm(env: NodeJS.ProcessEnv = process.env): LlmChoice | und
     const key = env[probe.keyEnv]?.trim();
     if (key) return { provider: probe.provider, apiKey: key, source: probe.keyEnv };
   }
-  if (onPath("claude")) {
+  if (binOnPath("claude", { env })) {
     return { provider: "claude-code", source: "the Claude Code CLI on PATH (no API key needed)" };
   }
   return undefined;
-}
-
-function onPath(bin: string): boolean {
-  try {
-    execFileSync("which", [bin], {
-      stdio: "pipe",
-      timeout: 5_000,
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Environment handed to the daemon: the LLM choice, the idle timeout, and any HINDSIGHT_API_* the
