@@ -3,7 +3,7 @@ import { ALL_HARNESS_SETUPS } from "./e2e/harnesses";
 import {
   e2eEnabled,
   e2ePromptMarker,
-  getRetainedDocument,
+  getRetainedConversation,
   harnessCredentialStatus,
   runHarnessE2e,
   seededDecisionStatuses,
@@ -35,7 +35,7 @@ describe.runIf(e2eEnabled)("Docker harness E2E", () => {
         for (const status of injects ? seededDecisionStatuses : []) {
           expect(run.output, context).toContain(status);
         }
-        expect(JSON.stringify(await getRetainedDocument(run))).toContain(e2ePromptMarker);
+        expect(JSON.stringify(await getRetainedConversation(run))).toContain(e2ePromptMarker);
       },
       720_000
     );
