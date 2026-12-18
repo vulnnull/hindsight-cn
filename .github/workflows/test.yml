@@ -1421,6 +1421,9 @@ jobs:
     - name: Check integrations (single source of truth)
       run: node hindsight-docs/scripts/check-integrations.mjs
 
+    - name: Test scheduled blog posts
+      run: node --test hindsight-docs/scripts/scheduled-posts.test.mjs
+
     - name: Install dependencies
       run: npm ci --workspace=hindsight-docs
 

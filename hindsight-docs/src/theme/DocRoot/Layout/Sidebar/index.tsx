@@ -5,6 +5,7 @@ import type {WrapperProps} from '@docusaurus/types';
 import {internalIntegrationsSorted} from '@site/src/lib/integrations';
 import {groupIntegrations} from '@site/src/lib/integration-groups';
 import featured from '@site/src/data/featured-posts.json';
+import {useIsPublished} from '@site/src/lib/use-is-published';
 
 type Props = WrapperProps<typeof SidebarType>;
 
@@ -93,13 +94,14 @@ function postDate(href: string): string | undefined {
 
 // Pinned blog posts (src/data/featured-posts.json) go first, on every sidebar and version, so they
 // stay in view. The blog index shows the same pins; scripts/check-featured-posts.mjs guards the file.
-const featuredCategory = {
+// A pinned post that is scheduled stays out until its date (src/lib/use-is-published.ts).
+const featuredCategory = (isPublished: (href: string) => boolean) => ({
   type: 'category' as const,
   label: 'Blog',
   collapsible: false,
   collapsed: false,
   items: [
-    ...featured.posts.map((post) => ({
+    ...featured.posts.filter((post) => isPublished(post.href)).map((post) => ({
       type: 'link' as const,
       href: post.href,
       label: post.label,
@@ -112,15 +114,16 @@ const featuredCategory = {
       customProps: {iconAfter: 'lu-arrow-up-right'},
     },
   ],
-};
+});
 
-function withFeatured(sidebar: Props['sidebar']): Props['sidebar'] {
+function withFeatured(sidebar: Props['sidebar'], isPublished: (href: string) => boolean): Props['sidebar'] {
   if (!sidebar || featured.posts.length === 0) {
     return sidebar;
   }
-  return [featuredCategory, ...sidebar];
+  return [featuredCategory(isPublished), ...sidebar];
 }
 
 export default function SidebarWrapper(props: Props): ReactNode {
-  return <Sidebar {...props} sidebar={withFeatured(withIntegrations(props.sidebar))} />;
+  const isPublished = useIsPublished();
+  return <Sidebar {...props} sidebar={withFeatured(withIntegrations(props.sidebar), isPublished)} />;
 }
