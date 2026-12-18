@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, urlparse, urlunparse
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI, Timeout
 
 from hindsight_api.config import get_config
+from hindsight_api.engine.azure_entra import openai_api_key
 from hindsight_api.engine.bank_attribution import apply_bank_attribution
 from hindsight_api.engine.cache_affinity import (
     CacheAffinityMode,
@@ -240,7 +241,7 @@ class OpenAIResponsesLLM(LLMInterface):
         # Manual retries (max_retries=0). Extract query params from base_url so an
         # Azure-style ``?api-version=`` is forwarded as a default query param.
         client_kwargs: dict[str, Any] = {
-            "api_key": self.api_key,
+            "api_key": openai_api_key(self.api_key),
             "max_retries": 0,
             "default_headers": with_openai_compatible_user_agent(self.default_headers),
         }

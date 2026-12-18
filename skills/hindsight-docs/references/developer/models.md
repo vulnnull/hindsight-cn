@@ -1114,6 +1114,27 @@ export HINDSIGHT_API_LLM_BASE_URL=https://<resource>.openai.azure.com/openai/dep
   `auto` to `none` for Azure hosts. If your deployment serves an OpenAI model,
   set it explicitly to `openai_prompt_cache_key`.
 
+**Sign in with Microsoft Entra ID instead of a key.** For a resource with key
+access disabled, set the key to `azure-entra`. Hindsight then fetches an Entra
+token for every request and refreshes it before it expires. It works for the LLM,
+for `openai` embeddings, for the `cohere` reranker on a Foundry base URL and for
+markitdown's image OCR (`HINDSIGHT_API_FILE_PARSER_MARKITDOWN_OCR_API_KEY`):
+
+```bash
+export HINDSIGHT_API_LLM_API_KEY=azure-entra
+export HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY=azure-entra
+export HINDSIGHT_API_RERANKER_COHERE_API_KEY=azure-entra
+
+# The identity, e.g. a service principal with a certificate:
+export AZURE_TENANT_ID=<tenant-id>
+export AZURE_CLIENT_ID=<app-id>
+export AZURE_CLIENT_CERTIFICATE_PATH=/path/to/cert.pem   # or AZURE_CLIENT_SECRET
+```
+
+The identity comes from Azure's `DefaultAzureCredential`: the `AZURE_*` variables
+above, workload identity, managed identity, or a local `az login`. It needs the
+**Cognitive Services User** role on the resource (Owner alone can't call the models).
+
 </ProviderSetup>
 
 ### Vertex AI Setup (Google Cloud)
