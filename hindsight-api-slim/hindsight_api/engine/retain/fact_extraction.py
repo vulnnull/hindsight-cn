@@ -6,15 +6,16 @@ Uses the LLMConfig wrapper for all LLM calls.
 """
 
 import asyncio
+import dataclasses
 import json
 import logging
 import re
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
-from typing import TYPE_CHECKING, Any, Literal, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
 
 from ..llm_interface import (
     PromptCachePrefix,
@@ -36,7 +37,7 @@ from ..response_models import BATCH_TERMINAL_FAILURE_STATUSES, BatchRequest, Bat
 from ..stored_dates import bank_timezone, is_placeholder_date
 from ..structured_output import provider_json_schema, strict_json_schema
 from ..token_encoding import count_tokens, truncate_to_tokens
-from . import attachment_content
+from . import attachment_content, scan
 
 if TYPE_CHECKING:
     from ...config import HindsightConfig
@@ -1341,7 +1342,13 @@ DO NOT extract:
 ❌ Process chatter: "let me check", "one moment", "I'll look into it"
 ❌ Repeated info: if already stated, don't extract again
 
-CONSOLIDATE related statements into ONE fact when possible."""
+CONSOLIDATE related statements into ONE fact when possible. Keep a thread whole: a problem or plan, what was
+tried, what it produced, and how it was judged or turned out is ONE fact, in order, with the exact names and numbers.
+Never split a thread: an attempt without its result, or a verdict without what produced it, is useless later.
+A thread may take up to five sentences, as long as every sentence carries specific information.
+When the text gives the correct result for an attempt, put it in that same fact.
+Leave "why" as "N/A" unless the text itself says why; never write your own guess at a cause.
+A merged fact still names each speaker as the Context names them ("Paul's rule", not "User's rule")."""
 
 # Concise mode examples
 _CONCISE_EXAMPLES = """
@@ -3926,6 +3933,94 @@ def _extract_facts_chunks(
     return ExtractionResult(extracted_facts, chunks_metadata, TokenUsage())
 
 
+_ASK_ATTEMPTS = 5
+_M = TypeVar("_M", bound=BaseModel)
+
+
+@dataclass
+class _Asker:
+    """One LLM call with a typed reply for scan chunking, and the tokens it spent."""
+
+    llm_config: "AnyLLMProvider"
+    max_tokens: int
+    usage: TokenUsage
+
+    async def _call(self, prompt: str, model: type[_M], scope: str) -> _M:
+        r = await self.llm_config.call(
+            messages=[{"role": "user", "content": prompt}],
+            response_format=model,
+            scope=scope,
+            max_completion_tokens=self.max_tokens,
+        )
+        self.usage = self.usage + r.usage
+        return r.content if isinstance(r.content, model) else model.model_validate(r.content)
+
+    async def __call__(self, prompt: str, model: type[_M], scope: str) -> _M:
+        # Smaller models sometimes answer `{}` instead of the schema (seen with gemma-4 on LoCoMo; the provider's
+        # reply check raises it as a ValidationError): ask again, and let the last attempt's error fail the retain
+        # so the worker retries it (never drop a session).
+        for attempt in range(1, _ASK_ATTEMPTS):
+            try:
+                return await self._call(prompt, model, scope)
+            except ValidationError as e:
+                logger.warning("[SCAN] %s attempt %d: reply did not match %s: %s", scope, attempt, model.__name__, e)
+        return await self._call(prompt, model, scope)
+
+
+async def _extract_facts_scan(
+    contents: list[RetainContent], llm_config: "AnyLLMProvider", config: "HindsightConfig", **extract_kwargs: Any
+) -> ExtractionResult:
+    """Scan chunking, then the ordinary fact extraction: cut each conversation into whole pieces
+    (scan.piece_texts), then extract each piece as ONE chunk instead of retain_chunk_size slices. Other text passes
+    through as fixed chunking would extract it. Facts and chunks are mapped back to the content item they came from."""
+    ask = _Asker(llm_config, config.retain_max_completion_tokens, TokenUsage())
+    split = await asyncio.gather(*(scan.piece_texts(c.content, ask) for c in contents))
+    pieces: list[RetainContent] = []
+    origin: list[int] = []
+    for i, (content, texts) in enumerate(zip(contents, split)):
+        if not scan.is_conversation(content.content):
+            # Prose arrives already cut into retain_chunk_size chunks (the orchestrator keeps only conversations
+            # whole): extract it exactly as fixed chunking would, neighbour context included.
+            pieces.append(content)
+            origin.append(i)
+            continue
+        for text in texts:
+            pieces.append(
+                dataclasses.replace(
+                    content,
+                    content=text,
+                    context_before="",
+                    context_after="",
+                    document_chunk_index=None,
+                    document_chunk_count=None,
+                )
+            )
+            origin.append(i)
+    # The pieces are already cut: extract each whole.
+    whole = dataclasses.replace(
+        config,
+        retain_chunking="fixed",
+        retain_chunk_size=scan.PIECE_CHAR_CAP,
+        retain_structured_chunk_size=scan.PIECE_CHAR_CAP,
+    )
+    result = await extract_facts_from_contents(pieces, llm_config, whole, **extract_kwargs)
+    # The orchestrator stored each content item as ONE chunk (it does not chunk a conversation in this mode), so every
+    # fact points at its item's single chunk; one chunk per piece collided on the chunk key.
+    for fact in result.facts:
+        fact.content_index = origin[fact.content_index]
+        fact.chunk_index = fact.content_index
+    chunks = [
+        ChunkMetadata(
+            chunk_text=c.content,
+            fact_count=sum(1 for f in result.facts if f.content_index == i),
+            content_index=i,
+            chunk_index=i,
+        )
+        for i, c in enumerate(contents)
+    ]
+    return ExtractionResult(result.facts, chunks, result.usage + ask.usage)
+
+
 async def extract_facts_from_contents(
     contents: list[RetainContent],
     llm_config,
@@ -3967,6 +4062,17 @@ async def extract_facts_from_contents(
     # Must come before the batch-API check so no LLM queue/locks are acquired
     if config.retain_extraction_mode == "chunks":
         return _extract_facts_chunks(contents, config)
+    if scan.scan_applies(config):
+        return await _extract_facts_scan(
+            contents,
+            llm_config,
+            config,
+            pool=pool,
+            operation_id=operation_id,
+            schema=schema,
+            attachment_loader=attachment_loader,
+            vlm_config=vlm_config,
+        )
 
     # Route to batch API if enabled
     if config.retain_batch_enabled:

@@ -52,6 +52,8 @@ STEP_ANCHORS: dict[str, str] = {
     "mental_model_retraction": "You are removing *retracted information* from an existing structured document.",
     # A live session's rule writer: what an agent's verdict on a note teaches the bank (sessions/learn.py).
     "session_learn": "You keep the rules of a software project",
+    # Scan chunking's one call per conversation: where each piece of work starts (retain/scan.py).
+    "scan_split": "Split it into consecutive pieces of work.",
     "connection_probe": "Say 'ok'",
 }
 

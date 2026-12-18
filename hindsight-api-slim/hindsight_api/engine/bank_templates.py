@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from hindsight_api.config import RETAIN_EXTRACTION_MODES, get_config
+from hindsight_api.config import RETAIN_CHUNKING_MODES, RETAIN_EXTRACTION_MODES, get_config
 from hindsight_api.engine.interface import BankTemplateImportWrite
 from hindsight_api.engine.response_models import (
     DIRECTIVE_PRIORITY_MAX,
@@ -62,6 +62,9 @@ class BankTemplateConfig(BaseModel):
     retain_extraction_mode: str | None = Field(
         default=None,
         description="Fact extraction mode: 'concise' (default), 'verbose', 'custom', 'verbatim', or 'chunks'",
+    )
+    retain_chunking: str | None = Field(
+        default=None, description="How retain cuts a document before extraction (experimental): fixed or scan"
     )
     retain_custom_instructions: str | None = Field(
         default=None, description="Custom extraction prompt (when mode='custom')"
@@ -464,6 +467,8 @@ def validate_bank_template(manifest: "BankTemplateManifest") -> list[str]:
                     "bank.retain_extraction_mode: "
                     f"must be one of {RETAIN_EXTRACTION_MODES}, got '{bank.retain_extraction_mode}'"
                 )
+        if bank.retain_chunking is not None and bank.retain_chunking not in RETAIN_CHUNKING_MODES:
+            errors.append(f"bank.retain_chunking: must be one of {RETAIN_CHUNKING_MODES}, got '{bank.retain_chunking}'")
         if bank.retain_custom_instructions and bank.retain_extraction_mode != "custom":
             errors.append("bank.retain_custom_instructions: requires retain_extraction_mode='custom'")
     if manifest.mental_models:

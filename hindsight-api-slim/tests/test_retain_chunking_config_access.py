@@ -17,6 +17,7 @@ document. Direct attribute access makes a wrong config object fail loudly.
 """
 
 import dataclasses
+import json
 
 import pytest
 
@@ -47,3 +48,19 @@ def test_delta_chunking_uses_resolved_chunk_size():
 
     assert max(len(c) for c in at_12k.values()) > 3000
     assert len(at_12k) < len(at_3k)
+
+
+def test_scan_chunking_keeps_a_conversation_whole_and_chunks_prose_as_usual():
+    """A scan bank stores a conversation as one chunk (scan chunking cuts it itself); prose is still cut."""
+    turns = "\n".join(json.dumps({"role": "user", "content": "word. " * 200}) for _ in range(20))
+    scan = dataclasses.replace(_get_raw_config(), retain_chunking="scan", retain_chunk_size=1000)
+
+    assert len(_chunk_contents_for_delta(_contents(turns), scan)) == 1
+    assert len(_chunk_contents_for_delta(_contents("word. " * 5000), scan)) > 1
+    assert len(_chunk_contents_for_delta(_contents(turns), dataclasses.replace(scan, retain_chunking="fixed"))) > 1
+    # chunks mode and batch extraction never run scan's per-piece extraction: they keep fixed chunking, so what is
+    # stored matches what is extracted.
+    assert (
+        len(_chunk_contents_for_delta(_contents(turns), dataclasses.replace(scan, retain_extraction_mode="chunks"))) > 1
+    )
+    assert len(_chunk_contents_for_delta(_contents(turns), dataclasses.replace(scan, retain_batch_enabled=True))) > 1

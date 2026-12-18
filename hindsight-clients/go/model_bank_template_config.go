@@ -22,6 +22,7 @@ type BankTemplateConfig struct {
 	ReflectMission NullableString `json:"reflect_mission,omitempty"`
 	RetainMission NullableString `json:"retain_mission,omitempty"`
 	RetainExtractionMode NullableString `json:"retain_extraction_mode,omitempty"`
+	RetainChunking NullableString `json:"retain_chunking,omitempty"`
 	RetainCustomInstructions NullableString `json:"retain_custom_instructions,omitempty"`
 	RetainChunkSize NullableInt32 `json:"retain_chunk_size,omitempty"`
 	RetainStructuredChunkSize NullableInt32 `json:"retain_structured_chunk_size,omitempty"`
@@ -231,6 +232,48 @@ func (o *BankTemplateConfig) SetRetainExtractionModeNil() {
 // UnsetRetainExtractionMode ensures that no value is present for RetainExtractionMode, not even an explicit nil
 func (o *BankTemplateConfig) UnsetRetainExtractionMode() {
 	o.RetainExtractionMode.Unset()
+}
+
+// GetRetainChunking returns the RetainChunking field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *BankTemplateConfig) GetRetainChunking() string {
+	if o == nil || IsNil(o.RetainChunking.Get()) {
+		var ret string
+		return ret
+	}
+	return *o.RetainChunking.Get()
+}
+
+// GetRetainChunkingOk returns a tuple with the RetainChunking field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *BankTemplateConfig) GetRetainChunkingOk() (*string, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.RetainChunking.Get(), o.RetainChunking.IsSet()
+}
+
+// HasRetainChunking returns a boolean if a field has been set.
+func (o *BankTemplateConfig) HasRetainChunking() bool {
+	if o != nil && o.RetainChunking.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetRetainChunking gets a reference to the given NullableString and assigns it to the RetainChunking field.
+func (o *BankTemplateConfig) SetRetainChunking(v string) {
+	o.RetainChunking.Set(&v)
+}
+// SetRetainChunkingNil sets the value for RetainChunking to be an explicit nil
+func (o *BankTemplateConfig) SetRetainChunkingNil() {
+	o.RetainChunking.Set(nil)
+}
+
+// UnsetRetainChunking ensures that no value is present for RetainChunking, not even an explicit nil
+func (o *BankTemplateConfig) UnsetRetainChunking() {
+	o.RetainChunking.Unset()
 }
 
 // GetRetainCustomInstructions returns the RetainCustomInstructions field value if set, zero value otherwise (both if not set or set to explicit null).
@@ -2915,6 +2958,9 @@ func (o BankTemplateConfig) ToMap() (map[string]interface{}, error) {
 	}
 	if o.RetainExtractionMode.IsSet() {
 		toSerialize["retain_extraction_mode"] = o.RetainExtractionMode.Get()
+	}
+	if o.RetainChunking.IsSet() {
+		toSerialize["retain_chunking"] = o.RetainChunking.Get()
 	}
 	if o.RetainCustomInstructions.IsSet() {
 		toSerialize["retain_custom_instructions"] = o.RetainCustomInstructions.Get()

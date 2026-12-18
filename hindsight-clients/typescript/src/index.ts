@@ -980,6 +980,8 @@ export class HindsightClient {
       reflectMission?: string;
       retainMission?: string;
       retainExtractionMode?: string;
+      /** How retain cuts a document before extraction (experimental): 'fixed' or 'scan'. */
+      retainChunking?: string;
       retainCustomInstructions?: string;
       retainChunkSize?: number;
       retainStructuredChunkSize?: number;
@@ -1130,6 +1132,7 @@ export class HindsightClient {
     if (options.retainMission !== undefined) updates.retain_mission = options.retainMission;
     if (options.retainExtractionMode !== undefined)
       updates.retain_extraction_mode = options.retainExtractionMode;
+    if (options.retainChunking !== undefined) updates.retain_chunking = options.retainChunking;
     if (options.retainCustomInstructions !== undefined)
       updates.retain_custom_instructions = options.retainCustomInstructions;
     if (options.retainChunkSize !== undefined) updates.retain_chunk_size = options.retainChunkSize;

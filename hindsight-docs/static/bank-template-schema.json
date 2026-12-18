@@ -42,6 +42,19 @@
           "description": "Fact extraction mode: 'concise' (default), 'verbose', 'custom', 'verbatim', or 'chunks'",
           "title": "Retain Extraction Mode"
         },
+        "retain_chunking": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How retain cuts a document before extraction (experimental): fixed or scan",
+          "title": "Retain Chunking"
+        },
         "retain_custom_instructions": {
           "anyOf": [
             {

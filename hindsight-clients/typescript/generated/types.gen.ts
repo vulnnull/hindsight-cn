@@ -629,6 +629,12 @@ export type BankTemplateConfig = {
    */
   retain_extraction_mode?: string | null;
   /**
+   * Retain Chunking
+   *
+   * How retain cuts a document before extraction (experimental): fixed or scan
+   */
+  retain_chunking?: string | null;
+  /**
    * Retain Custom Instructions
    *
    * Custom extraction prompt (when mode='custom')
