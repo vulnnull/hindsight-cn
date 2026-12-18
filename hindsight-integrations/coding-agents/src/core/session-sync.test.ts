@@ -389,6 +389,30 @@ describe("syncSession", () => {
     await syncSession(base(s, client));
     expect(appends[1].messages.map((m) => m.id)).toEqual(["u3:0"]);
   });
+
+  it("does not send the history a fork or a continuation copied from another session (#7605)", async () => {
+    // A fork's first sync read its whole file, so its parent's turns were saved again under the
+    // fork's id: once per Agent SDK `forkSession` (T3 Code makes one per background compaction).
+    const turn = (uuid: string, type: string, text: string, extra: object = {}) =>
+      line({ type, uuid, sessionId: "s1", message: { role: type, content: text }, ...extra });
+    const from = { forkedFrom: { sessionId: "parent", messageUuid: "p" } };
+    const cases = [
+      // forkSession: every copied line names its parent in `forkedFrom` (older SDKs: nothing else)
+      turn("c1", "user", "old question", from) + turn("c2", "assistant", "old answer", from),
+      // `/fork`, `--fork-session`: only copied assistant lines carry the parent's requestSessionId
+      turn("c1", "user", "old question") +
+        turn("c2", "assistant", "old answer", { requestSessionId: "parent" }),
+      // a continuation under a new id: the copy keeps the old session's id
+      line({ type: "user", uuid: "c1", sessionId: "old", message: { content: "old question" } }),
+    ];
+    for (const copied of cases) {
+      const s = session();
+      const { client, appends } = server();
+      appendFileSync(s.transcript, copied + turn("n1", "user", "new question"));
+      await syncSession(base(s, client));
+      expect(appends[0].messages.map((m) => m.content)).toEqual(["new question"]);
+    }
+  });
 });
 
 describe("sessionOptions", () => {

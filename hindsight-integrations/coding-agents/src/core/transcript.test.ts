@@ -529,6 +529,31 @@ describe("readClaudeTranscript", () => {
     ]);
   });
 
+  it("drops the history the Agent SDK's forkSession copied, stamped only with forkedFrom (#7605)", () => {
+    // Shape of a real `forkSession` copy: every copied line (user ones too) under the fork's id with
+    // `forkedFrom: {sessionId: <parent>}`; older SDKs wrote no requestSessionId at all. The copy
+    // can end on a user line (forked at a prompt), which no requestSessionId check would cover.
+    const fork = "ebafc724-fork";
+    const from = { forkedFrom: { sessionId: "914df155-parent", messageUuid: "m" } };
+    const line = (type: string, content: string, extra: Record<string, unknown> = {}) =>
+      JSON.stringify({ type, sessionId: fork, message: { role: type, content }, ...extra });
+    writeFileSync(
+      file,
+      [
+        line("user", "Say ALPHA", from),
+        line("assistant", "ALPHA", from),
+        line("user", "Say BETA", from),
+        line("user", "Say GAMMA"),
+        line("assistant", "GAMMA"),
+      ].join("\n")
+    );
+
+    expect(readClaudeTranscript(file)).toEqual([
+      { role: "user", content: "Say GAMMA" },
+      { role: "assistant", content: "GAMMA" },
+    ]);
+  });
+
   it("drops the history a session continued under a new id copied from its old file (#6960)", () => {
     // Shape of the real continuation: the new file starts with a byte-for-byte copy of the old
     // one, every copied line keeping the OLD sessionId and none carrying requestSessionId; then

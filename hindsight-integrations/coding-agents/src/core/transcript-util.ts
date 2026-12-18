@@ -50,6 +50,38 @@ export function promptQuery(prompt: string, strip: readonly string[] = []): stri
   return q.trim() || prompt.trim();
 }
 
+/**
+ * A Claude Code transcript's lines without the history it copied in from another session, which is
+ * already in that session's document: saving it again stored and extracted every turn twice.
+ * Both the Stop hook's write-back and the session append read through this one rule.
+ *
+ * - A fork (`/fork`, `--fork-session`, the Agent SDK's `forkSession`) starts with a copy of its
+ *   parent's history under the fork's own sessionId. Claude Code stamps each copied assistant line
+ *   with the parent's id as `requestSessionId` (#6642); `forkSession` stamps every copied line with
+ *   `forkedFrom.sessionId`, and older SDKs wrote only that (#7605). Not every copied line is stamped
+ *   (a `/fork` copy's user lines are not), so everything up to the LAST line naming another session
+ *   is inherited. Known gap: unstamped lines a `/fork` copy ends with (a prompt the parent never
+ *   answered) still read as the fork's own; `forkSession` copies have no such gap.
+ * - A session Claude Code continues under a new id starts with a copy of the old file, its lines
+ *   keeping the OLD sessionId (#6960): a line whose sessionId is not `own` was copied in.
+ *
+ * `own` is the session being read: the file's last sessionId when not given (the write-back reads
+ * the whole file). Other harnesses' lines carry none of these fields and pass through unchanged.
+ */
+export function ownSessionLines<
+  T extends { sessionId?: unknown; requestSessionId?: unknown; forkedFrom?: unknown },
+>(lines: T[], own?: string): T[] {
+  const sid = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+  own ??= lines.reduce<string | undefined>((last, l) => sid(l.sessionId) ?? last, undefined);
+  let start = 0;
+  lines.forEach((l, i) => {
+    const self = sid(l.sessionId) ?? own;
+    const parent = (l.forkedFrom as { sessionId?: unknown } | null | undefined)?.sessionId;
+    if ([l.requestSessionId, parent].some((s) => sid(s) && s !== self)) start = i + 1;
+  });
+  return lines.slice(start).filter((l) => !sid(l.sessionId) || l.sessionId === own);
+}
+
 export function truncate(s: string, max = TOOL_TEXT_CAP): string {
   return s.length > max ? `${s.slice(0, max)}… (truncated)` : s;
 }

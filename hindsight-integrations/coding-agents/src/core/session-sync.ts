@@ -36,7 +36,7 @@ import type {
   SessionThought,
   SessionOptions,
 } from "./session-events";
-import { stripInjectedMemory } from "./transcript-util";
+import { ownSessionLines, stripInjectedMemory } from "./transcript-util";
 import { sleep } from "./util";
 import { renderNote, sourceFiles } from "./live";
 
@@ -140,7 +140,8 @@ async function lock(path: string, waitMs: number): Promise<boolean> {
 function readNew(
   transcript: string | undefined,
   state: SessionSyncState,
-  eventsOf: EventsOf
+  eventsOf: EventsOf,
+  sessionId: string
 ): { messages: SessionMessage[]; offset: number } {
   if (!transcript) return { messages: [], offset: state.offset };
   let chunk: Buffer;
@@ -168,7 +169,7 @@ function readNew(
   }
   const end = chunk.lastIndexOf(0x0a);
   if (end < 0) return { messages: [], offset: from };
-  const messages: SessionMessage[] = [];
+  const lines: { line: Record<string, unknown>; at: number }[] = [];
   let pos = from;
   for (const raw of chunk.subarray(0, end).toString("utf8").split("\n")) {
     const at = pos;
@@ -179,8 +180,23 @@ function readNew(
     } catch {
       continue;
     }
-    if (!line || typeof line !== "object") continue;
-    for (const m of eventsOf(line as Record<string, unknown>, at)) {
+    if (line && typeof line === "object") lines.push({ line: line as Record<string, unknown>, at });
+  }
+  // A fork's or a continuation's copied history is already in its parent's session: skip it, by the
+  // same rule as the Stop hook's write-back (#7605). It sits at the top of the file, so in the first read.
+  // The session's own id is the hook's, not the file's last one as in the write-back: a first read
+  // may hold only a continuation's copied lines, all under the old id. Claude Code names its
+  // transcript lines with the same session_id it hands the hook (checked on 2.1.351, forks included).
+  const own = new Set(
+    ownSessionLines(
+      lines.map((l) => l.line),
+      sessionId
+    )
+  );
+  const messages: SessionMessage[] = [];
+  for (const { line, at } of lines) {
+    if (!own.has(line)) continue;
+    for (const m of eventsOf(line, at)) {
       // The prompt hook sent this request already, under its own id; the Stop hook this reply.
       const seen =
         m.content === undefined
@@ -250,7 +266,7 @@ export async function syncSession(args: {
       if (state.bank) state.opened = false;
       state.bank = args.bankId;
     }
-    const read = readNew(args.transcriptPath, state, args.eventsOf);
+    const read = readNew(args.transcriptPath, state, args.eventsOf, args.sessionId);
     const messages = read.messages;
     // Stripped like the transcript's copy (claudeEventsOf): the host's own wrappers in a prompt
     // are not the user's words (#7262), and the hash must match that copy for it to be skipped.
