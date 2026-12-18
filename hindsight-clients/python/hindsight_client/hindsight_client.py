@@ -1732,7 +1732,6 @@ class Hindsight:
         request_obj = recall_request.RecallRequest(
             query=query,
             types=types,
-            prefer_observations=prefer_observations,
             rerank=rerank_obj,
             budget=budget,
             max_tokens=max_tokens,
@@ -1745,6 +1744,10 @@ class Hindsight:
             min_scores=min_scores_obj,
             temporal_window=temporal_window_obj,
         )
+        # Set only when given: servers 0.8.4 to 1.0.0 declare prefer_observations as a plain bool and
+        # answer 422 to null, which the model serializes for any field passed explicitly as None.
+        if prefer_observations is not None:
+            request_obj.prefer_observations = prefer_observations
 
         return await _retry_on_capacity(
             lambda: self._memory_api.recall_memories(bank_id, request_obj, _request_timeout=self._timeout),
