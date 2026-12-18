@@ -10,6 +10,10 @@ description: "Add persistent memory to oh-my-openagent (OMO) with Hindsight. Fiv
 
 Persistent memory for [oh-my-openagent](https://github.com/code-yeongyu/oh-my-openagent) (OMO) using [Hindsight](https://hindsight.ai). Five lifecycle hooks automatically recall relevant context before each prompt and retain conversations after each turn — no changes to your OMO workflow required.
 
+> **Native `omo` CLI (oh-my-openagent 5.x)?** This integration targets the OpenCode-plugin edition
+> (hooks in `~/.omo/hooks`, MCP env in `~/.config/opencode`). The native `omo` CLI does not read those
+> files: use `npx @vectorize-io/hindsight-coding-agents install omo` instead (see [Coding Agents](/sdks/integrations/coding-agents)).
+
 ## Quick Start
 
 :::tip Recommended: Hindsight Cloud

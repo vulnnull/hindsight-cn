@@ -546,23 +546,25 @@ const opencode2: HarnessInstaller = {
 };
 
 /**
- * The pi-family extension hosts: pi and, before its 0.10 Rust rewrite, its fork Prime Agent
- * (PrimeIntellect, now wired by `primeAgent` below). Both load a
- * persistent extension by absolute path from the `extensions` array of their own `settings.json`,
- * calling that file's default export at session start — they differ only in the config directory
- * (`~/.pi/agent` vs `~/.prime/agent`), the executable name, and which dist bundle reports which
- * harness. The entry path runs through the package root, which contains MARKER, so uninstall's
- * MARKER filter removes exactly what install added and leaves every other extension alone.
+ * The pi-family extension hosts: pi, oh-my-openagent's `omo` (on senpi, a pi fork) and, before
+ * its 0.10 Rust rewrite, the fork Prime Agent (PrimeIntellect, now wired by `primeAgent` below).
+ * All load a persistent extension by absolute path from the `extensions` array of their own
+ * `settings.json`, calling that file's default export at session start — they differ only in the
+ * config directory (`~/.pi/agent`, `~/.omo/agent`, `~/.prime/agent`), the executable name, and
+ * which dist bundle reports which harness. The entry path runs through the package root, which
+ * contains MARKER, so uninstall's MARKER filter removes exactly what install added and leaves every
+ * other extension alone.
  *
- * These installs are the ONLY supported route for either host, and the package deliberately carries
- * no `pi` key. Both hosts read that same `pkg.pi.extensions` when this package is installed as a
- * distributed pi package, so it can only ever name one bundle — and the host it did not name would
- * load the other's, reporting the wrong harness, taking that harness's config section and stamping
- * it on every document it retained. It used to name Prime Agent's, which is exactly how pi
- * mis-attributed before it had an entry of its own. A key that is right for at most one of two
- * hosts is worse than none, so there is none; installer.test.ts holds that line.
+ * These installs are the ONLY supported route for any of them, and the package deliberately carries
+ * no `pi` key. pi, omo's senpi and Prime Agent 0.9 all read that same `pkg.pi.extensions` when
+ * this package is installed as a distributed pi package, so it can only ever name one bundle — and
+ * a host it did not name would load another's, reporting the wrong harness, taking that harness's
+ * config section and stamping it on every document it retained. It used to name Prime Agent's,
+ * which is exactly how pi mis-attributed before it had an entry of its own. A key that is right for
+ * at most one of several hosts is worse than none, so there is none; installer.test.ts holds that
+ * line.
  *
- * The skills directory (SKILL_DIRS) is per-host rather than shared: both read `~/.agents/skills`
+ * The skills directory (SKILL_DIRS) is per-host rather than shared: each reads `~/.agents/skills`
  * too, but that is the root Codex and dsh install into, and uninstallSkill removes by a fixed
  * directory name — so putting ours there would make uninstalling one host delete the other hosts'
  * copy. Each writes its OWN skills directory instead.
@@ -571,7 +573,7 @@ function piFamilyInstaller(harness: string, configDir: string[]): HarnessInstall
   const settings = (c: InstallCtx) => join(c.home, ...configDir, "settings.json");
   return {
     name: harness,
-    // Both hosts name their executable exactly as we name the harness, so the harness id doubles
+    // Each host names its executable exactly as we name the harness, so the harness id doubles
     // as the PATH probe here — unlike, say, antigravity-cli, whose binary is `agy`.
     detect: (c) => onPath(harness) || existsSync(join(c.home, ...configDir)),
     install(c) {
@@ -601,6 +603,9 @@ function piFamilyInstaller(harness: string, configDir: string[]): HarnessInstall
 }
 
 const pi = piFamilyInstaller("pi", [".pi", "agent"]);
+// oh-my-openagent 5.x (`omo`) runs on senpi, a pi fork that loads extensions the same way but from
+// `~/.omo/agent` — so `install pi` never reached it (#5912).
+const omo = piFamilyInstaller("omo", [".omo", "agent"]);
 
 /**
  * Amp runs every `.ts` file in `~/.config/amp/plugins/` as a plugin, with Bun, and has no other
@@ -2615,6 +2620,7 @@ export const INSTALLERS: HarnessInstaller[] = [
   opencode2,
   kilo,
   pi,
+  omo,
   primeAgent,
   amp,
   claudeCode,

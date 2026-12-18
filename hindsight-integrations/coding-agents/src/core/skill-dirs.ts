@@ -50,6 +50,7 @@ export const SKILL_DIRS: Record<string, string[]> = {
   // by fixed directory name, so installing to the shared one would make `uninstall pi` take Codex's
   // and dsh's copy with it.
   pi: [".pi", "agent", "skills"],
+  omo: [".omo", "agent", "skills"],
   "prime-agent": [".prime", "agent", "skills"],
   // WorkBuddy's own user-level skills root (the @genie/agent-cli engine reads ~/.workbuddy).
   workbuddy: [".workbuddy", "skills"],

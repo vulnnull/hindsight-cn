@@ -290,6 +290,19 @@ export const piDockerSetup: HarnessDockerSetup = {
 };
 
 /**
+ * oh-my-openagent 5.x (`omo`, npm `omo-ai`) — senpi, a pi fork, so the same extension and the same
+ * `-p` one-shot. Its config dir is `~/.omo/agent`, where `auth.json` carries the credentials.
+ */
+export const omoDockerSetup: HarnessDockerSetup = {
+  name: "omo",
+  hindsightHarness: "omo",
+  credentialPath: () => authPath("OMO_E2E_AUTH_PATH", ".omo", "agent", "auth.json"),
+  credentialTarget: "/root/.omo/agent/auth.json",
+  installCommand: "hindsight-coding-agents install omo",
+  command: (prompt) => ["omo", "-p", prompt],
+};
+
+/**
  * Prime Agent 0.10+ — no extensions or hooks: wired as an MCP server plus a global AGENTS.md block
  * (see src/prime-agent.ts). `-p` runs one prompt non-interactively and prints the reply.
  * Auth is the whole `~/.prime/agent` directory (auth.json plus the kernel venv it provisions on
@@ -348,6 +361,7 @@ export const ALL_HARNESS_SETUPS: HarnessDockerSetup[] = [
   devinDockerSetup,
   clineDockerSetup,
   piDockerSetup,
+  omoDockerSetup,
   primeAgentDockerSetup,
   dshDockerSetup,
   factoryDroidDockerSetup,

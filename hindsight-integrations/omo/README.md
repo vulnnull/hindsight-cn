@@ -2,6 +2,10 @@
 
 Long-term memory for [OMO](https://github.com/code-yeongyu/oh-my-openagent) agents via [Hindsight](https://hindsight.ai/oss). Automatically recalls relevant context before each prompt and retains session learnings for future use.
 
+> **Native `omo` CLI (oh-my-openagent 5.x)?** This integration targets the OpenCode-plugin edition
+> (hooks in `~/.omo/hooks`, MCP env in `~/.config/opencode`). The native `omo` CLI does not read those
+> files: use `npx @vectorize-io/hindsight-coding-agents install omo` instead.
+
 ## Setup
 
 ### 1. Get an API key

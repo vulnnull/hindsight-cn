@@ -1950,42 +1950,42 @@ describe("opencode installer", () => {
   });
 });
 
-describe.each([{ harness: "pi", dir: [".pi", "agent"] }])(
-  "$harness installer",
-  ({ harness, dir }) => {
-    const cfgPath = (ctx: InstallCtx) => join(ctx.home, ...dir, "settings.json");
-    const entry = (ctx: InstallCtx) => join(ctx.pkgRoot, "dist", `${harness}.js`);
+describe.each([
+  { harness: "pi", dir: [".pi", "agent"] },
+  { harness: "omo", dir: [".omo", "agent"] },
+])("$harness installer", ({ harness, dir }) => {
+  const cfgPath = (ctx: InstallCtx) => join(ctx.home, ...dir, "settings.json");
+  const entry = (ctx: InstallCtx) => join(ctx.pkgRoot, "dist", `${harness}.js`);
 
-    it("install adds the built extension to the extensions array exactly once, even across reinstalls", () => {
-      const ctx = makeCtx();
-      expect(run(["install", harness], ctx)).toBe(0);
-      run(["install", harness], ctx);
-      expect(readJson(cfgPath(ctx)).extensions).toEqual([entry(ctx)]);
-    });
+  it("install adds the built extension to the extensions array exactly once, even across reinstalls", () => {
+    const ctx = makeCtx();
+    expect(run(["install", harness], ctx)).toBe(0);
+    run(["install", harness], ctx);
+    expect(readJson(cfgPath(ctx)).extensions).toEqual([entry(ctx)]);
+  });
 
-    it("preserves other extension entries", () => {
-      const ctx = makeCtx();
-      writeJsonAt(cfgPath(ctx), { extensions: ["/some/other/ext.js"] });
-      run(["install", harness], ctx);
-      expect(readJson(cfgPath(ctx)).extensions).toEqual(["/some/other/ext.js", entry(ctx)]);
-    });
+  it("preserves other extension entries", () => {
+    const ctx = makeCtx();
+    writeJsonAt(cfgPath(ctx), { extensions: ["/some/other/ext.js"] });
+    run(["install", harness], ctx);
+    expect(readJson(cfgPath(ctx)).extensions).toEqual(["/some/other/ext.js", entry(ctx)]);
+  });
 
-    it("uninstall removes our entry and deletes the extensions key when empty", () => {
-      const ctx = makeCtx();
-      run(["install", harness], ctx);
-      run(["uninstall", harness], ctx);
-      expect(readJson(cfgPath(ctx)).extensions).toBeUndefined();
-    });
+  it("uninstall removes our entry and deletes the extensions key when empty", () => {
+    const ctx = makeCtx();
+    run(["install", harness], ctx);
+    run(["uninstall", harness], ctx);
+    expect(readJson(cfgPath(ctx)).extensions).toBeUndefined();
+  });
 
-    it("uninstall keeps the extensions key when other entries remain", () => {
-      const ctx = makeCtx();
-      writeJsonAt(cfgPath(ctx), { extensions: ["/some/other/ext.js"] });
-      run(["install", harness], ctx);
-      run(["uninstall", harness], ctx);
-      expect(readJson(cfgPath(ctx)).extensions).toEqual(["/some/other/ext.js"]);
-    });
-  }
-);
+  it("uninstall keeps the extensions key when other entries remain", () => {
+    const ctx = makeCtx();
+    writeJsonAt(cfgPath(ctx), { extensions: ["/some/other/ext.js"] });
+    run(["install", harness], ctx);
+    run(["uninstall", harness], ctx);
+    expect(readJson(cfgPath(ctx)).extensions).toEqual(["/some/other/ext.js"]);
+  });
+});
 
 // Prime Agent 0.10 (Rust) loads no extensions and has no hooks: it is wired as an MCP server plus
 // a global context block, and the 0.9 extension entry is cleaned up.
@@ -2100,6 +2100,7 @@ describe("pi-family companion skill", () => {
   // fixed name, so installing there would make `uninstall pi` delete their copy too.
   const HOSTS: [string, string[]][] = [
     ["pi", [".pi", "agent", "skills"]],
+    ["omo", [".omo", "agent", "skills"]],
     ["prime-agent", [".prime", "agent", "skills"]],
   ];
 
@@ -2693,6 +2694,7 @@ describe("run() CLI behavior", () => {
       "opencode2",
       "kilo",
       "pi",
+      "omo",
       "prime-agent",
       "amp",
       "claude-code",
@@ -2745,6 +2747,7 @@ describe("MCP registrations name the calling harness", () => {
     "opencode2",
     "kilo",
     "pi",
+    "omo",
     "prime-agent",
     "amp",
     "dsh",
