@@ -110,6 +110,9 @@ const claudePrompt: HookSpec = {
 const codexPrompt: HookSpec = {
   ...claudePrompt,
   harness: "codex",
+  // Codex adds SessionStart `additionalContext` as developer context, and re-runs SessionStart
+  // with `source: "compact"` after a compaction (learn.chatgpt.com/docs/hooks).
+  sessionStartReachesModel: true,
   parse: (ev) => ({
     prompt: (ev.prompt as string | undefined) ?? (ev.user_prompt as string | undefined),
     cwd: ev.cwd as string | undefined,
@@ -120,6 +123,8 @@ const codexPrompt: HookSpec = {
 const dcodePrompt: HookSpec = {
   ...claudePrompt,
   harness: "dcode",
+  // "SessionStart ... can add context for the model" (docs.langchain.com, deepagents code hooks).
+  sessionStartReachesModel: true,
 };
 
 /**
@@ -132,6 +137,9 @@ const dcodePrompt: HookSpec = {
 const droidPrompt: HookSpec = {
   ...claudePrompt,
   harness: "factory-droid",
+  // SessionStart `additionalContext` "is added as context for the model", and SessionStart runs
+  // again after a compaction (docs.factory.com, hooks reference).
+  sessionStartReachesModel: true,
 };
 
 /**
@@ -154,6 +162,9 @@ const droidPrompt: HookSpec = {
 const qwenPrompt: HookSpec = {
   ...claudePrompt,
   harness: "qwen-code",
+  // SessionStart output "is added to the model context", and SessionStart runs again with
+  // `source: "compact"` (qwen-code docs/users/features/hooks.md).
+  sessionStartReachesModel: true,
   parse: (ev) => ({
     prompt: ev.submitted_prompt as string | undefined,
     cwd: ev.cwd as string | undefined,
@@ -191,6 +202,9 @@ const antigravityPrompt: HookSpec = {
   }),
 };
 
+// No sessionStartReachesModel: a compaction resets the turn count through preCompact without a new
+// sessionStart, so turn 1 after it would get no guide at all — and Cursor has dropped sessionStart's
+// `additional_context` from the model (forum.cursor.com/t/158452).
 const cursorPrompt: HookSpec = {
   harness: "cursor-cli",
   parse: (ev) => ({
@@ -203,6 +217,8 @@ const cursorPrompt: HookSpec = {
 
 const copilotPrompt: HookSpec = {
   harness: "copilot-cli",
+  // "Only `additionalContext` is consumed for `sessionStart`" (docs.github.com, CLI hooks reference).
+  sessionStartReachesModel: true,
   parse: (ev) => ({
     prompt: ev.prompt as string | undefined,
     cwd: ev.cwd as string | undefined,
@@ -222,6 +238,8 @@ const copilotPrompt: HookSpec = {
 const devinCwd = (): string => process.env.DEVIN_PROJECT_DIR || process.cwd();
 const devinPrompt: HookSpec = {
   harness: "devin-cli",
+  // SessionStart context: "Locally the agent has it from the first turn" (docs.devin.ai).
+  sessionStartReachesModel: true,
   requireCwd: true,
   parse: (ev) => ({
     prompt: ev.prompt as string | undefined,
@@ -272,6 +290,8 @@ const genieSessionStart = (harness: string): SessionStartHookSpec => {
 const geniePrompt = (harness: string): HookSpec => ({
   ...claudePrompt,
   harness,
+  // "SessionStart ... stdout is appended to the conversation context" (codebuddy.ai/workbuddy.ai).
+  sessionStartReachesModel: true,
   emit: (context, notice, ev) => ({
     ...(claudePrompt.emit(context, notice, ev) as object),
     suppressOutput: true,
@@ -322,7 +342,7 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
     // Claude Code paints color codes in systemMessage; hosts left without `color` get plain text,
     // since one that does not paint them shows the codes as text (#6502).
     sessionStart: { ...standardSessionStart("claude-code"), accept: notGrokHosted, color: true },
-    prompt: { ...claudePrompt, accept: notGrokHosted, color: true },
+    prompt: { ...claudePrompt, accept: notGrokHosted, color: true, sessionStartReachesModel: true },
     retain: {
       hostTimeoutSec: 60,
       harness: "claude-code",
@@ -668,6 +688,9 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
       ...claudePrompt,
       harness: "zcode",
       journalPrompt: true,
+      // SessionStart can "inject project guidelines or instructions before the first request"
+      // (zcode.z.ai/en/docs/hooks).
+      sessionStartReachesModel: true,
       parse: (ev) => ({
         prompt: (ev.prompt as string | undefined) ?? (ev.user_prompt as string | undefined),
         cwd: ev.cwd as string | undefined,
@@ -726,6 +749,9 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
       ...claudePrompt,
       harness: "traecode",
       journalPrompt: true,
+      // SessionStart `additionalContext` is context given to the model (docs.trae.cn, hook
+      // configuration reference).
+      sessionStartReachesModel: true,
       // TraeCode's UserPromptSubmit payload carries `prompt` exactly like Claude Code's.
       parse: (ev) => ({
         prompt: ev.prompt as string | undefined,

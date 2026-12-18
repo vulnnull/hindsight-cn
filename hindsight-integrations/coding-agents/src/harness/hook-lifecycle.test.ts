@@ -381,6 +381,18 @@ describe("color (#6502)", () => {
   });
 });
 
+describe("sessionStartReachesModel (#7222)", () => {
+  it("is off where the model never gets SessionStart text before turn 1, or loses it on a reset", () => {
+    // grok-build defers it to a tool hook, kimi-code and antigravity-cli emit nothing, and Cursor
+    // resets the turn count on preCompact without a new sessionStart.
+    const off = ["grok-build", "kimi-code", "antigravity-cli", "cursor-cli"];
+    for (const name of HOOK_HARNESS_NAMES) {
+      const spec = HOOK_HARNESSES[name];
+      expect(spec.prompt.sessionStartReachesModel === true, name).toBe(!off.includes(name));
+    }
+  });
+});
+
 const rec = (type: string, content = "") => JSON.stringify({ type, content });
 const ask = (text: string) => rec("USER_INPUT", `<USER_REQUEST>\n${text}\n</USER_REQUEST>`);
 

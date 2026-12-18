@@ -179,9 +179,11 @@ describe("Grok Build context delivery", () => {
       { event: "PostToolUse", entry: "grok-hook.js", timeout: 30 },
     ]);
     stdin = grokEvent("user_prompt_submit", "UserPromptSubmit", { prompt: "which parser?" });
+    // A memory to inject: Claude Code's turn 1 carries no page refresh of its own (#7222).
+    const client = vi.fn(() => ({ ...promptClient()(), reflect: async () => "REFLECT_ANSWER" }));
     const out = await captured(() =>
-      runHook(HOOK_HARNESSES["claude-code"].prompt, promptClient() as never)
+      runHook(HOOK_HARNESSES["claude-code"].prompt, client as never)
     );
-    expect(JSON.parse(out).hookSpecificOutput.additionalContext).toBeTruthy();
+    expect(JSON.parse(out).hookSpecificOutput.additionalContext).toContain("REFLECT_ANSWER");
   });
 });

@@ -42,6 +42,7 @@ import { buildRetainStamp } from "./retain-stamp";
 import { detectLegacyClaudePlugin, legacyClaudePluginWarning } from "./legacy";
 import { HindsightClient, isNoAnswerError } from "./hindsight";
 import {
+  readSessionCache,
   resetSessionCache,
   sessionCacheFile,
   sessionRootDir,
@@ -599,12 +600,21 @@ export async function runSessionStartHook(
     // user-facing message as the legacy-plugin warning — the banner is the only visible channel.
     if (mcpHint)
       out.systemMessage = out.systemMessage ? `${out.systemMessage}\n${mcpHint}` : mcpHint;
-    if (out.deferInitialReflect && sessionId) {
-      writeSessionCache(sessionCacheFile(harness, sessionId), { deferInitialReflect: true });
-    }
     if (spec.deferContextToToolHook && out.additionalContext && sessionId) {
       stashPendingContext(harness, sessionId, out.additionalContext);
       out.additionalContext = undefined;
+    }
+    // What the prompt hook reads from this start: a new bank (defer one reflect), and whether the
+    // preamble went out from here, so turn 1 need not send its tool guide again (#7222). Merged into
+    // what is there: a resumed session keeps its turn count.
+    const preambleDelivered = out.additionalContext ? true : undefined;
+    if ((out.deferInitialReflect || preambleDelivered) && sessionId) {
+      const cacheFile = sessionCacheFile(harness, sessionId);
+      writeSessionCache(cacheFile, {
+        ...readSessionCache(cacheFile),
+        ...(out.deferInitialReflect ? { deferInitialReflect: true } : {}),
+        preambleDelivered,
+      });
     }
     // The lifecycle computes one host-neutral output; the registry owns each host's wire schema.
     const payload = spec.emit(out);

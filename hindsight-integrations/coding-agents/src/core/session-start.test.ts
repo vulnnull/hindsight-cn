@@ -18,7 +18,12 @@ import { repoNameOf } from "./git";
 import { bankProjectName } from "./bank";
 import { HOOK_HARNESSES } from "../harness/hook-lifecycle";
 import type { RawConfig } from "./config";
-import { readSessionCache, sessionCacheFile, writeSessionCache } from "./session-cache";
+import {
+  readSessionCache,
+  sessionCacheFile,
+  takePendingContext,
+  writeSessionCache,
+} from "./session-cache";
 
 /** The SessionStart event `runSessionStartHook` reads from fd 0; every other read stays real. */
 let stdin = "";
@@ -624,6 +629,51 @@ describe("runSessionStartHook after a compaction", () => {
     }
     expect(existsSync(file)).toBe(false);
     expect(makeClient).not.toHaveBeenCalled();
+  });
+});
+
+/** The prompt hook skips the turn-1 tool guide only when this session's SessionStart sent it (#7222). */
+describe("runSessionStartHook preamble marker", () => {
+  let repo: string;
+  beforeEach(() => {
+    repo = mkdtempSync(join(tmpdir(), "hs-ss-7222-"));
+    execFileSync("git", ["init", "-q", repo]);
+  });
+  afterEach(() => {
+    rawConfig = undefined;
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  const run = async (harness: "claude-code" | "grok-build", sessionId: string) => {
+    rawConfig = { autoSeed: false, autoUpdate: false };
+    stdin = JSON.stringify({ cwd: repo, session_id: sessionId, sessionId });
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+      await runSessionStartHook(
+        HOOK_HARNESSES[harness].sessionStart,
+        () => ({ listPages: listPagesOk }) as never
+      );
+    } finally {
+      write.mockRestore();
+    }
+  };
+
+  it("records the delivery and keeps a resumed session's turn count", async () => {
+    const sessionId = `marker-${Date.now()}`;
+    const file = sessionCacheFile("claude-code", sessionId);
+    writeSessionCache(file, { turns: 3 });
+    await run("claude-code", sessionId);
+    expect(readSessionCache(file)).toMatchObject({ turns: 3, preambleDelivered: true });
+    rmSync(file, { force: true });
+  });
+
+  it("records nothing when the context is stashed for a tool hook (Grok)", async () => {
+    const sessionId = `marker-grok-${Date.now()}`;
+    await run("grok-build", sessionId);
+    expect(takePendingContext("grok-build", sessionId)).toContain("<hindsight_pages>");
+    expect(readSessionCache(sessionCacheFile("grok-build", sessionId)).preambleDelivered).toBe(
+      undefined
+    );
   });
 });
 

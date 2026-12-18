@@ -8,6 +8,8 @@ import { diagFilePath, readHookEvent } from "./diag";
 import { journalPath, readJournalTranscript } from "./turn-journal";
 import { ReflectError } from "./hindsight";
 import { buildReflectQuery } from "./inject";
+import { sessionCacheFile, writeSessionCache } from "./session-cache";
+import { HOOK_HARNESSES } from "../harness/hook-lifecycle";
 
 let root: string;
 let cacheFile: string;
@@ -1107,5 +1109,62 @@ describe("runHook prompt cleaning (#6488)", () => {
     const client = await run("<system-reminder>only host text</system-reminder>");
     expect(existsSync(journalPath(spec.harness, "s1"))).toBe(false);
     expect(client.reflect).not.toHaveBeenCalled();
+  });
+});
+
+describe("runHook turn-1 tool guide (#7222)", () => {
+  const SESSION = "s-7222";
+  beforeEach(() => {
+    vi.stubEnv("HINDSIGHT_AUTO_SEED", "false");
+    vi.stubEnv("HINDSIGHT_API_URL", "http://127.0.0.1:9");
+    vi.stubEnv("HINDSIGHT_BANK_ID", "hs-test-7222");
+    vi.stubEnv("HINDSIGHT_AUTO_INJECT", "recall");
+  });
+
+  /** Turn 1 of a fresh session through the host's real prompt spec; returns the injected context. */
+  async function firstTurn(harness: "claude-code" | "grok-build", preambleDelivered = true) {
+    rmSync(sessionCacheFile(harness, SESSION), { force: true });
+    // What runSessionStartHook records once it has handed the host the preamble.
+    if (preambleDelivered)
+      writeSessionCache(sessionCacheFile(harness, SESSION), { preambleDelivered });
+    vi.mocked(readHookEvent).mockReturnValue({ prompt: "why does upload retry fail?" });
+    // Grok's spec stashes the context for its tool hook; emit it directly to read it here.
+    const spec = { ...HOOK_HARNESSES[harness].prompt, accept: undefined, toolHook: undefined };
+    spec.parse = () => ({ prompt: "why does upload retry fail?", cwd: root, sessionId: SESSION });
+    spec.emit = (c: string) => ({ c });
+    const client = makeClient({ recallObservations: vi.fn(async () => ["RECALLED_MEMORY"]) });
+    let out = "";
+    const write = vi.spyOn(process.stdout, "write").mockImplementation((s) => {
+      out += String(s);
+      return true;
+    });
+    try {
+      await runHook(spec, () => client as never);
+    } finally {
+      write.mockRestore();
+      rmSync(sessionCacheFile(harness, SESSION), { force: true });
+    }
+    return (JSON.parse(out) as { c: string }).c;
+  }
+
+  it("Claude Code: the SessionStart preamble already had the guide, so turn 1 has no refresh", async () => {
+    const context = await firstTurn("claude-code");
+    expect(context).toContain("RECALLED_MEMORY");
+    expect(context).not.toContain("<hindsight_page_refresh>");
+    expect(context).not.toContain("CREDITING IS NOT OPTIONAL");
+  });
+
+  it("Claude Code with no SessionStart behind the session (installed mid-session): turn 1 keeps the guide", async () => {
+    const context = await firstTurn("claude-code", false);
+    expect(context).toContain("RECALLED_MEMORY");
+    expect(context).toContain("<hindsight_page_refresh>");
+    expect(context).toContain("CREDITING IS NOT OPTIONAL");
+  });
+
+  it("Grok Build never shows SessionStart text to the model: turn 1 keeps the full guide", async () => {
+    const context = await firstTurn("grok-build");
+    expect(context).toContain("RECALLED_MEMORY");
+    expect(context).toContain("<hindsight_page_refresh>");
+    expect(context).toContain("CREDITING IS NOT OPTIONAL");
   });
 });
