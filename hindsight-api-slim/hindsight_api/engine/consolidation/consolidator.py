@@ -1044,6 +1044,7 @@ class _FactBatchResponse(BaseModel):
         pool_text: dict[str, str],
         earlier_states: dict[str, str],
         stated_after: Callable[[str, str], bool],
+        earlier_state_notes: bool = True,
     ) -> _ConsolidationBatchResponse:
         """The writes this answer stands for.
 
@@ -1058,7 +1059,11 @@ class _FactBatchResponse(BaseModel):
         note, not the model: asked for it, gemini-3.1-flash-lite wrote an older rule as the removal
         of the newer one ("until it was removed"), or repeated the whole observation.
         ``earlier_states`` holds the batch's facts as such notes (their date and sentence, no words
-        of ours: the observation keeps its own language), in the order they were listed.
+        of ours: the observation keeps its own language), in the order they were listed. Without
+        ``earlier_state_notes`` (the scope has a mission, #7379) such a change writes no note: the
+        note is the fact's own sentence, never written under the mission, so it would carry what
+        the mission leaves out — into a shared scope, when facts are projected there. The
+        observation keeps its text and cites the fact, which still creates nothing.
         """
         fact_ids = list(earlier_states)
         notes: dict[str, list[str]] = {}
@@ -1114,9 +1119,12 @@ class _FactBatchResponse(BaseModel):
                     text = base
                 elif later:
                     history = True
-                    notes.setdefault(oid, []).append(f"({earlier_states[f.fact_id]})")
-                    head = heads.setdefault(oid, base)
-                    text = _with_earlier_states(head, notes[oid])
+                    if not earlier_state_notes:
+                        text = base
+                    else:
+                        notes.setdefault(oid, []).append(f"({earlier_states[f.fact_id]})")
+                        head = heads.setdefault(oid, base)
+                        text = _with_earlier_states(head, notes[oid])
                 elif not change.text.strip():
                     # A newer fact's change with no new text (#6957): writing the old text would
                     # count the fact consolidated with the observation still stale. The caller
@@ -4325,6 +4333,7 @@ async def _consolidate_batch_with_llm(
                     for m in ordered
                 },
                 stated_after,
+                earlier_state_notes=not (config.observations_mission or "").strip(),
             )
             creates = response.creates
             # The answer's schema carries no cap on new observations: enforce the scope's here.
