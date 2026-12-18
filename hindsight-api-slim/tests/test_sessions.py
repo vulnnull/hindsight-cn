@@ -1925,6 +1925,51 @@ async def test_retention_removes_old_turns_of_a_session_that_does_not_save(memor
     assert await _turn_seqs(memory, bank, "s1") == []
 
 
+async def test_retention_asks_a_store_that_keeps_turns_for_what_the_sql_would_delete(
+    memory, request_context, monkeypatch
+):
+    """A bank whose turns its memories store keeps is out of reach of the SQL: the sweep asks the
+    store, per bank, for each session's bound — its saved seq, or every turn when it keeps no
+    document — and the same cutoff."""
+    from datetime import datetime, timedelta, timezone
+
+    from hindsight_api.engine import maintenance
+
+    _env(monkeypatch, "HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS", "1")
+    _record_retains(memory, monkeypatch)
+    monkeypatch.setattr(memory, "reflect_async", _reflect_stub([("", [])], []))
+    bank, s = _bank(), memory.sessions
+    ask = {"id": "1", "role": "user", "text": "Fix the rounding bug in pay/rounding.py please"}
+    await s.append(
+        bank, "saves", _req(ask, {"kind": "turn_end"}, thoughts=True, document=True), request_context=request_context
+    )
+    _env(monkeypatch, "HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS", "10")
+    await s.append(
+        bank, "saves", _req({"id": "2", "role": "user", "text": "and the footer"}), request_context=request_context
+    )
+    await s.append(
+        bank, "no-doc", _req({"id": "1", "role": "user", "text": "hi"}, document=False), request_context=request_context
+    )
+
+    asked: list[tuple[str, datetime, dict[str, int]]] = []
+
+    class Store:  # the one call the sweep makes
+        async def expire(self, bank_id, before, sessions):
+            asked.append((bank_id, before, sessions))
+
+    from hindsight_api.engine.memories import get_memories
+
+    monkeypatch.setattr(
+        type(get_memories()), "session_turn_store", lambda self, b: Store() if b == bank else None, raising=False
+    )
+    await maintenance.MaintenanceLoop(memory)._expire_store_turns(7)
+
+    [(got_bank, before, sessions)] = asked
+    assert got_bank == bank
+    assert sessions == {"saves": 1, "no-doc": maintenance._EVERY_TURN}
+    assert abs(before - (datetime.now(timezone.utc) - timedelta(days=7))) < timedelta(minutes=1)
+
+
 async def _turn_seqs(memory, bank: str, session: str) -> list[tuple[int, str]]:
     backend = await memory._get_backend()
     async with backend.acquire() as conn:
