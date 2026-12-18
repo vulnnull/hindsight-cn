@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readJsonl } from "./jsonl";
+import { jsonlLines, readJsonl } from "./jsonl";
 import { fingerprintTurns, planRetain } from "./retain-cursor";
 import { readClaudeTranscript } from "./transcript";
 
@@ -138,5 +138,30 @@ describe("append cursor on a huge transcript (#4380)", () => {
       mode: "append",
       fromTurn: before.length,
     });
+  });
+});
+
+describe("jsonlLines", () => {
+  it("gives each line's byte offsets, from a start offset, and leaves an unfinished line", () => {
+    writeFileSync(file, "aé\nbb\ncc");
+    expect([...jsonlLines(file)]).toEqual([
+      { text: "aé", at: 0, end: 4 },
+      { text: "bb", at: 4, end: 7 },
+    ]);
+    expect([...jsonlLines(file, { from: 4, partial: true })]).toEqual([
+      { text: "bb", at: 4, end: 7 },
+      { text: "cc", at: 7, end: 9 },
+    ]);
+  });
+
+  it("skips a line over the cap without decoding it, across many reads (#7658)", () => {
+    const big = "z".repeat(200_000);
+    writeFileSync(file, `a\n${big}\nb\n${big}`);
+    expect([...jsonlLines(file, { maxLineBytes: 100_000, partial: true })]).toEqual([
+      { text: "a", at: 0, end: 2 },
+      { at: 2, end: 200_003 },
+      { text: "b", at: 200_003, end: 200_005 },
+      { at: 200_005, end: 400_005 },
+    ]);
   });
 });

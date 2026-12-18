@@ -15,11 +15,9 @@
 import { createHash } from "node:crypto";
 import {
   closeSync,
-  fstatSync,
   mkdirSync,
   openSync,
   readFileSync,
-  readSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -37,6 +35,9 @@ import type {
   SessionOptions,
 } from "./session-events";
 import { ownSessionLines, stripInjectedMemory } from "./transcript-util";
+import { diag } from "./diag";
+import { jsonlLines } from "./jsonl";
+import { describeError } from "./log";
 import { sleep } from "./util";
 import { renderNote, sourceFiles } from "./live";
 
@@ -136,67 +137,82 @@ async function lock(path: string, waitMs: number): Promise<boolean> {
   }
 }
 
-/** The transcript's new complete lines as messages; a half-written last line waits for next time. */
+/**
+ * The transcript's new complete lines as messages; a half-written last line waits for next time.
+ *
+ * Read and decoded one line at a time (jsonlLines). It used to read the whole delta into one buffer
+ * and decode it as one string: a turn that wrote more than ~512MB threw ERR_STRING_TOO_LONG, the
+ * offset never moved, and every later sync of that session failed the same way (#7658). A line over
+ * the cap, or one the harness's reader throws on, is skipped with a diag line and the offset moves
+ * past it, so one bad record can not block the session either.
+ */
 function readNew(
   transcript: string | undefined,
   state: SessionSyncState,
   eventsOf: EventsOf,
-  sessionId: string
+  sessionId: string,
+  harness: string,
+  maxLineBytes?: number
 ): { messages: SessionMessage[]; offset: number } {
   if (!transcript) return { messages: [], offset: state.offset };
-  let chunk: Buffer;
   let from: number;
   try {
-    const fd = openSync(transcript, "r");
-    try {
-      const size = fstatSync(fd).size;
-      // A transcript shorter than what was sent was replaced (a new file under the same path): start
-      // over; ids from the lines themselves keep the server from storing what it already has.
-      from = size < state.offset ? 0 : state.offset;
-      chunk = Buffer.alloc(size - from);
-      let got = 0;
-      while (got < chunk.length) {
-        const n = readSync(fd, chunk, got, chunk.length - got, from + got);
-        if (n === 0) break;
-        got += n;
-      }
-      chunk = chunk.subarray(0, got);
-    } finally {
-      closeSync(fd);
-    }
+    // A transcript shorter than what was sent was replaced (a new file under the same path): start
+    // over; ids from the lines themselves keep the server from storing what it already has.
+    from = statSync(transcript).size < state.offset ? 0 : state.offset;
   } catch {
     return { messages: [], offset: state.offset };
   }
-  const end = chunk.lastIndexOf(0x0a);
-  if (end < 0) return { messages: [], offset: from };
-  const lines: { line: Record<string, unknown>; at: number }[] = [];
-  let pos = from;
-  for (const raw of chunk.subarray(0, end).toString("utf8").split("\n")) {
-    const at = pos;
-    pos += Buffer.byteLength(raw) + 1;
-    let line: unknown;
-    try {
-      line = JSON.parse(raw);
-    } catch {
-      continue;
+  let offset = from;
+  // Per line, only what the fork rule below reads and the line's messages: keeping the parsed lines
+  // would keep every huge tool output in memory until the read ends.
+  const lines: {
+    sessionId?: unknown;
+    requestSessionId?: unknown;
+    forkedFrom?: unknown;
+    events: SessionMessage[];
+  }[] = [];
+  try {
+    for (const { text, at, end } of jsonlLines(transcript, { from, maxLineBytes })) {
+      offset = end;
+      if (text === undefined) {
+        diag(harness, "session_line_skipped", { offset: at, bytes: end - at - 1 });
+        continue;
+      }
+      let line: unknown;
+      try {
+        line = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      if (!line || typeof line !== "object") continue;
+      const l = line as Record<string, unknown>;
+      let events: SessionMessage[];
+      try {
+        events = eventsOf(l, at);
+      } catch (e) {
+        diag(harness, "session_line_unreadable", { offset: at, error: describeError(e) });
+        continue;
+      }
+      lines.push({
+        sessionId: l.sessionId,
+        requestSessionId: l.requestSessionId,
+        forkedFrom: l.forkedFrom,
+        events,
+      });
     }
-    if (line && typeof line === "object") lines.push({ line: line as Record<string, unknown>, at });
+  } catch (e) {
+    // What was read so far stands: the offset is the end of its last full line.
+    diag(harness, "session_read_failed", { offset, error: describeError(e) });
   }
   // A fork's or a continuation's copied history is already in its parent's session: skip it, by the
   // same rule as the Stop hook's write-back (#7605). It sits at the top of the file, so in the first read.
   // The session's own id is the hook's, not the file's last one as in the write-back: a first read
   // may hold only a continuation's copied lines, all under the old id. Claude Code names its
   // transcript lines with the same session_id it hands the hook (checked on 2.1.351, forks included).
-  const own = new Set(
-    ownSessionLines(
-      lines.map((l) => l.line),
-      sessionId
-    )
-  );
   const messages: SessionMessage[] = [];
-  for (const { line, at } of lines) {
-    if (!own.has(line)) continue;
-    for (const m of eventsOf(line, at)) {
+  for (const { events } of ownSessionLines(lines, sessionId)) {
+    for (const m of events) {
       // The prompt hook sent this request already, under its own id; the Stop hook this reply.
       const seen =
         m.content === undefined
@@ -214,7 +230,7 @@ function readNew(
       messages.push(m);
     }
   }
-  return { messages, offset: from + end + 1 };
+  return { messages, offset };
 }
 
 export interface SyncResult {
@@ -232,6 +248,8 @@ export interface SyncResult {
  * not have yet (the prompt is also recorded so its transcript copy is skipped).
  */
 export async function syncSession(args: {
+  /** Names the harness in diag lines. */
+  harness: string;
   sessionId: string;
   transcriptPath?: string;
   cwd: string;
@@ -251,6 +269,8 @@ export async function syncSession(args: {
   /** false = tool calls and their output are not sent (`retainActions`, #7588): the server would
    *  save each call as an action line. The files they changed still go as `state`. */
   sendTools?: boolean;
+  /** Tests only: a smaller line cap than jsonl's 64MB. */
+  maxLineBytes?: number;
 }): Promise<SyncResult> {
   const none: SyncResult = { notes: [], unsupported: false };
   mkdirSync(args.dir, { recursive: true });
@@ -266,7 +286,14 @@ export async function syncSession(args: {
       if (state.bank) state.opened = false;
       state.bank = args.bankId;
     }
-    const read = readNew(args.transcriptPath, state, args.eventsOf, args.sessionId);
+    const read = readNew(
+      args.transcriptPath,
+      state,
+      args.eventsOf,
+      args.sessionId,
+      args.harness,
+      args.maxLineBytes
+    );
     const messages = read.messages;
     // Stripped like the transcript's copy (claudeEventsOf): the host's own wrappers in a prompt
     // are not the user's words (#7262), and the hash must match that copy for it to be skipped.

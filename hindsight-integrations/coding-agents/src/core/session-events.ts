@@ -103,7 +103,10 @@ const RESULT_CAP = 8_000;
 /** Tool inputs keep every key; a long value (a file a Write creates) is cut, it is never saved. */
 const INPUT_VALUE_CAP = 2_000;
 
-const cap = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
+/** A cut is copied out: a plain slice keeps the whole string it came from alive, and a 60MB tool
+ *  result would stay in memory for every message cut from it (#7658). */
+const cap = (s: string, n: number): string =>
+  s.length > n ? Buffer.from(s.slice(0, n), "utf16le").toString("utf16le") : s;
 
 function compactInput(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== "object") return {};
