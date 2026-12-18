@@ -11,13 +11,18 @@ import TOC from '@theme/TOC';
 import ContentVisibility from '@theme/ContentVisibility';
 import type {Props} from '@theme/BlogPostPage';
 import type {BlogSidebar} from '@docusaurus/plugin-content-blog';
+import {useIsPublished} from '@site/src/lib/use-is-published';
 
 // Same as the upstream page, except the contents list ignores
 // `hide_table_of_contents`: our BlogLayout shows it in the left rail, and most
 // posts carry that flag from when the default right-hand TOC was unwanted.
 function BlogPostPageContent({sidebar, children}: {sidebar: BlogSidebar; children: ReactNode}): ReactNode {
   const {metadata, toc} = useBlogPost();
-  const {nextItem, prevItem, frontMatter} = metadata;
+  const {frontMatter} = metadata;
+  // A link to a scheduled post that isn't out yet would announce it early.
+  const isPublished = useIsPublished();
+  const nextItem = metadata.nextItem && isPublished(metadata.nextItem.permalink) ? metadata.nextItem : undefined;
+  const prevItem = metadata.prevItem && isPublished(metadata.prevItem.permalink) ? metadata.prevItem : undefined;
   return (
     <BlogLayout
       sidebar={sidebar}

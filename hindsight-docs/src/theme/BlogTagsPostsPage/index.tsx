@@ -4,6 +4,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import Layout from '@theme/Layout';
 import type {Props} from '@theme/BlogTagsPostsPage';
 import type {PropBlogPostContent} from '@docusaurus/plugin-content-blog';
+import {useIsPublished} from '@site/src/lib/use-is-published';
 import styles from '../BlogListPage/styles.module.css';
 
 function formatDate(dateString: string): string {
@@ -58,7 +59,9 @@ const TAG_LABELS: Record<string, {title: string; subtitle: string}> = {
   },
 };
 
-export default function BlogTagsPostsPage({tag, items, listMetadata}: Props): React.ReactElement {
+export default function BlogTagsPostsPage({tag, items: allItems, listMetadata}: Props): React.ReactElement {
+  const isPublished = useIsPublished();
+  const items = allItems.filter(({content}) => isPublished(content.metadata.permalink));
   const {totalPages, page, nextPage, previousPage} = listMetadata;
   const tagInfo = TAG_LABELS[tag.label] ?? {title: tag.label, subtitle: undefined};
 

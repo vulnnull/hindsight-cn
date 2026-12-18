@@ -140,15 +140,12 @@ class TestCoerceStoredBankOverrides:
         assert coerced["retain_strategies"]["chat"] == {"retain_structured_chunk_size": None}
 
     def test_coerced_mission_survives_prompt_assembly(self):
-        """The exact reported failure: a dict mission reaching prompt assembly."""
-        with pytest.raises(TypeError, match="expected string or bytes-like object"):
-            build_consolidation_input("facts", "observations", observations_mission=_BAD_MISSION)
-
+        """A dict mission is stored as JSON text, nested braces and all, and that text
+        reaches the consolidation prompt exactly as written (#3218, #7688)."""
         coerced = _coerce_stored_bank_overrides("bank1", {"observations_mission": _BAD_MISSION})
-        prompt = build_consolidation_input(
-            "facts", "observations", observations_mission=coerced["observations_mission"]
-        )
-        assert "only keep preferences" in prompt
+        mission = coerced["observations_mission"]
+        prompt = build_consolidation_input("facts", "observations", observations_mission=mission)
+        assert f"## MISSION\n\n{mission}\n\n" in prompt
 
 
 class TestFormatTaskError:

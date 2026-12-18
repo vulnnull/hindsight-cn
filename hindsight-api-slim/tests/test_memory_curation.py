@@ -345,6 +345,93 @@ class TestInvalidate:
         await memory.delete_bank(bank_id, request_context=request_context)
 
 
+class TestBulkInvalidate:
+    pytestmark = pytest.mark.memory_backend_incompatible
+
+    @pytest.mark.asyncio
+    async def test_bulk_invalidate_statuses_archive_and_revert(
+        self, memory: MemoryEngine, request_context: RequestContext
+    ):
+        bank_id = f"test-curation-bulk-{uuid.uuid4().hex[:8]}"
+        await _ensure_bank(memory, bank_id, request_context)
+
+        pool = await memory._get_pool()
+        async with pool.acquire() as conn:
+            cause = await _insert_memory(conn, memory, bank_id, "The deploy pipeline was misconfigured.")
+            effect = await _insert_memory(conn, memory, bank_id, "The release shipped a broken build.")
+            survivor = await _insert_memory(conn, memory, bank_id, "The release was on a Friday.")
+            archived = await _insert_memory(conn, memory, bank_id, "An old fact.")
+            obs_id = await _insert_observation(conn, bank_id, "A Friday release broke.", [effect, survivor])
+            await _insert_causal_link(conn, bank_id, effect, cause)
+            await _insert_link(conn, bank_id, survivor, effect)
+        missing = uuid.uuid4()
+
+        consolidation = AsyncMock(return_value={"operation_id": str(uuid.uuid4())})
+        graph = AsyncMock()
+        with (
+            patch.object(memory, "submit_async_consolidation", new=consolidation),
+            patch.object(memory, "submit_async_graph_maintenance", new=graph),
+        ):
+            await memory.update_memory_unit(
+                bank_id, str(archived), state="invalidated", request_context=request_context
+            )
+            consolidation.reset_mock()
+            graph.reset_mock()
+
+            results = await memory.invalidate_memory_units(
+                bank_id,
+                [str(cause), str(effect), str(effect), str(archived), str(obs_id), str(missing)],
+                reason="cleanup",
+                request_context=request_context,
+            )
+
+            assert [(r.memory_id, r.status) for r in results] == [
+                (str(cause), "invalidated"),
+                (str(effect), "invalidated"),
+                (str(archived), "already_invalidated"),
+                (str(obs_id), "not_curatable"),
+                (str(missing), "not_found"),
+            ]
+            assert consolidation.await_count == 1, "one consolidation for the whole batch"
+            assert graph.await_count == 1, "one graph maintenance for the whole batch"
+
+            for mem_id in (cause, effect):
+                unit = await memory.get_memory_unit(bank_id, str(mem_id), request_context=request_context)
+                assert unit["state"] == "invalidated"
+                assert unit["invalidation_reason"] == "cleanup"
+            survivor_unit = await memory.get_memory_unit(bank_id, str(survivor), request_context=request_context)
+            assert survivor_unit["state"] == "valid"
+            # Direct SQL below reads what the engine API does not expose: the raw link rows, the
+            # archive row's causal snapshot, and the consolidation marker.
+            async with pool.acquire() as conn:
+                for mem_id in (cause, effect):
+                    assert await _link_count(conn, mem_id) == 0
+                    # An edge between two memories of the batch lands on both archive rows.
+                    assert [
+                        (d["from_unit_id"], d["to_unit_id"]) for d in await _archived_causal_links(conn, mem_id)
+                    ] == [(str(effect), str(cause))]
+                assert await _consolidated_at(conn, survivor) is None, "surviving source reset for re-consolidation"
+            assert str(obs_id) not in await _obs_ids(memory, bank_id, request_context), "derived observation removed"
+
+            # Reverts one at a time, as after a single invalidate; the causal edge comes back.
+            for mem_id in (cause, effect):
+                await memory.update_memory_unit(bank_id, str(mem_id), state="valid", request_context=request_context)
+        async with pool.acquire() as conn:
+            assert await _causal_links(conn, bank_id) == {(str(effect), str(cause), "caused_by")}
+
+        await memory.delete_bank(bank_id, request_context=request_context)
+
+    @pytest.mark.asyncio
+    async def test_bulk_invalidate_rejects_bad_input(self, memory: MemoryEngine, request_context: RequestContext):
+        bank_id = f"test-curation-bulk-bad-{uuid.uuid4().hex[:8]}"
+        with pytest.raises(ValueError, match="not a valid UUID"):
+            await memory.invalidate_memory_units(bank_id, ["nope"], request_context=request_context)
+        with pytest.raises(ValueError, match="At most"):
+            await memory.invalidate_memory_units(
+                bank_id, [str(uuid.uuid4()) for _ in range(1001)], request_context=request_context
+            )
+
+
 # ---------------------------------------------------------------------------
 # Edit
 # ---------------------------------------------------------------------------

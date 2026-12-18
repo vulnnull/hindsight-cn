@@ -46,7 +46,17 @@ const piLog = (id: string, cwd: string | undefined, ...turns: string[]) =>
 /** Write a stored session where each host actually keeps it: pi under an encoded per-cwd folder,
  *  Prime Agent flat. */
 function writePiSession(home: string, cwd: string, id: string, ...turns: string[]): void {
-  const dir = join(home, ".pi", "agent", "sessions", piSessionDir(cwd));
+  writePiFamilySession(".pi", home, cwd, id, ...turns);
+}
+/** pi's layout under another pi-family host's config dir (`.omo` for oh-my-openagent). */
+function writePiFamilySession(
+  configDir: string,
+  home: string,
+  cwd: string,
+  id: string,
+  ...turns: string[]
+): void {
+  const dir = join(home, configDir, "agent", "sessions", piSessionDir(cwd));
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `2026-08-24T12-00-00-000Z_${id}.jsonl`), piLog(id, cwd, ...turns));
 }
@@ -377,6 +387,18 @@ describe("pi-family history import", () => {
     expect(JSON.stringify(r.sessions)).toContain("real work");
   });
 
+  // oh-my-openagent's senpi engine keeps pi's layout and schema, under ~/.omo/agent (#5912).
+  it("reads omo sessions from ~/.omo/agent, never pi's", () => {
+    const h = newHome();
+    const repo = "/Users/x/dev/myrepo";
+    writePiFamilySession(".omo", h, repo, "o1", piMessage("user", "omo work"));
+    writePiSession(h, repo, "s1", piMessage("user", "pi work"));
+
+    const r = importLocalHistory("omo", repo, h);
+    expect(r.sessions.map((s) => s.id)).toEqual(["o1"]);
+    expect(importLocalHistory("pi", repo, h).sessions.map((s) => s.id)).toEqual(["s1"]);
+  });
+
   it("reads Prime Agent sessions out of its FLAT directory, attributing by header cwd", () => {
     const h = newHome();
     const repo = "/Users/x/dev/myrepo";
@@ -399,7 +421,7 @@ describe("pi-family history import", () => {
 
   it("reports no sessions, not an error, when the host has never run on this machine", () => {
     const h = newHome();
-    for (const harness of ["pi", "prime-agent"]) {
+    for (const harness of ["pi", "omo", "prime-agent"]) {
       const r = importLocalHistory(harness, "/Users/x/dev/myrepo", h);
       expect(r.supported).toBe(true);
       expect(r.sessions).toEqual([]);

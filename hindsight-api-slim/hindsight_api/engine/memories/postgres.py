@@ -718,6 +718,13 @@ class PostgresMemories(MemoriesExtension):
             conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_id=unit_id, reason=reason
         )
 
+    async def invalidate_memories(
+        self, *, conn, fq_table, bank_id: str, unit_ids: list[str], reason: str | None
+    ) -> list[str]:
+        return await writes.invalidate_memories(
+            conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_ids=unit_ids, reason=reason
+        )
+
     async def set_invalidation_reason(self, *, conn, fq_table, bank_id: str, unit_id: str, reason: str | None) -> None:
         await writes.set_invalidation_reason(
             conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_id=unit_id, reason=reason
@@ -1259,10 +1266,22 @@ class PostgresMemories(MemoriesExtension):
         )
 
     async def recovery_chunk_hashes(
-        self, *, backend, fq_table, bank_id: str, document_id: str, content_hash: str
+        self,
+        *,
+        backend,
+        fq_table,
+        bank_id: str,
+        document_id: str,
+        content_hash: str,
+        chunk_indices: list[int] | None = None,
     ) -> set[str]:
         return await pg_retain.recovery_chunk_hashes(
-            pool=backend, fq_table=fq_store_table, bank_id=bank_id, document_id=document_id, content_hash=content_hash
+            pool=backend,
+            fq_table=fq_store_table,
+            bank_id=bank_id,
+            document_id=document_id,
+            content_hash=content_hash,
+            chunk_indices=chunk_indices,
         )
 
     async def lock_document_for_write(self, *, conn, ops, fq_table, bank_id: str, document_id: str) -> str | None:

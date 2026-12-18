@@ -49,6 +49,8 @@ def test_dev_entrypoint_resolves_its_own_checkout(tmp_path: Path, caller: str, e
     # Each stub appends one JSON line per call; the test parses them into RecordedCall.
     recorder = """#!/usr/bin/env python3
 import json, os, sys, time
+if os.path.basename(sys.argv[0]) == 'uv':
+    open(os.environ['DEV_SCRIPT_API_UP'], 'w').close()
 with open(os.environ['DEV_SCRIPT_CALLS'], 'a') as output:
     output.write(json.dumps({'command': os.path.basename(sys.argv[0]), 'args': sys.argv[1:], 'cwd': os.getcwd(),
                              'port': os.environ.get('PORT'),
@@ -57,9 +59,13 @@ if os.path.basename(sys.argv[0]) == 'npm' and 'dev' in sys.argv:
     open(os.environ['DEV_SCRIPT_DONE'], 'w').close()
 # Keep the fake API alive until the control plane starts, else start.sh exits early.
 if os.path.basename(sys.argv[0]) == 'uv':
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while not os.path.exists(os.environ['DEV_SCRIPT_DONE']) and time.monotonic() < deadline:
         time.sleep(0.02)
+# The health check passes only once the fake API runs. Answering at once let start.sh start the
+# control plane, see its stub exit, and shut down before start-api.sh reached uv (#7615).
+if os.path.basename(sys.argv[0]) == 'curl' and not os.path.exists(os.environ['DEV_SCRIPT_API_UP']):
+    sys.exit(7)
 if os.path.basename(sys.argv[0]) == 'sleep':
     time.sleep(0.05)
 sys.exit(9 if os.path.basename(sys.argv[0]) == 'uv' else 0)
@@ -72,8 +78,11 @@ sys.exit(9 if os.path.basename(sys.argv[0]) == 'uv' else 0)
     env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
     env["DEV_SCRIPT_CALLS"] = str(calls)
     env["DEV_SCRIPT_DONE"] = str(tmp_path / "dev-done")
+    env["DEV_SCRIPT_API_UP"] = str(tmp_path / "api-up")
+    # Generous limits (here and in the fake API's wait): each stub is a Python start-up, and a loaded
+    # runner made 10s too short. They only stop a hang; nothing here measures speed.
     result = subprocess.run(
-        ["bash", str(scripts / entrypoint)], cwd=cwd, env=env, capture_output=True, text=True, timeout=10
+        ["bash", str(scripts / entrypoint)], cwd=cwd, env=env, capture_output=True, text=True, timeout=60
     )
     records = [RecordedCall(**json.loads(line)) for line in calls.read_text().splitlines()] if calls.exists() else []
     npm_calls = [call for call in records if call.command == "npm"]

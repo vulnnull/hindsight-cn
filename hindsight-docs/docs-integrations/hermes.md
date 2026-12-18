@@ -413,6 +413,15 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 
 ### Retain
 
+**What gets saved.** A turn is cleaned the same way whichever way it is saved (one retain per turn,
+the sessions API, or the checkpoint before Hermes compresses a conversation):
+
+- the recalled-memory block Hermes adds to a turn is never saved, so a bank's recall does not go back into it, or into another bank;
+- files and pages attached with `@file:`/`@url:` are saved as a one-line note naming them, not their content, so an attached page's first person is not read as the user's;
+- notices Hermes injects itself (a background process or delegation finishing, a runtime notice) are not saved as the user's words; the agent's reply to one is kept, and a notice nobody answered is not saved at all;
+- a tool call keeps only the web addresses among its arguments: paths and commands became facts like "User's scratch directory is ...". Tool output is never saved;
+- a turn Hermes marks as written by another agent is saved under that agent's name (`Bot` when it has none), not as the user's.
+
 | Key | Default | Description |
 |-----|---------|-------------|
 | `auto_retain` | `true` | Automatically retain conversation turns. Sub-agent (`delegate_task`) runs are never auto-retained, and kanban workers only with `retain_kanban`; their parent session keeps its own turns. |
@@ -427,8 +436,8 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 | `retain_source` | — | Opt-in `metadata.source` attached to retained memories (identifies the storing client, e.g. `hermes`). Empty by default — no attribution tag ships unless you set it. |
 | `retain_strategy` | — | Named retain strategy sent with every stored item (`HINDSIGHT_RETAIN_STRATEGY`). The bank must define it under `retain_strategies`; an unknown name is ignored by the server. Empty lets the bank decide. |
 | `retain_indicator` | `true` | Show a `💭 Hindsight — saving to memory…` status line when a turn is saved (or that earlier saves failed, so a broken save path is not silent). Turn off for customer-facing agents. |
-| `retain_user_prefix` | `User` | Label used before user turns in auto-retained transcripts. A turn Hermes marks as written by another agent gets that agent's name as its role and label instead (`Bot` when it has none) |
-| `retain_assistant_prefix` | `Assistant` | Label used before assistant turns in auto-retained transcripts. The tools the agent called that turn go just before it, as one `Tool call: name(url, ...)` line each (only the web addresses among its arguments, output never sent), so a reply that summarises a page or video is not stored as the agent's or the user's own experience. Files and pages attached with `@file:`/`@url:` are saved as a one-line note naming them, not their content, and the recalled-memory block Hermes adds to a turn is never saved |
+| `retain_user_prefix` | `User` | Label used before user turns in auto-retained transcripts. (see What gets saved for a turn another agent wrote) |
+| `retain_assistant_prefix` | `Assistant` | Label used before assistant turns in auto-retained transcripts. The tools the agent called that turn go just before it, as one `Tool call: name(url, ...)` line each, so a reply that summarises a page or video is not stored as the agent's or the user's own experience |
 | `prefetch_waits_for_retain` | `true` | Before the background recall for the next turn, wait until the turn just saved can be found, so recall includes it. Runs off the reply path and adds no response time. |
 | `prefetch_retain_drain_timeout` | `10` | Most seconds that background recall waits for the save above before recalling anyway |
 
@@ -449,7 +458,7 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `sessions_api` | `true` | Send the conversation through Hindsight's sessions API instead of retaining each turn. Hindsight saves the turns into memory itself, several at a time (every 10 messages, or once the conversation goes quiet), so a conversation costs far fewer extraction and consolidation calls than one retain per turn (with `auto_retain: false` nothing is saved). A server with sessions turned off (`HINDSIGHT_API_ENABLE_SESSIONS=false`), or one from before them, answers 404 on the first turn, and from then on every turn is retained per turn. |
-| `thoughts` | `false` | With `sessions_api` on, the session also checks what the agent does against what memory records, and writes a note when something conflicts. The prompt goes in when a turn starts and each tool call with its result as soon as the tool returns; a note reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a note it used to you with a `From Hindsight memory (live session)` line. Each check is a model call. |
+| `thoughts` | `false` | With `sessions_api` on, the session also checks what the agent does against what memory records, and writes a thought when something conflicts. The prompt goes in when a turn starts and each tool call with its result as soon as the tool returns; a thought reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a thought it used to you with a `Thanks to Hindsight thought #N` line. Each check is a model call. |
 
 ### Integration
 
@@ -540,18 +549,23 @@ These are used **only when there is no config file at all**. Once `hermes memory
 | `HINDSIGHT_RECALL_INDICATOR` | `false` hides the "recalled N memories" status line (`recall_indicator`) |
 | `HINDSIGHT_RECALL_SYNC` | `true` recalls against the current message before answering (`recall_sync`) |
 | `HINDSIGHT_SESSIONS_API` | `false` retains each turn instead of using the sessions API (`sessions_api`) |
-| `HINDSIGHT_THOUGHTS` | `true` turns on the live session's checks and notes (`thoughts`) |
+| `HINDSIGHT_THOUGHTS` | `true` turns on the live session's checks and thoughts (`thoughts`) |
 
 ## Client Version
 
-Requires `hindsight-client >= 0.10.1` and, for `local_embedded`, `hindsight-embed >= 0.10.1`. A version below
+Requires `hindsight-client >= 1.3.2` and, for `local_embedded`, `hindsight-embed >= 1.3.2`. A version below
 the floor only logs a warning; `hermes plugins update hindsight` moves the environment.
 
-The floor is 0.10.1 rather than the 0.6.1 this plugin needs at the API level because
-`hindsight-embed` 0.10.0 breaks `local_embedded` outright: its daemon probe cleared the calling
-thread's event loop, so the next client call failed with `Timeout context manager should be used
-inside a task`. If you installed between 2026-09-14 and 2026-09-21, run `hermes update` (or
-`hermes plugins update hindsight`) to move off it.
+The floor follows the oldest release that still works, not the oldest API this plugin calls.
+Hermes rebuilds its environment from the previous lock and keeps any version that still meets the
+floor, so a broken release stays installed until the floor moves past it:
+
+- below 1.3.2, the `local_embedded` daemon does not start on `openai` >= 3.66 (`TypeError: Invalid
+  timeout ... got <class 'httpx.Timeout'>`), and every recall and retain fails;
+- `hindsight-embed` 0.10.0 broke `local_embedded` outright with `Timeout context manager should be
+  used inside a task`.
+
+If either shows up, run `hermes plugins update hindsight` (or `hermes update`).
 
 ## Hermes Gateway (Telegram, Discord, Slack)
 
@@ -594,8 +608,8 @@ Run `hermes pm repair`, then `hermes gateway restart` — restarting the desktop
 restart a detached gateway. The Hindsight server is *not* needed in that venv — it runs as a separate
 process, and first use downloads it if no `hindsight-api` binary is present yet.
 
-**`Timeout context manager should be used inside a task`** — `hindsight-embed` 0.10.0. Run
-`hermes plugins update hindsight` to move to the 0.10.1 floor.
+**`Timeout context manager should be used inside a task`**, or the daemon log shows `Invalid timeout ...
+httpx.Timeout` — an old `hindsight-embed`. Run `hermes plugins update hindsight` to move to the 1.3.2 floor.
 
 **Local daemon not starting** — check the logs:
 

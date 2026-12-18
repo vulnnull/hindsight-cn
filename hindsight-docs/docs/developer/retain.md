@@ -4,6 +4,7 @@ sidebar_position: 2
 
 import Figure from '@site/src/components/Figure';
 import retainFigure from '@site/figures/retain.json';
+import scanFigure from '@site/figures/retain-scan-chunking.json';
 
 # Retain: How Hindsight Stores Memories
 
@@ -277,6 +278,16 @@ After `retain()` completes:
 All stored in your isolated **memory bank**, ready for `recall()` and `reflect()`.
 
 ---
+
+## Cutting Conversations by Task
+
+Before extraction, retain cuts a document into chunks of about 3,000 characters. On a conversation that cut can fall in the middle of a task: what was tried lands in one chunk and the verdict on it in the next, so no single memory holds the whole thread.
+
+Set [`retain_chunking`](/developer/api/memory-banks#retain-chunking) to `scan` *(experimental)* and Hindsight reads the conversation first, then cuts it where one task ends and the next begins:
+
+<Figure doc={scanFigure} />
+
+Text that isn't a conversation is still cut by size. See [`retain_chunking`](/developer/api/memory-banks#retain-chunking) for how pieces are chosen and how to turn it on.
 
 ## Steering Extraction with a Mission
 

@@ -1,8 +1,11 @@
 """Pure config normalizers — no Hermes, no network."""
 
+import tomllib
 import types
+from pathlib import Path
 
 from hindsight_hermes.settings import (
+    _MIN_CLIENT_VERSION,
     _clears_min_scores,
     _filter_by_min_scores,
     _normalize_min_scores,
@@ -94,3 +97,10 @@ def test_min_scores_keep_the_reranker_floor_when_any_result_was_reranked():
 def test_clears_min_scores_keeps_a_result_with_no_scores_at_all():
     assert _clears_min_scores(types.SimpleNamespace(scores=None), {"semantic": 0.9})
     assert _clears_min_scores(types.SimpleNamespace(), {"semantic": 0.9})
+
+
+def test_min_client_version_is_the_declared_floor():
+    """The warning floor and the floors Hermes installs from (pyproject.toml) drifted before."""
+    deps = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]["dependencies"]
+    floors = {d.split(">=")[0]: d.split(">=")[1].split(",")[0] for d in deps}
+    assert floors["hindsight-client"] == floors["hindsight-embed"] == _MIN_CLIENT_VERSION

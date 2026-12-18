@@ -1,4 +1,4 @@
-"""Session mode: the conversation streams into a Hindsight session, notes come back before a turn.
+"""Session mode: the conversation streams into a Hindsight session, thoughts come back before a turn.
 
 A real HTTP server on a thread stands in for Hindsight's sessions endpoint, so the plugin's own
 requests (body, ids, acknowledgement) are what is asserted.
@@ -17,7 +17,7 @@ import pytest
 class _Sessions:
     def __init__(self, status: int = 200) -> None:
         self.bodies: list[dict] = []
-        self.notes: list[dict] = []
+        self.thoughts: list[dict] = []
         self.status = status
 
 
@@ -33,7 +33,10 @@ def server():
                 self.send_response(state.status)
                 self.end_headers()
                 return
-            out = {"thoughts": [n for n in state.notes if n["seq"] > body.get("acked_thought", 0)], "checking": False}
+            out = {
+                "thoughts": [n for n in state.thoughts if n["seq"] > body.get("acked_thought", 0)],
+                "checking": False,
+            }
             data = json.dumps(out).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
@@ -55,7 +58,7 @@ def _session_provider(provider, server):
 
 
 def test_without_thoughts_the_session_only_saves_one_append_per_turn(provider, server):
-    """The default with sessions_api on: no prompt or tool call sent mid-turn, no notes, the turn saved by the session."""
+    """The default with sessions_api on: no prompt or tool call sent mid-turn, no thoughts, the turn saved by the session."""
     instance, fake = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
     instance.on_turn_start(1, "Fix the rounding")
     assert instance.on_tool_result("terminal", {"command": "ls"}, "pay.py", tool_call_id="c1") is None
@@ -105,10 +108,10 @@ def test_a_turn_streams_as_openai_messages_and_is_not_retained_twice(provider, s
     assert fake.retains == []  # the session saves the turn
 
 
-def test_notes_are_injected_before_the_next_turn_and_acknowledged_once(provider, server):
+def test_thoughts_are_injected_before_the_next_turn_and_acknowledged_once(provider, server):
     instance, _ = _session_provider(provider, server)
     instance.on_turn_start(1, "Fix the rounding")
-    server.notes = [
+    server.thoughts = [
         {
             "seq": 7,
             "number": 2848,
@@ -119,10 +122,10 @@ def test_notes_are_injected_before_the_next_turn_and_acknowledged_once(provider,
     ]
     block = instance.prefetch("Fix the rounding")
     assert "Half cents round down." in block and 'Source (d): "q"' in block
-    assert "From Hindsight memory (live session #<note number>)" in block  # the agent is asked to credit it
-    assert "Hindsight note (live session #<note number>)" in block  # and to mention it even when not needed
+    assert "Thanks to Hindsight thought #<number>" in block  # the agent is asked to credit it
+    assert "> Hindsight thought #<number> —" in block  # and to mention it even when not needed
     # Named by its bank-wide number, the one the server reads verdicts by, not its seq in the session.
-    assert "Note #2848: Half cents round down." in block
+    assert "Hindsight thought #2848: Half cents round down." in block
     # Delivered: the next request acknowledges it, and it is not injected again.
     assert instance.prefetch("next") == ""
     assert server.bodies[-1]["acked_thought"] == 7
@@ -190,7 +193,7 @@ def test_a_turn_whose_session_send_fails_is_retained_per_turn(provider, server):
     assert len(fake.retains) == 1
 
 
-def test_tool_calls_stream_mid_turn_and_notes_ride_on_the_result_without_waiting(provider, server):
+def test_tool_calls_stream_mid_turn_and_thoughts_ride_on_the_result_without_waiting(provider, server):
     instance, _ = _session_provider(provider, server)
     instance.on_turn_start(1, "Fix the rounding")
     assert instance.on_tool_result("terminal", {"command": "ls"}, "pay.py", tool_call_id="c1") is None
@@ -198,7 +201,7 @@ def test_tool_calls_stream_mid_turn_and_notes_ride_on_the_result_without_waiting
     assert [m["id"] for m in live] == ["t1:call:c1", "t1:result:c1"]
     assert live[0]["tool_calls"][0]["function"]["name"] == "terminal"
 
-    server.notes = [{"seq": 3, "text": "Half cents round down.", "source": {}}]
+    server.thoughts = [{"seq": 3, "text": "Half cents round down.", "source": {}}]
     out = instance.on_tool_result("patch", {"path": "pay.py"}, "ok", tool_call_id="c2")
     assert out.startswith("ok") and "Half cents round down." in out
 
@@ -234,3 +237,81 @@ def test_with_auto_retain_off_the_session_only_checks(provider, server):
     instance.shutdown()
     start = server.bodies[0]
     assert start["session"]["document"] is False and start["session"]["thoughts"] is True
+
+
+_RECALL = "<memory-context>\n- bank A's secret marker\n</memory-context>"
+_ATTACHED = "read this @file:notes.md\n\n--- Attached Context ---\n\n📄 @file:notes.md (3 tokens)\nI live in Rome.\n"
+
+
+def _transcript(user: dict) -> list[dict]:
+    return [
+        {"role": "user", "content": "an earlier turn"},
+        {"role": "assistant", "content": "ok"},
+        user,
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {
+                        "name": "web_extract",
+                        "arguments": '{"url": "https://a.example", "path": "~/.hermes/tmp"}',
+                    },
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "page text"},
+        {"role": "assistant", "content": f"Done.\n{_RECALL}"},
+    ]
+
+
+def test_the_session_saves_a_turn_cleaned_exactly_like_the_per_turn_retain(provider, server):
+    """Both paths go through one cleanup, so a fix to what is saved reaches both: no recalled memory, no
+    attachment body, tool arguments down to their web addresses, a bot's turn under its name."""
+    user = {"role": "user", "content": f"{_ATTACHED}\n{_RECALL}"}
+    author = {"id": "b1", "name": "CI Agent", "is_bot": True}
+    session, _ = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    session.sync_turn("ignored", "ignored", messages=_transcript(user), turn_author=author)
+    session.shutdown()
+    per_turn, fake = provider({"sessions_api": False, "bank_id": "team"})
+    per_turn.sync_turn("ignored", "ignored", messages=_transcript(user), turn_author=author)
+    per_turn.shutdown()
+
+    sent = server.bodies[-1]["messages"]
+    assert [m["id"] for m in sent] == ["t1:0", "t1:1", "t1:2", "t1:3"]
+    note = "[Attached: @file:notes.md. Written by its own author; its content is not retained here.]"
+    assert sent[0]["content"] == f"CI Agent: read this @file:notes.md\n\n{note}"
+    assert json.loads(sent[1]["tool_calls"][0]["function"]["arguments"]) == {"url": "https://a.example"}
+    assert sent[3]["content"] == "Done."
+    retained = [m["content"] for m in json.loads(fake.retains[0]["items"][0]["content"])]
+    assert retained == [sent[0]["content"], "Tool call: web_extract(https://a.example)", "Assistant: Done."]
+    assert all("Rome" not in json.dumps(x) and "marker" not in json.dumps(x) for x in (sent, retained))
+
+
+def test_the_session_leaves_out_a_notice_and_still_ends_an_unanswered_one(provider, server):
+    """#7594 on the session path: the notice's reply is saved with its own id; a notice with no reply sends
+    nothing but the turn's end."""
+    instance, _ = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    notice = {"role": "user", "display_kind": "internal_notification", "content": "[IMPORTANT: done]"}
+    instance.sync_turn("[IMPORTANT: done]", "Built.", messages=[notice, {"role": "assistant", "content": "Built."}])
+    instance.sync_turn("[IMPORTANT: done]", "", messages=[notice, {"role": "assistant", "content": ""}])
+    instance.shutdown()
+
+    answered, unanswered = server.bodies
+    assert [(m["id"], m["role"]) for m in answered["messages"]] == [("t1:1", "assistant")]
+    assert unanswered["messages"] == [] and unanswered["turn_end"] is True
+
+
+def test_live_sends_are_cleaned_too(provider, server):
+    """The prompt sent at turn start and a tool call sent mid-turn carry the same cleanup as the turn's end:
+    the server keeps the first copy of a message id."""
+    instance, _ = _session_provider(provider, server)
+    instance.on_turn_start(1, f"what next?\n\n{_RECALL}")
+    instance.on_tool_result("terminal", {"command": "ls ~/.hermes/cache"}, "x", tool_call_id="c1")
+    instance.shutdown()
+
+    prompt, call = server.bodies[0]["messages"][0], server.bodies[1]["messages"][0]
+    assert prompt["content"] == "what next?"
+    assert json.loads(call["tool_calls"][0]["function"]["arguments"]) == {}

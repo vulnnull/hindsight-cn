@@ -37,7 +37,7 @@ describe("resolveHarnessLogo", () => {
   // The exact set hindsight-coding-agents emits: one per HookSpec in
   // src/harness/hook-lifecycle.ts, plus the persistent-plugin harnesses whose id
   // is their entrypoint's argument to the shared factory they use (opencode,
-  // opencode2, kilo, cline-cli, pi, prime-agent, amp). The registry must cover these
+  // opencode2, kilo, cline-cli, pi, omo, prime-agent, amp). The registry must cover these
   // and nothing speculative.
   const EMITTED_HARNESSES = [
     "amp",
@@ -57,6 +57,7 @@ describe("resolveHarnessLogo", () => {
     "opencode",
     "opencode2",
     "pi",
+    "omo",
     "prime-agent",
     "qwen-code",
     "zcode",

@@ -22,7 +22,7 @@
  */
 import type { TransportTurn } from "./chat";
 import { readJsonl } from "./jsonl";
-import { stripInjectedMemory, toolTurn } from "./transcript-util";
+import { ownSessionLines, stripInjectedMemory, toolTurn } from "./transcript-util";
 
 interface ContentBlock {
   type?: string;
@@ -142,24 +142,8 @@ export function readClaudeTranscript(path: string): TransportTurn[] {
     }
   }
 
-  // A forked session (`/fork`, `--fork-session`) starts with a copy of its parent's history, under
-  // the fork's own sessionId. That history is already in the parent's document, so saving it again
-  // stored and extracted every inherited turn twice (#6642). Claude Code stamps each copied
-  // assistant line with the session that produced it (`requestSessionId`); the last line naming
-  // another session marks the end of the inherited part, and only what follows is the fork's own.
-  let start = 0;
-  lines.forEach((l, i) => {
-    if (l.requestSessionId && l.sessionId && l.requestSessionId !== l.sessionId) start = i + 1;
-  });
-  // A session Claude Code continues under a new id starts with a byte-for-byte copy of the old
-  // file, its lines keeping the OLD sessionId and no requestSessionId, so the check above misses
-  // it and the whole old history was saved again under the new id (#6960). The file's last
-  // sessionId is the session being read; a line naming any other was copied in.
-  let own: string | undefined;
-  for (const l of lines) own = l.sessionId ?? own;
-
-  for (const line of lines.slice(start)) {
-    if (line.sessionId && line.sessionId !== own) continue;
+  // Only the session's own lines: a fork's or a continuation's copied history is already saved.
+  for (const line of ownSessionLines(lines)) {
     // A message the human typed while a turn was still running is NOT a type:"user" line: Claude
     // Code stores it only as a `queued_command` attachment. Keep the human ones as user turns at
     // their position; other origins (e.g. `task-notification`) are not the human speaking (#6480).

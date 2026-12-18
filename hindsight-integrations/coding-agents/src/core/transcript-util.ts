@@ -15,6 +15,9 @@ export const TOOL_TEXT_CAP = 2000;
  *                         the entire message
  *    <system-reminder>    same class; today it only rides inside `tool_result` blocks, which the
  *                         Claude reader already drops, so this is insurance against it moving
+ *    <side-sessions-event>, <ci-monitor-event>  Claude Code desktop reports a finished side
+ *                         session / CI check this way; retained as the user's words they became
+ *                         dozens of copies of one fake preference in a bank (#7262)
  *    <hindsight_knowledge>, <hindsight_knowledge_refresh>  the pre-rename names of the page
  *                         preamble tags, still in transcripts recorded before it. Remove in 2.x.
  *    <t3_code_instructions>, <runtime_info>, <assistant_citations>  T3 Code wraps the user's turn
@@ -22,7 +25,7 @@ export const TOOL_TEXT_CAP = 2000;
  *  Tag-structural, not content-guessing. The block is removed and any surrounding text KEPT — a
  *  message that is nothing but a wrapper then renders empty and is dropped as a no-content turn. */
 const MEMORY_TAG_RE =
-  /<(hook_prompt|task-notification|system-reminder|hindsight_memory|hindsight_memories|hindsight_bank|relevant_memories|user_feedback|hindsight_pages|hindsight_page_refresh|hindsight_knowledge|hindsight_knowledge_refresh|t3_code_instructions|runtime_info|assistant_citations)\b[\s\S]*?<\/\1>/g;
+  /<(hook_prompt|task-notification|system-reminder|side-sessions-event|ci-monitor-event|hindsight_memory|hindsight_memories|hindsight_bank|relevant_memories|user_feedback|hindsight_pages|hindsight_page_refresh|hindsight_knowledge|hindsight_knowledge_refresh|t3_code_instructions|runtime_info|assistant_citations)\b[\s\S]*?<\/\1>/g;
 
 export function stripInjectedMemory(s: string): string {
   return s.replace(MEMORY_TAG_RE, "");
@@ -45,6 +48,38 @@ export function promptQuery(prompt: string, strip: readonly string[] = []): stri
   let q = stripInjectedMemory(prompt).replace(HOST_LINE_RE, "");
   for (const re of strip) q = q.replace(new RegExp(re, "gm"), "");
   return q.trim() || prompt.trim();
+}
+
+/**
+ * A Claude Code transcript's lines without the history it copied in from another session, which is
+ * already in that session's document: saving it again stored and extracted every turn twice.
+ * Both the Stop hook's write-back and the session append read through this one rule.
+ *
+ * - A fork (`/fork`, `--fork-session`, the Agent SDK's `forkSession`) starts with a copy of its
+ *   parent's history under the fork's own sessionId. Claude Code stamps each copied assistant line
+ *   with the parent's id as `requestSessionId` (#6642); `forkSession` stamps every copied line with
+ *   `forkedFrom.sessionId`, and older SDKs wrote only that (#7605). Not every copied line is stamped
+ *   (a `/fork` copy's user lines are not), so everything up to the LAST line naming another session
+ *   is inherited. Known gap: unstamped lines a `/fork` copy ends with (a prompt the parent never
+ *   answered) still read as the fork's own; `forkSession` copies have no such gap.
+ * - A session Claude Code continues under a new id starts with a copy of the old file, its lines
+ *   keeping the OLD sessionId (#6960): a line whose sessionId is not `own` was copied in.
+ *
+ * `own` is the session being read: the file's last sessionId when not given (the write-back reads
+ * the whole file). Other harnesses' lines carry none of these fields and pass through unchanged.
+ */
+export function ownSessionLines<
+  T extends { sessionId?: unknown; requestSessionId?: unknown; forkedFrom?: unknown },
+>(lines: T[], own?: string): T[] {
+  const sid = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+  own ??= lines.reduce<string | undefined>((last, l) => sid(l.sessionId) ?? last, undefined);
+  let start = 0;
+  lines.forEach((l, i) => {
+    const self = sid(l.sessionId) ?? own;
+    const parent = (l.forkedFrom as { sessionId?: unknown } | null | undefined)?.sessionId;
+    if ([l.requestSessionId, parent].some((s) => sid(s) && s !== self)) start = i + 1;
+  });
+  return lines.slice(start).filter((l) => !sid(l.sessionId) || l.sessionId === own);
 }
 
 export function truncate(s: string, max = TOOL_TEXT_CAP): string {

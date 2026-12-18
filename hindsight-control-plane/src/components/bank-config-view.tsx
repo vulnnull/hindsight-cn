@@ -102,6 +102,7 @@ interface ProfileData {
 }
 
 type RetainEdits = {
+  retain_chunking: string | null;
   retain_chunk_size: number | null;
   retain_structured_chunk_size: number | null;
   retain_extraction_mode: string | null;
@@ -388,6 +389,7 @@ function parseEntityLabels(raw: unknown): LabelGroup[] | null {
 
 function retainSlice(config: Record<string, any>): RetainEdits {
   return {
+    retain_chunking: config.retain_chunking ?? null,
     retain_chunk_size: config.retain_chunk_size ?? null,
     retain_structured_chunk_size: config.retain_structured_chunk_size ?? null,
     retain_extraction_mode: config.retain_extraction_mode ?? null,
@@ -1696,6 +1698,13 @@ function getExtractionModes(t: (key: string) => string): { value: string; label:
     { value: "custom", label: t("extractionModeCustom") },
   ];
 }
+// retain_chunking values (config.RETAIN_CHUNKING_MODES): scan only changes how conversations are cut.
+function getChunkingModes(t: (key: string) => string): { value: string; label: string }[] {
+  return [
+    { value: "fixed", label: t("chunkingFixed") },
+    { value: "scan", label: t("chunkingScan") },
+  ];
+}
 const INHERIT_SENTINEL = "__inherit__";
 
 /**
@@ -1848,6 +1857,30 @@ function RetainStrategyForm({
           </SelectContent>
         </Select>
       </FieldRow>
+      <FieldRow label={t("chunkingLabel")} description={t("chunkingDescription")}>
+        <Select
+          value={values.retain_chunking ?? (isOverride ? INHERIT_SENTINEL : "")}
+          onValueChange={(val) =>
+            onChange({ retain_chunking: val === INHERIT_SENTINEL ? null : val || null })
+          }
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue placeholder={isOverride ? t("inherited") : undefined} />
+          </SelectTrigger>
+          <SelectContent>
+            {isOverride && (
+              <SelectItem value={INHERIT_SENTINEL}>
+                <span className="text-muted-foreground italic">{t("inherited")}</span>
+              </SelectItem>
+            )}
+            {getChunkingModes(t).map((opt) => (
+              <SelectItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </FieldRow>
       <FieldRow label={t("chunkSizeLabel")} description={t("chunkSizeDescription")}>
         <Input
           type="number"
@@ -1966,6 +1999,7 @@ function RetainStrategiesPanel({
         name: "",
         values: {
           retain_extraction_mode: null,
+          retain_chunking: null,
           retain_chunk_size: null,
           retain_structured_chunk_size: null,
           retain_mission: null,

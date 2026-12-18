@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readJsonl } from "./jsonl";
+import { jsonlLines, readJsonl } from "./jsonl";
 import { fingerprintTurns, planRetain } from "./retain-cursor";
 import { readClaudeTranscript } from "./transcript";
 
@@ -62,6 +62,27 @@ describe("readJsonl", () => {
     expect(lines[1]).toBe("second");
   });
 
+  it("keeps multi-byte characters whole across many read boundaries in one long record", () => {
+    // 2-, 3- and 4-byte characters after a 1-byte prefix (9 bytes per repeat): the 64KB boundaries
+    // land inside a character in most chunks, so a split sequence must be rejoined before decoding.
+    const record = "x" + "€é😀".repeat(100_000);
+    writeFileSync(file, `${record}\nafter\n`);
+    expect(read()).toEqual([record, "after"]);
+  });
+
+  it("reads multi-MB records in time linear in their length (#7189)", () => {
+    // The old reader re-searched the whole unfinished record on every 64KB chunk, so time grew with
+    // the square of the record length: a 192MB record took minutes, past the 60s Stop-hook timeout.
+    // This 32MB one took 7-27s with the old reader (M-series Mac) and ~20ms with the linear one.
+    const record = "y".repeat(32 * 1024 * 1024);
+    writeFileSync(file, `short\n${record}\nlast`);
+    const started = performance.now();
+    const lines = read();
+    const elapsed = performance.now() - started;
+    expect(lines).toEqual(["short", record, "last"]);
+    expect(elapsed).toBeLessThan(2000);
+  });
+
   it("yields nothing for a missing file instead of throwing", () => {
     expect(read()).toEqual([]);
   });
@@ -117,5 +138,30 @@ describe("append cursor on a huge transcript (#4380)", () => {
       mode: "append",
       fromTurn: before.length,
     });
+  });
+});
+
+describe("jsonlLines", () => {
+  it("gives each line's byte offsets, from a start offset, and leaves an unfinished line", () => {
+    writeFileSync(file, "aé\nbb\ncc");
+    expect([...jsonlLines(file)]).toEqual([
+      { text: "aé", at: 0, end: 4 },
+      { text: "bb", at: 4, end: 7 },
+    ]);
+    expect([...jsonlLines(file, { from: 4, partial: true })]).toEqual([
+      { text: "bb", at: 4, end: 7 },
+      { text: "cc", at: 7, end: 9 },
+    ]);
+  });
+
+  it("skips a line over the cap without decoding it, across many reads (#7658)", () => {
+    const big = "z".repeat(200_000);
+    writeFileSync(file, `a\n${big}\nb\n${big}`);
+    expect([...jsonlLines(file, { maxLineBytes: 100_000, partial: true })]).toEqual([
+      { text: "a", at: 0, end: 2 },
+      { at: 2, end: 200_003 },
+      { text: "b", at: 200_003, end: 200_005 },
+      { at: 200_005, end: 400_005 },
+    ]);
   });
 });

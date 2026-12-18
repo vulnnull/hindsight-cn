@@ -131,6 +131,37 @@ Maximum number of characters for a single JSONL line or conversation turn to kee
 
 Default: unset, which uses `retain_chunk_size`
 
+### retain_chunking {#retain-chunking}
+
+How retain cuts a document into pieces before fact extraction. *Experimental.*
+
+| Value | What it does |
+|-------|--------------|
+| `fixed` *(default)* | Cuts every `retain_chunk_size` characters, wherever that lands |
+| `scan` | Cuts a **conversation** where one task or topic ends and the next begins, so each piece is extracted whole. Anything else is cut as `fixed` |
+
+**Figure: Scan chunking: cut a conversation by task, not by size.** An animated diagram on the docs site; its narration, step by step:
+
+- **fixed**
+  1. With fixed chunking, retain cuts the text every ~3,000 characters, wherever that lands.
+  2. The cuts fall in the middle of tasks: the fix and the user's verdict on it end up in different chunks.
+  3. Each chunk is extracted on its own, so no call sees a whole task.
+  4. The memories hold pieces of each thread. Which fix was right? Which change was shipped?
+- **scan**
+  1. With scan, Hindsight first writes a short outline: one line per turn.
+  2. One LLM call reads the outline and says where each task starts.
+  3. The conversation becomes one piece per task. Tiny pieces join a neighbour; huge ones are capped at 40k characters.
+  4. Each piece goes through normal fact extraction as one chunk.
+  5. Fewer memories, each holding a whole thread: what was tried, what worked, and the verdict.
+
+With `scan`, one LLM call reads a one-line-per-turn outline of the conversation (who, when, size, the first 160 characters of each turn) and returns the turn where each task starts. Hindsight cuts there: a piece under 3 turns joins its neighbour, and no piece is over 40,000 characters. Each piece then goes through normal fact extraction as one chunk, so the attempt, its result and the verdict on it land in the same memory. On a long coding session that also means far fewer extraction calls: a 925k-character session took about a minute instead of about twenty.
+
+A conversation is JSON lines, or one JSON array, of `{"content", "role"?, "timestamp"?}` turns. Prose, markdown and a single JSON object are cut as `fixed`. The `chunks` extraction mode and batch extraction always cut as `fixed`.
+
+Set it per bank here, per [retain strategy](../configuration.md#retain), or server-wide with [`HINDSIGHT_API_RETAIN_CHUNKING`](../configuration.md#retain). In the control plane it is the **Chunking** selector in the bank's retain settings.
+
+Default: `fixed`
+
 See [Retain configuration](../configuration.md#retain) for environment variable names and defaults.
 
 ### entity_labels {#entity-labels}

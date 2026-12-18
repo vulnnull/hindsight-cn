@@ -267,6 +267,9 @@ import type {
   IngestKnowledgeTextsData,
   IngestKnowledgeTextsErrors,
   IngestKnowledgeTextsResponses,
+  InvalidateMemoriesData,
+  InvalidateMemoriesErrors,
+  InvalidateMemoriesResponses,
   ListAuditLogsData,
   ListAuditLogsErrors,
   ListAuditLogsResponses,
@@ -899,6 +902,27 @@ export const getMemories = <ThrowOnError extends boolean = false>(
 ) =>
   (options.client ?? client).post<GetMemoriesResponses, GetMemoriesErrors, ThrowOnError>({
     url: "/v1/default/banks/{bank_id}/memories/get",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Invalidate memory units
+ *
+ * Invalidate up to 1000 world/experience memories in one request, each exactly as PATCH /memories/{memory_id} with state 'invalidated' does (archived, excluded from recall, reversible one at a time with state 'valid'). The work runs in one transaction and queues consolidation and graph maintenance once. Each ID gets a status; an unknown ID does not stop the others. A malformed ID fails the request with 400.
+ */
+export const invalidateMemories = <ThrowOnError extends boolean = false>(
+  options: Options<InvalidateMemoriesData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    InvalidateMemoriesResponses,
+    InvalidateMemoriesErrors,
+    ThrowOnError
+  >({
+    url: "/v1/default/banks/{bank_id}/memories/invalidate",
     ...options,
     headers: {
       "Content-Type": "application/json",

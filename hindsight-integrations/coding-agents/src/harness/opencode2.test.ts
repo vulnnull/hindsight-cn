@@ -126,6 +126,7 @@ function fakeCore(overrides: Partial<Record<string, unknown>> = {}) {
     getInjection: vi.fn(() => "<hindsight_memories>remember</hindsight_memories>"),
     onSessionIdle: vi.fn(async () => {}),
     onCompacted: vi.fn(),
+    flush: vi.fn(async () => {}),
     ...overrides,
   };
   return core as unknown as RuntimeCore & typeof core;
@@ -294,10 +295,66 @@ describe("opencode2 adapter", () => {
 
   it("aborts the event subscription on teardown", async () => {
     const fake = fakeContext();
-    const cleanup = await wireOpencode2Runtime(fakeCore(), fake.ctx);
+    const core = fakeCore();
+    const cleanup = await wireOpencode2Runtime(core, fake.ctx);
     expect(fake.subscribeSignal?.aborted).toBe(false);
-    cleanup();
+    await cleanup();
     expect(fake.subscribeSignal?.aborted).toBe(true);
+    expect(core.flush).toHaveBeenCalledOnce();
+  });
+});
+
+/**
+ * #7671: a one-shot `opencode2 run` unloads the plugin right after its last idle event, while that
+ * event's write-back is still reading the transcript back. The teardown has to hold the exit until
+ * the retain lands, or the run loses its final exchange.
+ */
+describe("opencode2 teardown waits for the last write-back (#7671)", () => {
+  it("does not resolve until the idle event's retain has been sent and settled", async () => {
+    const { RuntimeCore } = await import("../core/runtime");
+    const { resolveConfig } = await import("../core/config");
+    let landed = false;
+    let releaseRetain: (() => void) | undefined;
+    const client = {
+      bank: "bank-1",
+      supportsAppendRetain: async () => true,
+      listDocumentIds: async () => new Set(["git:seeded"]),
+      listPages: async () => ({ items: [] }),
+      reflect: async () => "",
+      retain: vi.fn(
+        () =>
+          new Promise<void>((r) => {
+            releaseRetain = () => {
+              landed = true;
+              r();
+            };
+          })
+      ),
+    };
+    const core = new RuntimeCore(client as never, "bank-1", resolveConfig({}), "opencode2");
+    const fake = fakeContext();
+    // The host is still answering the transcript read when the run starts to exit.
+    let answer: ((m: unknown[]) => void) | undefined;
+    (fake.ctx as unknown as { session: { context: unknown } }).session.context = () =>
+      new Promise((r) => (answer = r));
+    const cleanup = await wireOpencode2Runtime(core, fake.ctx);
+    await fake.prompt()({ sessionID: "ses_1", prompt: { text: "hi" } });
+    await fake.emit({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
+
+    let done = false;
+    const exiting = cleanup().then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(done).toBe(false); // still fetching: nothing sent yet, but the exit is held
+
+    answer?.([
+      { type: "user", text: "hi" },
+      { type: "assistant", content: [{ type: "text", text: "the final answer" }] },
+    ]);
+    await vi.waitFor(() => expect(client.retain).toHaveBeenCalledOnce());
+    expect(done).toBe(false); // sent, not yet acknowledged
+    releaseRetain?.();
+    await exiting;
+    expect(landed).toBe(true);
   });
 });
 
@@ -370,7 +427,7 @@ describe("opencode2 admits this project's sessions the prompt hook never saw (#7
     const first = fakeContext();
     const unload = await wireOpencode2Runtime(fakeCore(), first.ctx);
     await first.prompt()({ sessionID: "ses_1", prompt: { text: "a" } });
-    unload();
+    await unload();
     // The host loads the plugin again; the session goes on without a new prompt.
     const second = fakeContext();
     second.sessionDirs.ses_1 = "/proj";

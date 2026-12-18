@@ -173,8 +173,8 @@ export interface ClientOpts {
   /** Pages one page search returns. Default `DEFAULT_PAGE_SEARCH_LIMIT`. Lives on the
    *  client so every caller — the hook's injection and the MCP tool — shares one value. */
   pageSearchLimit?: number;
-  /** Score floors every page search sends as `min_scores` (config `pageSearchMinScores`). Absent
-   *  = no floor, the server's own default. */
+  /** Score floors every page search sends as `min_scores` (config `pageSearchMinScores`, which
+   *  supplies `DEFAULT_PAGE_SEARCH_MIN_SCORES` when unset). Absent here = no floor. */
   pageSearchMinScores?: PageSearchMinScores;
   /** Recall-body overrides, merged key-by-key over `DEFAULT_RECALL_OPTIONS`. Passed through to
    *  the API as given (`types`, `max_tokens`, `budget`, …); `query` is never overridable. */
@@ -389,6 +389,18 @@ export const DEFAULT_MAX_PARALLEL_RETAINS = 10;
  *  "Conventions") and a three-hit cut drops one. Ten snippets is a few hundred tokens on a call the
  *  agent made deliberately. */
 export const DEFAULT_PAGE_SEARCH_LIMIT = 10;
+/** Hard cap on one request when the caller gives none (see `req`). */
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+/** The floor page search sends when `pageSearchMinScores` is unset (#5721). Search ranks pages, it
+ *  does not grade them, so with no floor every query gets every page back and the agent reads
+ *  unrelated openings as answers. Measured on the server's default embedder (bge-small-en-v1.5):
+ *  unrelated or nonsense queries scored 0.37-0.53 against every page, the right page for a real
+ *  question 0.63-0.76; 0.55 sits between them. Semantic only: the keyword half matches ANY shared
+ *  word, so it bites on short queries (the agent's own tool calls) more than on the hook's
+ *  injection, whose long prompt usually shares a word with most pages. No keyword floor, because
+ *  BM25's scale depends on the server's text-search backend. Other embedders score on other
+ *  scales, which is what the setting is for. */
+export const DEFAULT_PAGE_SEARCH_MIN_SCORES: Readonly<PageSearchMinScores> = { semantic: 0.55 };
 /**
  * The recall body this client sends when `recallOptions` overrides nothing — one object rather
  * than a field per parameter, so a new recall parameter needs no plumbing here.
@@ -529,11 +541,18 @@ function signalOnlyDispatcher(timeoutMs = CONNECT_TIMEOUT_MS): unknown {
   );
 }
 
-/** fetch followed a redirect that left the API's host: whatever answered is not Hindsight. Compared
- *  by hostname so an http -> https upgrade (port 80 -> 443) still counts as the same server. */
-function offHostRedirect(r: Response, url: string): boolean {
-  return r.redirected && new URL(r.url).hostname !== new URL(url).hostname;
-}
+/** The statuses fetch itself follows (Fetch spec "redirect status"). */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+/** Same-host redirects followed per request before giving up; fetch's own cap is 20. */
+const MAX_REDIRECTS = 5;
+/** Headers fetch removes once a redirect changes origin, and once one drops the body. */
+const CROSS_ORIGIN_DROPPED = new Set(["authorization", "proxy-authorization", "cookie"]);
+const BODY_HEADERS = new Set([
+  "content-type",
+  "content-encoding",
+  "content-language",
+  "content-location",
+]);
 
 export class HindsightClient {
   readonly apiUrl: string;
@@ -555,7 +574,8 @@ export class HindsightClient {
   readonly maxParallelRetains: number;
   readonly observationScopes: ObservationScopes;
   readonly pageSearchLimit: number;
-  private readonly pageSearchMinScores?: PageSearchMinScores;
+  /** Cleared once the server refused the floors (a bank whose pages an external store searches). */
+  private pageSearchMinScores?: PageSearchMinScores;
   readonly recallOptions: Record<string, unknown>;
   /** The tag filter recall and reflect send: `{}` when no recallTags are configured. */
   private readonly tagFilter: { tags?: string[]; tags_match?: TagsMatch };
@@ -639,7 +659,11 @@ export class HindsightClient {
    * A redirect to ANOTHER host is treated the same way, then thrown if it persists. An auth proxy
    * (Cloudflare Access) answers an expired token with a 302 to its login page; fetch followed it
    * and got a 200 HTML page, which every caller read as success, so a session save was marked done
-   * and the transcript lost (#7286). Same-host redirects (http -> https) are still followed.
+   * and the transcript lost (#7286). Redirects are followed here, not by fetch: fetch drops only
+   * `Authorization` when it follows one to another host, so `apiHeaders` and the header command's
+   * output (Cloudflare Access secrets) reached it (#7675). Same-host redirects (http -> https, a
+   * moved path) are followed with fetch's method and header rules; another host is never sent a
+   * request, and neither is a plain-http downgrade of the API's own host.
    */
   private async fetchWithAuth(
     url: string,
@@ -655,18 +679,78 @@ export class HindsightClient {
     // extension; other runtimes ignore the extra field.
     const bunTimeout = init.signal && "Bun" in globalThis ? { timeout: false as const } : {};
     let fromCommands = (await this.headersProvider?.(false)) ?? {};
-    const send = () =>
-      fetch(url, {
-        ...init,
-        headers: this.headers(fromCommands),
-        ...bunTimeout,
-        ...(dispatcher ? { dispatcher } : {}),
-      } as RequestInit);
+    // Compared by hostname so an http -> https upgrade (port 80 -> 443) still counts as the same
+    // server. Set by send() when it stopped at a redirect to another host, or at an https -> http
+    // downgrade: fetch followed that one, sending `apiHeaders` in clear text.
+    const host = new URL(url).hostname;
+    let offHost: URL | undefined;
+    const send = async (): Promise<Response> => {
+      offHost = undefined;
+      let target = url;
+      let method = init.method ?? "GET";
+      let body = init.body;
+      // fetch's header rules once a hop changes origin (another port or scheme on the same
+      // hostname) or drops the body: those headers stay behind for the rest of the chain.
+      let crossOrigin = false;
+      let bodyDropped = false;
+      for (let hops = 0; ; hops++) {
+        const headers = this.headers(fromCommands);
+        for (const k of Object.keys(headers)) {
+          const name = k.toLowerCase();
+          if (
+            (crossOrigin && CROSS_ORIGIN_DROPPED.has(name)) ||
+            (bodyDropped && BODY_HEADERS.has(name))
+          )
+            delete headers[k];
+        }
+        const r = await fetch(target, {
+          ...init,
+          method,
+          body,
+          headers,
+          redirect: "manual",
+          ...bunTimeout,
+          ...(dispatcher ? { dispatcher } : {}),
+        } as RequestInit);
+        // A host whose own fetch ignores `redirect: "manual"` (DSH runs plugins on its own) has
+        // already followed it: at least still refuse another host's answer as Hindsight's (#7286).
+        if (r.redirected && new URL(r.url).hostname !== host) {
+          offHost = new URL(r.url);
+          return r;
+        }
+        const location = REDIRECT_STATUSES.has(r.status) ? r.headers.get("location") : null;
+        if (!location) return r;
+        const next = new URL(location, target);
+        const from = new URL(target);
+        if (next.hostname !== host || (from.protocol === "https:" && next.protocol !== "https:")) {
+          offHost = next;
+          return r;
+        }
+        await r.body?.cancel();
+        if (hops === MAX_REDIRECTS)
+          throw new Error(
+            `${init.method ?? "GET"} ${url.split("?")[0]} redirected more than ${MAX_REDIRECTS} times`
+          );
+        // fetch's rules: 303 turns anything but GET/HEAD into a bodiless GET, 301/302 do so for POST
+        // only, 307/308 replay the method and body as they were.
+        if (
+          r.status === 303
+            ? method !== "GET" && method !== "HEAD"
+            : r.status <= 302 && method === "POST"
+        ) {
+          method = "GET";
+          body = undefined;
+          bodyDropped = true;
+        }
+        if (next.origin !== from.origin) crossOrigin = true;
+        target = next.href;
+      }
+    };
     let r = await send();
     // 403 too, not only 401: an auth proxy rejects a stale header with 403. The cost on a real
     // permission 403 is one re-run of the header command (cached otherwise) and no retry, since
     // nothing changed.
-    if (r.status === 401 || r.status === 403 || offHostRedirect(r, url)) {
+    if (r.status === 401 || r.status === 403 || offHost) {
       const tokenChanged = this.refreshToken();
       const fresh = (await this.headersProvider?.(true)) ?? {};
       const headersChanged = JSON.stringify(fresh) !== JSON.stringify(fromCommands);
@@ -676,13 +760,19 @@ export class HindsightClient {
         r = await send();
       }
     }
-    if (offHostRedirect(r, url)) {
+    if (offHost) {
       await r.body?.cancel();
+      // Only a downgrade stops on the API's own hostname.
+      const why =
+        offHost.hostname === host
+          ? "plain http, refused so the credentials are not sent unencrypted. Use the https URL " +
+            "as apiUrl in ~/.hindsight/coding-agent.json"
+          : "most likely an auth proxy (e.g. Cloudflare Access) sending an expired or missing " +
+            "credential to its login page. Check apiHeaders / apiHeadersCommand in " +
+            "~/.hindsight/coding-agent.json";
       throw new Error(
-        `${init.method ?? "GET"} ${url.split("?")[0]} was redirected to ${new URL(r.url).origin} ` +
-          "and never reached Hindsight — most likely an auth proxy (e.g. Cloudflare Access) " +
-          "sending an expired or missing credential to its login page. Check apiHeaders / " +
-          "apiHeadersCommand in ~/.hindsight/coding-agent.json"
+        `${init.method ?? "GET"} ${url.split("?")[0]} was redirected to ${offHost.origin} ` +
+          `and never reached Hindsight — ${why}`
       );
     }
     return r;
@@ -707,7 +797,7 @@ export class HindsightClient {
     url: string,
     body?: unknown,
     tolerate: number[] = [],
-    timeoutMs = 15_000
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
   ): Promise<Response> {
     // Hard cap on EVERY request: a stalled server (pool deadlock, network) must degrade to a
     // memoryless turn — never hang a host that awaits us (opencode blocks its BOOT on plugin init).
@@ -871,15 +961,18 @@ export class HindsightClient {
   }
 
   /**
-   * The tags on one document, or undefined when the bank holds none with that id. Read from the
-   * document LISTING narrowed by `q` (a substring match on the id, so the exact id is picked out of
-   * the page) rather than GET /documents/{id}, which also sends the document's full text: the
-   * caller, the git-log freshness check on SessionStart, reads a ~100k-character document for one tag.
+   * The tags on one document, or undefined when the bank holds none with that id among the
+   * documents tagged `scopeTag` (a tag the document always carries). Read from the document
+   * LISTING narrowed by that tag rather than GET /documents/{id}, which also sends the document's
+   * full text: the caller, the git-log freshness check on SessionStart, reads a ~100k-character
+   * document for one tag. Not narrowed by `q`: the server matches it against the id AND the stored
+   * text of every document, with no index, which in a bank of git diffs outlasts the timeout (#7214).
    */
-  async documentTags(documentId: string): Promise<string[] | undefined> {
+  async documentTags(documentId: string, scopeTag: string): Promise<string[] | undefined> {
     const limit = 100;
+    const tag = encodeURIComponent(scopeTag);
     for (let offset = 0; ; offset += limit) {
-      const q = `?q=${encodeURIComponent(documentId)}&limit=${limit}&offset=${offset}`;
+      const q = `?tags=${tag}&tags_match=all_strict&limit=${limit}&offset=${offset}`;
       const r = await this.req("GET", this.bankUrl(`/documents${q}`));
       const j = (await r.json()) as { items?: { id?: string; tags?: string[] }[]; total?: number };
       const items = j.items ?? [];
@@ -1334,8 +1427,38 @@ export class HindsightClient {
     // No `recallTags` here (#6967): seeded pages carry `knowledge:*` topic tags, not repo tags, so
     // a repo filter would hide every one of them.
     // A GET carries no body, so the floors ride JSON-encoded (#7576). Older servers ignore it.
-    if (this.pageSearchMinScores) q.set("min_scores", JSON.stringify(this.pageSearchMinScores));
-    const r = await this.pagesReq("GET", `/search?${q}`, undefined, [], opts.timeoutMs);
+    const floors = this.pageSearchMinScores;
+    if (floors) q.set("min_scores", JSON.stringify(floors));
+    const t0 = Date.now();
+    let r = await this.pagesReq(
+      "GET",
+      `/search?${q}`,
+      undefined,
+      floors ? [400] : [],
+      opts.timeoutMs
+    );
+    if (floors && r?.status === 400) {
+      // A bank whose pages an external store searches refuses any floor, and with one on by
+      // default every search there would fail. Retry without it only for that 400 (its detail
+      // names min_scores); the floors are dropped only once the retry worked. Remembered per
+      // process only: a hook harness starts one per prompt, so such a bank pays a second request
+      // per injection. Rare enough to accept; the retry gets only the time left, so the hook's
+      // injectTimeoutMs still bounds both.
+      const detail = await r.text();
+      if (!detail.includes("min_scores"))
+        throw new Error(
+          // Same shape as `req`'s error, so a 400 reads the same whichever path raised it.
+          `GET ${this.bankUrl(pagesPath("/search", this.legacyPagesPaths))} -> 400 ${detail}${this.authHint(400)}`
+        );
+      const left = (opts.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS) - (Date.now() - t0);
+      if (left <= 0) throw new Error("page search timed out after the server refused min_scores");
+      q.delete("min_scores");
+      r = await this.pagesReq("GET", `/search?${q}`, undefined, [], left);
+      if (r?.ok) {
+        this.log(`[pages] server refused min_scores for ${this.bank}; searching without a floor`);
+        this.pageSearchMinScores = undefined;
+      }
+    }
     // Routed through the same check as every other page endpoint. Without it a server with no
     // pages API parsed its own 404 body into zero hits and reported "nothing matched"
     // forever, which reads as an empty bank rather than a missing feature.

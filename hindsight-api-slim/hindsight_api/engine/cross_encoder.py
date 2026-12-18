@@ -64,6 +64,7 @@ from ..config import (
     RerankerMemberConfig,
 )
 from .aiohttp_session import LoopLocal, LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
+from .azure_entra import azure_entra_token, is_azure_entra
 from .bank_attribution import reranker_bank_attribution_headers
 from .decision_model import DecisionModel
 from .llm_trace import RERANK_SCOPE, record_retried_model_attempt, trace_model_call
@@ -807,10 +808,9 @@ class CohereCompatibleRerankClient:
         self.initialized = False
         self._session = LoopLocalSession(
             timeout=per_phase_timeout(timeout),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
+            headers={"Content-Type": "application/json"}
+            if is_azure_entra(api_key)
+            else {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
         )
 
     async def initialize(self) -> None:
@@ -854,9 +854,12 @@ class CohereCompatibleRerankClient:
         if self.extra_body:
             body.update(self.extra_body)
 
+        headers = reranker_bank_attribution_headers()
+        if is_azure_entra(self.api_key):
+            headers = {**headers, "Authorization": f"Bearer {await azure_entra_token()}"}
         async with self._session.get().post(
             self.rerank_url,
-            headers=reranker_bank_attribution_headers(),
+            headers=headers,
             json=body,
         ) as response:
             await raise_for_status(response)

@@ -236,6 +236,7 @@ from hindsight_api.engine.reflect import ReflectNoAnswerError, ReflectToolCallEr
 from hindsight_api.engine.response_models import (
     DIRECTIVE_PRIORITY_MAX,
     DIRECTIVE_PRIORITY_MIN,
+    MAX_MEMORY_IDS_PER_INVALIDATE,
     VALID_RECALL_FACT_TYPES,
     Budget,
     ConsolidationStrategiesPreview,
@@ -244,6 +245,7 @@ from hindsight_api.engine.response_models import (
     DryRunExtractionResult,
     FieldWithDefault,
     MemoryFact,
+    MemoryInvalidateResult,
     MentalModelTrigger,
     MinScores,
     PageSearchScores,
@@ -2701,6 +2703,33 @@ class GetMemoryUnitsRequest(BaseModel):
         max_length=MAX_MEMORY_IDS_PER_GET,
         description=f"Memory unit IDs to fetch, at most {MAX_MEMORY_IDS_PER_GET}. Duplicates are fetched once.",
     )
+
+
+class InvalidateMemoriesRequest(BaseModel):
+    """Request body for invalidating several memories at once."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "memory_ids": ["0b6e1d2a-6f0c-4a51-9d7e-3c2f4f1a9b10", "5c9a7e44-2b1d-4c3e-8f6a-1d2e3f4a5b6c"],
+                "reason": "duplicate",
+            }
+        }
+    )
+
+    memory_ids: list[str] = Field(
+        min_length=1,
+        max_length=MAX_MEMORY_IDS_PER_INVALIDATE,
+        description=f"World/experience memory IDs to invalidate, at most {MAX_MEMORY_IDS_PER_INVALIDATE}. "
+        "Duplicates count once.",
+    )
+    reason: str | None = Field(default=None, description="Optional free-text reason recorded on every memory.")
+
+
+class InvalidateMemoriesResponse(BaseModel):
+    """One result per distinct requested ID, in request order."""
+
+    results: list[MemoryInvalidateResult]
 
 
 class GetMemoryUnitsResponse(BaseModel):
@@ -5770,6 +5799,45 @@ def _register_routes(app: FastAPI):
             raise
         except Exception as e:
             raise _internal_error(e, f"/v1/default/banks/{bank_id}/memories/get")
+
+    @app.post(
+        "/v1/default/banks/{bank_id}/memories/invalidate",
+        summary="Invalidate memory units",
+        description=(
+            f"Invalidate up to {MAX_MEMORY_IDS_PER_INVALIDATE} world/experience memories in one request, each "
+            "exactly as PATCH /memories/{memory_id} with state 'invalidated' does (archived, excluded from "
+            "recall, reversible one at a time with state 'valid'). The work runs in one transaction and "
+            "queues consolidation and graph maintenance once. Each ID gets a status; an unknown ID does not "
+            "stop the others. A malformed ID fails the request with 400."
+        ),
+        operation_id="invalidate_memories",
+        response_model=InvalidateMemoriesResponse,
+        tags=["Memory"],
+        responses=_BANK_NOT_FOUND_RESPONSES,
+    )
+    @audited("invalidate_memories")
+    async def api_invalidate_memories(
+        bank_id: str,
+        request: InvalidateMemoriesRequest,
+        request_context: RequestContext = Depends(get_request_context),
+    ):
+        """Invalidate several memory units by ID."""
+        try:
+            results = await app.state.memory.invalidate_memory_units(
+                bank_id=bank_id,
+                memory_ids=request.memory_ids,
+                reason=request.reason,
+                request_context=request_context,
+            )
+            return InvalidateMemoriesResponse(results=results)
+        except OperationValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.reason)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except (AuthenticationError, HTTPException):
+            raise
+        except Exception as e:
+            raise _internal_error(e, f"/v1/default/banks/{bank_id}/memories/invalidate")
 
     @app.get(
         "/v1/default/banks/{bank_id}/memories/{memory_id}",

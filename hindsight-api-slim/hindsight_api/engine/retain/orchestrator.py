@@ -70,6 +70,12 @@ class MemoryDefenseAllBlockedError(Exception):
         super().__init__(f"all {len(violations)} items blocked by Memory Defense policy")
 
 
+# Scan chunking reads a whole conversation at once and cuts it itself (see engine/retain/scan.py), so a
+# conversation is stored as one chunk here; any other text is chunked as usual.
+# ponytail: a conversation over this size is still cut, each part split alone.
+_WHOLE_DOCUMENT_CHARS = 2_000_000
+
+
 async def _oracle_append_operation_metadata(
     conn: Any,
     table: str,
@@ -145,6 +151,34 @@ async def _persist_facts_committed_checkpoint(
         json.dumps(checkpoint),
         json.dumps([document_id]),
         operation_uuid,
+    )
+
+
+async def _operation_committed_document(pool: Any, operation_id: str | None, document_id: str) -> bool:
+    """Whether this operation already stamped the document's crash-recovery checkpoint.
+
+    Read by an operation that runs again after its worker died: what it committed before the
+    restart is what it can skip now.
+    """
+    if not operation_id:
+        return False
+    async with acquire_with_retry(pool) as conn:
+        row = await conn.fetchrow(
+            f"SELECT result_metadata FROM {fq_table('async_operations')} WHERE operation_id = $1",
+            uuid.UUID(operation_id),
+        )
+        metadata = (conn.parse_json(row["result_metadata"]) if row else None) or {}
+    committed_doc_ids = metadata.get("facts_committed_document_ids") or []
+    if document_id in committed_doc_ids:
+        return True
+    # Legacy path: operations created before per-document checkpoint tracking only wrote
+    # facts_committed=true without document IDs. Treat those as committed only for single-doc
+    # operations.
+    document_ids = metadata.get("document_ids") or []
+    return bool(
+        metadata.get("facts_committed")
+        and not committed_doc_ids
+        and (len(document_ids) <= 1 or document_ids == [document_id])
     )
 
 
@@ -592,6 +626,7 @@ from . import timing as _timing
 from .embedding_coalescer import CoalescingEmbedder
 from .entity_labels import label_tag_keys
 from .memory_budget import PRODUCER_WAITING, RetainMemoryBudget, estimate_chunk_bytes
+from .scan import reads_whole_document
 from .types import (
     CausalRelation,
     ChunkMetadata,
@@ -2318,21 +2353,25 @@ async def retain_batch(
     # handed the wrong config (StaticConfigProxy raises ConfigFieldAccessError,
     # an AttributeError subclass, for bank-configurable fields) — which re-chunks
     # at different boundaries and makes every stored chunk look changed. Fail loud.
-    chunk_size = config.retain_chunk_size
-    structured_chunk_size = config.retain_structured_chunk_size
+    # The chunk sizes are read per content (below): scan chunking keeps a conversation whole.
     # Same reasoning for the image cap: it moves chunk boundaries in exactly the
     # same way, so it must come from this resolved config too.
     max_attachments_per_chunk = config.retain_max_attachments_per_chunk
     all_pre_chunks: list[str] = []
     chunk_to_content: list[int] = []  # maps chunk index -> index into contents
     for content_idx, content in enumerate(contents):
+        # The sizes are read first, so a wrong config object fails on the fields it always needs; scan chunking
+        # keeps a conversation whole (decided once per content: telling a conversation apart parses it).
+        size, structured_size = config.retain_chunk_size, config.retain_structured_chunk_size
+        if reads_whole_document(config, content.content):
+            size = structured_size = _WHOLE_DOCUMENT_CHARS
         # Streamed, not materialised per content: `iter_chunks` yields each chunk as it is
         # cut, so the peak here is one chunk rather than the intermediate splits an eager
         # chunker builds for the whole body (a 45 MB one cost ~130 MB live before #3756).
         for chunk in fact_extraction.iter_chunks(
             content.content,
-            chunk_size,
-            structured_chunk_size=structured_chunk_size,
+            size,
+            structured_chunk_size=structured_size,
             max_attachments_per_chunk=max_attachments_per_chunk,
         ):
             all_pre_chunks.append(chunk)
@@ -2952,14 +2991,26 @@ async def _streaming_retain_batch(
     # preserves every existing unit and skips every matching chunk, which is exactly the
     # silent no-op #3899 reports. Skipping the probe also skips its two queries.
     # `conn` is the pool: only Postgres acquires a connection for the probe.
+    #
+    # Once this same operation has committed the document's first sub-batch, though, that batch
+    # already deleted the old facts, so a later sub-batch that runs again after a worker restart
+    # resumes from the chunks it committed itself (#7291) instead of extracting them twice. It
+    # reads only its own positions: in a run that was never interrupted those are still empty, so
+    # a chunk whose text repeats one an earlier sub-batch just wrote is extracted as before.
     try:
-        if not force_reextract:
+        resumed_reextract = force_reextract and await _operation_committed_document(
+            pool, operation_id, effective_doc_id
+        )
+        if not force_reextract or resumed_reextract:
             existing_chunk_hashes = await _get_memories_recov().recovery_chunk_hashes(
                 backend=pool,
                 fq_table=fq_table,
                 bank_id=bank_id,
                 document_id=effective_doc_id,
                 content_hash=new_content_hash,
+                chunk_indices=(
+                    list(range(chunk_index_offset, chunk_index_offset + total_chunks)) if resumed_reextract else None
+                ),
             )
             if existing_chunk_hashes:
                 is_recovery = True
@@ -3931,35 +3982,11 @@ async def _streaming_retain_batch(
     facts_already_committed = False
     if operation_id and chunk_index_offset == 0 and not append_adds_text:
         try:
-            async with acquire_with_retry(pool) as conn:
-                row = await conn.fetchrow(
-                    f"SELECT result_metadata FROM {fq_table('async_operations')} WHERE operation_id = $1",
-                    uuid.UUID(operation_id),
-                )
-                if row and row["result_metadata"]:
-                    meta = (
-                        row["result_metadata"]
-                        if isinstance(row["result_metadata"], dict)
-                        else json.loads(row["result_metadata"])
-                    )
-                    committed_doc_ids = meta.get("facts_committed_document_ids") or []
-                    document_ids = meta.get("document_ids") or []
-                    # Legacy path: operations created before per-document checkpoint
-                    # tracking only wrote facts_committed=true without document IDs.
-                    # Treat those as committed only for single-doc operations.
-                    legacy_single_doc_checkpoint = (
-                        meta.get("facts_committed")
-                        and not committed_doc_ids
-                        and (len(document_ids) <= 1 or document_ids == [effective_doc_id])
-                    )
-                    if effective_doc_id in committed_doc_ids or legacy_single_doc_checkpoint:
-                        facts_already_committed = True
-                        log_buffer.append(
-                            f"[streaming] Recovery: facts already committed ({meta.get('unit_ids_count', '?')} units), "
-                            f"skipping to final ANN pass"
-                        )
+            facts_already_committed = await _operation_committed_document(pool, operation_id, effective_doc_id)
         except Exception:
             logger.warning("Failed to check operation recovery state", exc_info=True)
+        if facts_already_committed:
+            log_buffer.append("[streaming] Recovery: facts already committed, skipping to final ANN pass")
 
     if not facts_already_committed:
         # Run producer and consumer concurrently.
@@ -5314,13 +5341,14 @@ def _chunk_contents_for_delta(contents: list[RetainContent], config) -> dict[int
     result = {}
     global_chunk_idx = 0
     # Same resolved-config invariant as the streaming path — see the note there.
-    chunk_size = config.retain_chunk_size
-    structured_chunk_size = config.retain_structured_chunk_size
     for content in contents:
+        size, structured_size = config.retain_chunk_size, config.retain_structured_chunk_size
+        if reads_whole_document(config, content.content):  # scan keeps a conversation whole (see above)
+            size = structured_size = _WHOLE_DOCUMENT_CHARS
         chunks = fact_extraction.chunk_text(
             content.content,
-            chunk_size,
-            structured_chunk_size=structured_chunk_size,
+            size,
+            structured_chunk_size=structured_size,
             max_attachments_per_chunk=config.retain_max_attachments_per_chunk,
         )
         for chunk_text in chunks:

@@ -421,11 +421,12 @@ function readDshLog(file: string): string[] {
 }
 
 /**
- * pi and its fork Prime Agent: a `{type:"session", id, cwd}` header line followed by
- * `{type:"message"}` entries — the same schema from both hosts, so one body reads either.
+ * pi and its forks Prime Agent and senpi (oh-my-openagent's `omo`): a `{type:"session", id, cwd}`
+ * header line followed by `{type:"message"}` entries — the same schema from every host, so one body
+ * reads them all.
  *
  * Only the file layout differs, which is why the two callers below exist:
- *   pi           `sessions/--<encoded cwd>--/<timestamp>_<uuid>.jsonl`
+ *   pi, omo      `sessions/--<encoded cwd>--/<timestamp>_<uuid>.jsonl`
  *   Prime Agent  `sessions/<uuid>.jsonl` — flat, no per-directory folder
  *
  * Attribution is the header's `cwd` in both cases. pi's folder name is a lossy rendering of that
@@ -458,8 +459,10 @@ function piFamilySessions(files: string[], repoDir: string): HistoryImport {
   return { supported: true, sessions, unattributed };
 }
 
-function piHistory(repoDir: string, home: string): HistoryImport {
-  const root = join(home, ".pi", "agent", "sessions");
+/** `configDir` is the host's home-relative config dir: pi's `.pi`, or `.omo` for oh-my-openagent,
+ *  whose senpi engine keeps pi's session layout and schema unchanged (#5912). */
+function piHistory(repoDir: string, home: string, configDir: string): HistoryImport {
+  const root = join(home, configDir, "agent", "sessions");
   if (!existsSync(root)) return { supported: true, sessions: [] };
   // Starting pi from a subdirectory gives that subdirectory its own folder, so an exact match would
   // silently miss that history. Prefilter on the encoded name — `--<repo>--` itself plus anything
@@ -516,7 +519,9 @@ export function importLocalHistory(
     case "dsh":
       return dshHistory(repoDir, home);
     case "pi":
-      return piHistory(repoDir, home);
+      return piHistory(repoDir, home, ".pi");
+    case "omo":
+      return piHistory(repoDir, home, ".omo");
     case "prime-agent":
       return primeAgentHistory(repoDir, home);
     case "opencode":

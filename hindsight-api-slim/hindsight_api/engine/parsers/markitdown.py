@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from hindsight_api.config import DEFAULT_FILE_PARSER_MARKITDOWN_OCR_PROMPT
 
+from ..azure_entra import sync_openai_api_key
 from ..providers.openai_compatible_headers import with_openai_compatible_user_agent
 from .base import FileParser
 
@@ -173,7 +174,7 @@ class MarkitdownParser(FileParser):
         the part that genuinely has to be deferred — importing the OpenAI SDK and
         constructing the client.
         """
-        assert model is not None and base_url is not None  # guaranteed by _validate_ocr_config
+        assert api_key and model is not None and base_url is not None  # guaranteed by _validate_ocr_config
 
         try:
             from openai import OpenAI
@@ -184,7 +185,7 @@ class MarkitdownParser(FileParser):
         # everything in it, so the `**` unpack is checked as if every key could be every type --
         # one diagnostic per parameter of the callee, none of them real.
         client_kwargs: dict[str, Any] = {
-            "api_key": api_key,
+            "api_key": sync_openai_api_key(api_key),
             "base_url": base_url.strip(),
             "default_headers": with_openai_compatible_user_agent(default_headers),
         }

@@ -2758,6 +2758,10 @@ async def test_a_resumed_streaming_retain_reports_a_store_owned_documents_unit_i
             assert "async_operations" in sql, sql
             return {"result_metadata": {"facts_committed_document_ids": ["doc-1"], "unit_ids_count": 2}}
 
+        @staticmethod
+        def parse_json(value):
+            return value
+
     @asynccontextmanager
     async def _checkpoint_only(_pool):
         yield _CheckpointConn()

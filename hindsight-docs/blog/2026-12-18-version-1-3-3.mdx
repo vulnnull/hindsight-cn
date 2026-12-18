@@ -1,0 +1,231 @@
+---
+title: "What's new in Hindsight 1.3.3"
+description: Scan chunking that keeps each task in a conversation whole, Microsoft Entra ID for Azure, bulk document delete and memory invalidation, the hs-decide-1-flash Docker image, decision models from every major provider, and score floors on mental-model search
+authors: [nicoloboschi]
+date: 2026-12-18T16:00:00Z
+hide_table_of_contents: true
+tags: [release]
+---
+
+import Figure from '@site/src/components/Figure';
+import scanFigure from '@site/figures/retain-scan-chunking.json';
+import entraFigure from '@site/figures/azure-entra.json';
+
+export const Bars = ({ unit, rows }) => {
+  const max = Math.max(...rows.map((r) => r.value));
+  return (
+    <div style={{ margin: "1.5rem 0", padding: "1rem 1.25rem", border: "1px solid var(--ifm-color-emphasis-200)", borderRadius: 12 }}>
+      {rows.map((r) => (
+        <div key={r.label} style={{ display: "grid", gridTemplateColumns: "minmax(9rem, 14rem) 1fr 5.5rem", alignItems: "center", gap: "0.75rem", margin: "0.45rem 0", fontSize: "0.85rem", opacity: r.dropped ? 0.45 : 1 }}>
+          <span>{r.label}</span>
+          <div style={{ position: "relative", height: 14, background: "var(--ifm-color-emphasis-100)", borderRadius: 7 }}>
+            <div style={{ width: `${Math.max((r.value / max) * 100, 0.8)}%`, height: "100%", borderRadius: 7, background: r.dropped ? "var(--ifm-color-emphasis-400)" : "linear-gradient(90deg, #2563eb, #0d9488)" }} />
+            {r.floor !== undefined && (
+              <div style={{ position: "absolute", top: -4, bottom: -4, left: `${(r.floor / max) * 100}%`, borderLeft: "2px dashed var(--ifm-color-danger)" }} />
+            )}
+          </div>
+          <span style={{ fontFamily: "var(--ifm-font-family-monospace)", textAlign: "right" }}>
+            {r.text ?? `${r.value}${unit}`}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
+Hindsight 1.3.3 adds **scan chunking**, which cuts a conversation where one task ends instead of every 3,000 characters, and **Microsoft Entra ID sign-in for Azure**. It also adds **bulk document delete and memory invalidation**, a **Docker image for `hs-decide-1-flash`**, and **decision models from every major provider** for every operation. Mental-model search can drop weak matches. It also fixes queued appends that could drop or reorder turns, mental-model refreshes that could undo an edit, and a deadlock when deleting memories. **Everyone on 1.3.2 should upgrade** — see the [changelog](/changelog) for the full list.
+
+<!-- truncate -->
+
+<div
+  style={{
+    position: "relative",
+    paddingBottom: "56.25%",
+    height: 0,
+    margin: "1rem 0 2rem",
+    borderRadius: "8px",
+    overflow: "hidden",
+  }}
+>
+  <iframe
+    style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%" }}
+    src="https://www.youtube.com/embed/TEN563kTxFU"
+    title="What's new in Hindsight 1.3.3"
+    frameBorder="0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowFullScreen
+  ></iframe>
+</div>
+
+- [**Scan chunking**](#scan-chunking): Retain cuts a conversation by task, so each memory holds the whole thread. A long session saves in about a minute instead of twenty.
+- [**Azure with Microsoft Entra ID**](#azure-with-microsoft-entra-id): No static API key for Azure OpenAI and Foundry.
+- [**Bulk delete and invalidate**](#bulk-delete-and-invalidate): Delete thousands of documents, or invalidate up to 1000 memories, in one call.
+- [**Run hs-decide-1-flash in Docker**](#run-hs-decide-1-flash-in-docker): One image for the decision model, plus a full-stack Compose file.
+- [**Decision models from every provider**](#decision-models-from-every-provider): Gemini, OpenAI and Cloudflare now cover every operation.
+- [**Better mental-model search**](#better-mental-model-search): Score floors that drop weak matches.
+- [**Other changes**](#other-changes): Privacy and operations settings, and reliability fixes.
+
+## Scan chunking
+
+Retain cuts every document into chunks of about 3,000 characters and extracts each chunk on its own. On a conversation that splits a thread: the task, what was tried, what it produced and how it was judged end up in different extraction calls, so no single memory holds the whole story. Long sessions are also slow, because one 925k-character coding session becomes about 460 extraction calls.
+
+Set the bank's `retain_chunking` to `scan` (experimental) and Hindsight reads the conversation first. One LLM call looks at a one-line-per-turn outline and marks where each task or topic starts. Each piece then goes through normal fact extraction as one chunk. Pieces stay between 3 turns and 40k characters. Anything that isn't a conversation (prose, markdown, a single JSON object) is cut by size as before. A conversation is JSON lines or a JSON array of `{"content", "role"?, "timestamp"?}` turns.
+
+<Figure doc={scanFigure} />
+
+On that 925k-character coding session:
+
+| Chunking | Time   | Cost   | Memories |
+| -------- | ------ | ------ | -------- |
+| `fixed`  | 1379 s | $0.051 | ~910     |
+| `scan`   | ~60 s  | $0.013 | ~200     |
+
+Scan writes about 4.5× fewer memories, each holding more of the thread. On LoCoMo it scored the same or slightly better (88.8% against 86.2%, within run-to-run noise), and it hit no rate limits on a busy gateway because it makes far fewer calls.
+
+The concise extraction prompt also keeps threads whole now, whatever chunking you use: an attempt and its result, and the verdict on it, stay in one fact.
+
+`fixed` stays the default. Set `scan` with `HINDSIGHT_API_RETAIN_CHUNKING`, per bank through the bank config API, or with the **Chunking** selector in the bank's retain settings in the control plane. See [`retain_chunking`](/developer/api/memory-banks#retain-chunking).
+
+## Azure with Microsoft Entra ID
+
+Set the API key to `azure-entra` and Hindsight sends a Microsoft Entra ID token instead of a static key, and renews it before it expires. It picks up a service principal (certificate or secret), workload or managed identity, or `az login`. There is no key to rotate or leak: access follows the identity's Azure role. It works for the OpenAI LLM provider, OpenAI embeddings, the Cohere-compatible reranker and image OCR. See [Azure OpenAI setup](/developer/models#azure-openai-setup).
+
+<Figure doc={entraFigure} />
+
+## Bulk delete and invalidate
+
+`POST /v1/default/banks/{bank_id}/documents/delete` deletes many documents at once. Pick them by ID, ID prefix, tags or metadata. Send `dry_run` first to see how many documents, memories and observations it will touch. The real delete runs in the background as one operation, 100 documents at a time, and cleans up the memory graph once at the end instead of once per document.
+
+Before, cleaning up a set of documents meant a client loop: one delete at a time, waiting after each for the bank's graph maintenance to finish so two writes would not deadlock. A user removing 7,297 old git-diff documents measured 1 to 1.6 s per document, about **3 hours** of serial calls. Now it is one request:
+
+| Documents | One `DELETE` per document | One bulk delete | Speedup  | Jobs queued |
+| --------- | ------------------------- | --------------- | -------- | ----------- |
+| 200       | 1.13 s                    | 0.07 s          | **~15×** | 240 → 2     |
+| 1000      | 8.49 s                    | 0.53 s          | **~16×** | 1200 → 2    |
+
+_Local Postgres, each document with 3 facts and one observation per 5 documents. Background jobs are counted, not run, so the times are the request work only. A real one-by-one loop also waits for each graph maintenance run, which is where the user's hours went._
+
+`POST /v1/default/banks/{bank_id}/memories/invalidate` retires up to 1000 memories in one call, with an optional reason. Each memory is invalidated just as the single-memory call does, in one transaction, and each ID gets its own status, so an unknown ID does not stop the rest. Invalidating 1000 memories:
+
+<Bars
+  unit=" s"
+  rows={[
+    { label: "1000 × PATCH, one by one", value: 156.7 },
+    { label: "One bulk call", value: 0.07 },
+  ]}
+/>
+
+| Memories | One `PATCH` per memory | One bulk call | Speedup    | Jobs queued |
+| -------- | ---------------------- | ------------- | ---------- | ----------- |
+| 200      | 14.6 s                 | 0.02 s        | **~700×**  | 400 → 2     |
+| 1000     | 156.7 s                | 0.07 s        | **~2000×** | 2000 → 2    |
+
+_Measured in-process, without HTTP. Over a real network each `PATCH` also pays its own round trip, so one by one is slower still._ See [Invalidate many memories at once](/developer/api/memories#invalidate-many-memories-at-once).
+
+## Run hs-decide-1-flash in Docker
+
+`hs-decide-1-flash`, our open-weights decision model, now ships as a Docker image: vLLM, the model's serving plugin and the weights in one place. It needs one NVIDIA GPU:
+
+```bash
+docker run --gpus all --ipc=host -p 8000:8000 images.hindsight.ai/hs-decide-1-flash:1127 --api-key <your key>
+```
+
+To run Hindsight with all three of our models (`hs-decide-1-flash`, `hs-embed-1` and `hs-rerank-1`), use the [`hs-decide` Docker Compose example](https://github.com/vectorize-io/hindsight/tree/main/docker/docker-compose/hs-decide).
+
+Use the image or `hindsight-decision serve`, not a plain `vllm serve`. Plain vLLM skips the serving plugin and answers in a format the model was not trained on. Hindsight now refuses those answers and logs how to fix the server. See [Run It Yourself](/developer/decision-models#run-it-yourself).
+
+## Decision models from every provider
+
+A decision model answers the small yes/no and ranking questions inside recall, consolidation, reflect and pages, so the LLM only runs when something has to be written. Gemini's Decisions API is a new provider, and reflect and pages now also run on OpenAI's and Cloudflare's decision models. Every provider now covers every operation:
+
+| Provider            | Model               | Input, per million tokens | Output |
+| ------------------- | ------------------- | ------------------------- | ------ |
+| Hindsight Inference | `hs-decide-1-flash` | $0.02                     | free   |
+| Cloudflare          | `clef-flash`        | $0.038                    | —      |
+| TypeSafe            | Jev                 | $0.042                    | free   |
+| OpenAI              | `gpt-6-luna`        | $0.10                     | free   |
+| Google              | `gemini-decision-1` | $0.10                     | free   |
+| Cloudflare          | `clef`              | $0.24                     | —      |
+
+_List prices from each provider's pricing page as of December 2026._
+
+We optimize Hindsight for `hs-decide-1-flash`: it is trained on the exact judgments Hindsight makes. See how it compares on the [decision model benchmarks](https://benchmarks.hindsight.ai/models/decision).
+
+Recall now uses the global decision model unless you set one just for recall, and large requests are split to fit each provider's question limit.
+
+## Better mental-model search
+
+Mental-model and page search always returned their best matches, even for a query about nothing in the bank. They now take `min_scores`, the same floors recall uses: `semantic` drops weak meaning matches, `keyword` weak keyword matches. Each result shows both scores.
+
+```json
+{ "query": "how do we deploy the billing service?", "min_scores": { "semantic": 0.5 } }
+```
+
+<Bars
+  unit=""
+  rows={[
+    { label: "Billing service deploys", value: 0.82, floor: 0.5 },
+    { label: "Release checklist", value: 0.67, floor: 0.5 },
+    { label: "Team on-call rotation", value: 0.41, floor: 0.5, dropped: true, text: "0.41 ✕" },
+    { label: "Office Wi-Fi setup", value: 0.18, floor: 0.5, dropped: true, text: "0.18 ✕" },
+  ]}
+/>
+
+_An example: semantic scores of four mental models for one query. The dashed line is the 0.5 floor; the grey ones are dropped. Before, all four came back._
+
+Reflect also ranks pages by keyword and meaning together, like the search API.
+
+## Other changes
+
+**Privacy and operations**
+
+- **Metadata-only request history**: set `HINDSIGHT_API_LLM_TRACE_DETAIL=metadata` to keep provider, model, tokens and timing for each LLM call, but no prompts or replies.
+- `HINDSIGHT_API_LLM_CACHE_AFFINITY` now also works on the `openai-responses` and `chatgpt` providers.
+- Recall and reflect no longer write the user's question or answer to INFO logs.
+- Creating, updating and deleting pages is now recorded in the audit trail.
+- **Helm**: the database password and other credentials can come from their own Kubernetes Secrets, and every workload supports `topologySpreadConstraints`.
+- **CLI timeout**: set `HINDSIGHT_TIMEOUT` (or `timeout` in your profile) to go past the 120 s default. A timeout now says so, instead of "Cannot connect".
+- **Rerankers**: the Alibaba reranker takes a custom URL and DashScope's native format, and OpenRouter rerank requests can pass provider routing and zero-data-retention options.
+- **MCP**: recall shows dates in the bank's time zone, retain accepts `observation_scopes`, and a new `update_document` tool changes a document's tags and scopes.
+- The LLM request list returns previews instead of full prompts, and one request can be fetched in full.
+
+**Retain**
+
+- Queued appends land in arrival order. A cancel or a retry no longer drops or reorders a turn, and a retried append adds its text once.
+- A reprocess resumed after a worker restart skips the work it already saved.
+- The chunk size check compares against the token budget in tokens, not characters.
+- An oversized append only redacts the new text, not what was already stored.
+- The `retain.completed` webhook carries the operation ID that the async retain returned.
+
+**Consolidation and observations**
+
+- The model judges what a fact says; the time rules are applied in code, so they hold every time.
+- A consolidation running at the same time can no longer leave an observation without its sources.
+- Observations only take entities from sources inside their scope.
+- A scope only finds and rewrites its own observations.
+
+**Mental models and pages**
+
+- A refresh in progress no longer undoes a clear or a manual edit.
+- A blank reply, or writes still in progress, no longer make a refresh skip facts.
+- Automatic refresh pauses only after its retries really run out.
+- Page updates see when each fact happened, and opening summaries read better.
+
+**Platform**
+
+- Deleting a memory can no longer deadlock graph maintenance.
+- Recall keeps a fast query plan on large banks, and vchord, pgroonga and pg_search searches stay bounded on large tables instead of scanning the whole index.
+- `%` and `_` in search text are matched literally, not as wildcards.
+- Braces in a bank's missions and custom retain instructions reach the model as written. Nested JSON in an observations mission no longer breaks consolidation.
+- With `abstain`, reflect searches and reasons as usual and returns nothing only when it finds nothing.
+- Every LLM provider repairs small JSON mistakes before retrying.
+- Gemini context caching works again with `google-genai` 3.x.
+- `repair-bank` works with vchord outside the vchord-suite image.
+- Directives stay editable in the control plane when the bank config API is off.
+
+## Try it
+
+- **Self-hosted Hindsight:** pull the latest image, run `pip install -U hindsight-all`, or `helm upgrade hindsight oci://images.hindsight.ai/charts/hindsight`. See [Installation](/developer/installation).
+- **Hindsight Cloud:** [start free](https://ui.hindsight.ai/signup), no server to run.
+- **Everything in this release:** the [changelog](/changelog).
+- Star us on [GitHub](https://github.com/hindsightai/hindsight).

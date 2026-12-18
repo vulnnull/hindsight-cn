@@ -16,8 +16,11 @@ dependencies = [
     # - hindsight-embed 0.10.3: the first release that keeps our PYTHONPATH out of the daemon and
     #   starts it without a visible console window on Windows. Hermes env rebuilds keep whatever
     #   already satisfies the floor, so 0.10.1 stayed installed until the floor moved (#6506).
-    "hindsight-client>=0.10.1,<2",
-    "hindsight-embed>=0.10.3,<2",
+    # - 1.3.2: the first release whose daemon starts on openai >= 3.66 (httpx2 timeouts, #7064).
+    #   With a lower floor an env resolved earlier keeps the broken daemon through every
+    #   rebuild, and memory stays down (#7595).
+    "hindsight-client>=1.3.2,<2",
+    "hindsight-embed>=1.3.2,<2",
 ]
 
 # The plugin is loaded from a directory by Hermes, not installed as a distribution.

@@ -70,6 +70,7 @@ from ..config import (
     HINDSIGHT_INFERENCE_URL,
 )
 from .aiohttp_session import LoopLocal, LoopLocalSession, UpstreamHTTPError, per_phase_timeout, raise_for_status
+from .azure_entra import is_azure_entra, openai_api_key
 from .bank_attribution import apply_bank_attribution
 from .llm_interface import ProviderRateLimitResetError
 from .llm_trace import add_provider_input_tokens, record_retried_model_attempt
@@ -1071,7 +1072,8 @@ class OpenAIEmbeddings(Embeddings):
         """This loop's AsyncOpenAI, carrying the current ``api_key`` (a Codex refresh rotates it)."""
         assert self._clients is not None
         client = self._clients.get()
-        if client.api_key != self.api_key:
+        # An azure-entra client fetches its own Entra token per request: the sentinel is not a key to copy in.
+        if client.api_key != self.api_key and not is_azure_entra(self.api_key):
             client.api_key = self.api_key
         return client
 
@@ -1100,7 +1102,7 @@ class OpenAIEmbeddings(Embeddings):
         # An explicit timeout: the SDK default (600s per attempt) lets one stalled request
         # hold a retain for most of an hour (#5588).
         client_kwargs: dict[str, Any] = {
-            "api_key": self.api_key,
+            "api_key": openai_api_key(self.api_key),
             "max_retries": self.max_retries,
             "timeout": self.timeout,
             # Same transport identity as the LLM calls, so a gateway can attribute

@@ -54,6 +54,8 @@ export const HARNESS_NAMES = [
   // pi loads dist/pi.js as an extension (src/pi.ts). Prime Agent 0.10 has neither extensions nor
   // hooks: its runtime (src/prime-agent.ts) runs inside the MCP server. Neither has a hook binary.
   "pi",
+  // oh-my-openagent 5.x (`omo`) runs on senpi, a pi fork: it loads dist/omo.js the same way (src/omo.ts).
+  "omo",
   "prime-agent",
   // Amp runs dist/amp.js as a plugin (src/amp.ts) through a file the installer writes to
   // ~/.config/amp/plugins/. No hooks system, so no hook binary.
@@ -114,6 +116,7 @@ export const PLUGIN_ENTRYPOINTS: Record<string, string> = {
   kilo: "src/kilo.ts",
   "cline-cli": "src/cline.ts",
   pi: "src/pi.ts",
+  omo: "src/omo.ts",
   "prime-agent": "src/prime-agent.ts",
   dsh: "src/dsh.ts",
   amp: "src/amp.ts",

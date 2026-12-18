@@ -117,6 +117,10 @@ export const HARNESS_LOGO_REGISTRY: Record<string, HarnessLogoEntry> = {
   // for, drawn in the same monochrome style as the Prime Agent mark below (the
   // fork of pi) rather than a logo invented for it.
   pi: { id: "pi", label: "pi", src: "/img/harness/pi.svg", invertOnDark: true },
+  // No brand mark of its own: this is the "omo" text tile the docs site already uses for the omo
+  // integration (img/icons/omo.svg). A filled dark tile with light text, so it stays legible on dark
+  // without inverting.
+  omo: { id: "omo", label: "oh-my-openagent", src: "/img/harness/omo.svg" },
   "qwen-code": { id: "qwen-code", label: "Qwen Code", src: "/img/harness/qwen-code.svg" },
   "prime-agent": {
     id: "prime-agent",

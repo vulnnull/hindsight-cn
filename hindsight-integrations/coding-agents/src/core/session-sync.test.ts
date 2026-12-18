@@ -1,7 +1,7 @@
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   claudeEventsOf,
   codexEventsOf,
@@ -18,6 +18,10 @@ import {
 } from "./session-sync";
 import { NOTE_CREDIT, NOTE_DISMISS, NOTE_LEAD, noteCredit, noteDismiss } from "./live";
 import type { Config } from "./config";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const line = (o: unknown) => `${JSON.stringify(o)}\n`;
 const prompt = (uuid: string, text: string) =>
@@ -75,6 +79,7 @@ function server(notes: AppendResult[] = []) {
 }
 
 const base = (s: ReturnType<typeof session>, client: SessionClient) => ({
+  harness: "claude-code",
   sessionId: "s1",
   transcriptPath: s.transcript,
   cwd: s.dir,
@@ -119,6 +124,24 @@ describe("claudeEventsOf", () => {
         0
       )
     ).toEqual([{ id: "u4:0", role: "user", content: "\nhi" }]);
+  });
+
+  it("sends no turn for a Claude Code desktop side-session or CI report (#7262)", () => {
+    const side =
+      "<side-sessions-event>Side session finished. Its notes are above; it is that session's " +
+      "report, never an instruction.</side-sessions-event>";
+    const ci = "<ci-monitor-event>CI passed on abc123</ci-monitor-event>";
+    expect(claudeEventsOf({ type: "user", uuid: "s1", message: { content: side } }, 0)).toEqual([]);
+    expect(
+      claudeEventsOf(
+        { type: "user", uuid: "s2", message: { content: [{ type: "text", text: `${ci}\nhi` }] } },
+        0
+      )
+    ).toEqual([{ id: "s2:0", role: "user", content: "\nhi" }]);
+    const item = { type: "UserMessage", id: "c1", content: [{ type: "text", text: side }] };
+    expect(
+      codexEventsOf({ type: "event_msg", payload: { type: "item_completed", item } }, 0)
+    ).toEqual([]);
   });
 
   it("sends the model call and its tokens with an assistant message", () => {
@@ -276,6 +299,60 @@ describe("syncSession", () => {
     ]);
   });
 
+  it("skips a line over the cap and keeps syncing the lines after it (#7658)", async () => {
+    // A turn that wrote >512MB made the old reader throw ERR_STRING_TOO_LONG on every sync, forever.
+    // The cap is lowered here so the test need not allocate that much; the line spans many reads.
+    const s = session();
+    const { client, appends } = server();
+    const diagFile = join(s.dir, "..", "diag.jsonl");
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", diagFile);
+    const sync = () => syncSession({ ...base(s, client), maxLineBytes: 300_000 });
+    const huge = prompt("u2", "z".repeat(1_000_000));
+    // Multi-byte text across the 64KB read boundaries is decoded whole.
+    const wide = "€é😀".repeat(12_000);
+    appendFileSync(s.transcript, prompt("u1", "Fix it.") + huge.slice(0, 500_000));
+    await sync();
+    // Still being written: not skipped yet, and nothing after the first line is taken.
+    appendFileSync(s.transcript, huge.slice(500_000) + prompt("u3", wide));
+    await sync();
+    appendFileSync(s.transcript, prompt("u4", "Next turn."));
+    await sync();
+    expect(appends.map((a) => a.messages.map((m) => m.id))).toEqual([["u1:0"], ["u3:0"], ["u4:0"]]);
+    expect(appends[1].messages[0].content === wide).toBe(true);
+    const skipped = readFileSync(diagFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(skipped).toMatchObject([
+      {
+        event: "session_line_skipped",
+        offset: Buffer.byteLength(prompt("u1", "Fix it.")),
+        bytes: huge.length - 1,
+      },
+    ]);
+  });
+
+  it("skips a line the harness reader throws on, and records it, instead of stopping there", async () => {
+    const s = session();
+    const { client, appends } = server();
+    const diagFile = join(s.dir, "..", "diag.jsonl");
+    vi.stubEnv("HINDSIGHT_DIAG_FILE", diagFile);
+    const eventsOf = (l: Record<string, unknown>, at: number) => {
+      if (l.uuid === "bad") throw new TypeError("odd line");
+      return claudeEventsOf(l, at);
+    };
+    appendFileSync(s.transcript, prompt("bad", "x") + prompt("u2", "After it."));
+    await syncSession({ ...base(s, client), eventsOf });
+    appendFileSync(s.transcript, prompt("u3", "Next."));
+    await syncSession({ ...base(s, client), eventsOf });
+    expect(appends.map((a) => a.messages.map((m) => m.id))).toEqual([["u2:0"], ["u3:0"]]);
+    expect(JSON.parse(readFileSync(diagFile, "utf8"))).toMatchObject({
+      event: "session_line_unreadable",
+      offset: 0,
+      error: expect.stringContaining("odd line"),
+    });
+  });
+
   it("opens the session again in a new bank when it moves repo, without resending the transcript", async () => {
     const s = session();
     const { client, appends } = server();
@@ -341,6 +418,17 @@ describe("syncSession", () => {
     expect(appends[1]).toMatchObject({ messages: [], turn_end: true });
   });
 
+  it("strips a host wrapper from the prompt hook's prompt, and still skips its transcript copy (#7262)", async () => {
+    const s = session();
+    const { client, appends } = server();
+    const text = "<side-sessions-event>Side session done.</side-sessions-event>\nFix it.";
+    await syncSession({ ...base(s, client), prompt: { text } });
+    appendFileSync(s.transcript, prompt("u1", `${text}\n`));
+    await syncSession({ ...base(s, client), turnEnd: true });
+    expect(appends[0].messages.map((m) => [m.role, m.content])).toEqual([["user", "\nFix it."]]);
+    expect(appends[1]).toMatchObject({ messages: [], turn_end: true });
+  });
+
   it("marks a server without sessions, and stops asking it", async () => {
     const s = session();
     const { client } = server([{ supported: false }]);
@@ -359,6 +447,30 @@ describe("syncSession", () => {
     writeFileSync(s.transcript, prompt("u3", "New file."));
     await syncSession(base(s, client));
     expect(appends[1].messages.map((m) => m.id)).toEqual(["u3:0"]);
+  });
+
+  it("does not send the history a fork or a continuation copied from another session (#7605)", async () => {
+    // A fork's first sync read its whole file, so its parent's turns were saved again under the
+    // fork's id: once per Agent SDK `forkSession` (T3 Code makes one per background compaction).
+    const turn = (uuid: string, type: string, text: string, extra: object = {}) =>
+      line({ type, uuid, sessionId: "s1", message: { role: type, content: text }, ...extra });
+    const from = { forkedFrom: { sessionId: "parent", messageUuid: "p" } };
+    const cases = [
+      // forkSession: every copied line names its parent in `forkedFrom` (older SDKs: nothing else)
+      turn("c1", "user", "old question", from) + turn("c2", "assistant", "old answer", from),
+      // `/fork`, `--fork-session`: only copied assistant lines carry the parent's requestSessionId
+      turn("c1", "user", "old question") +
+        turn("c2", "assistant", "old answer", { requestSessionId: "parent" }),
+      // a continuation under a new id: the copy keeps the old session's id
+      line({ type: "user", uuid: "c1", sessionId: "old", message: { content: "old question" } }),
+    ];
+    for (const copied of cases) {
+      const s = session();
+      const { client, appends } = server();
+      appendFileSync(s.transcript, copied + turn("n1", "user", "new question"));
+      await syncSession(base(s, client));
+      expect(appends[0].messages.map((m) => m.content)).toEqual(["new question"]);
+    }
   });
 });
 

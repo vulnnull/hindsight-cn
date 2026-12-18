@@ -106,6 +106,7 @@ export async function syncHarnessSession(
   const cwd = ev.cwd ?? process.cwd();
   const { cfg, bankId } = resolved;
   const r = await syncSession({
+    harness,
     sessionId,
     transcriptPath: ev.transcript_path,
     cwd,

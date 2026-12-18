@@ -4,6 +4,7 @@ Link creation utilities for temporal, semantic, and entity links.
 
 import logging
 import time
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import cast
@@ -947,8 +948,10 @@ async def create_retain_links(
     return RetainLinkCounts(temporal=len(temporal), semantic=len(semantic), causal=len(causal))
 
 
-async def snapshot_causal_links(conn: DatabaseConnection, bank_id: str, unit_id: str) -> list[CausalLinkDescriptor]:
-    """Collect the causal edges that must survive a unit's move to the archive.
+async def snapshot_causal_links(
+    conn: DatabaseConnection, bank_id: str, unit_ids: list[str]
+) -> dict[str, list[CausalLinkDescriptor]]:
+    """Collect, per unit, the causal edges that must survive its move to the archive.
 
     Causal edges are retain-time extraction output: unlike temporal/semantic
     links they can't be recomputed from dates or embeddings, and nothing
@@ -959,23 +962,29 @@ async def snapshot_causal_links(conn: DatabaseConnection, bank_id: str, unit_id:
 
     The snapshot merges two sources:
 
-    * the unit's currently materialized causal edges, and
-    * descriptors already parked on *archived* peers that name this unit — an
-      edge whose other endpoint was invalidated first is no longer in
+    * the units' currently materialized causal edges, and
+    * descriptors already parked on *archived* peers that name one of the units —
+      an edge whose other endpoint was invalidated first is no longer in
       ``memory_links``, so the peer's snapshot is the only copy left.
 
     Keeping a copy on every archived endpoint makes revert order irrelevant:
     whichever endpoint comes back last sees both sides live and rematerializes.
+    An edge between two of ``unit_ids`` therefore goes on both of their lists.
+
+    One query for the whole set (a bulk invalidate takes up to 1,000 ids, which is
+    also Oracle's IN-list cap). Each id list is its own parameter: Oracle expands
+    every ``= ANY`` into its own IN list.
 
     Returns:
-        The descriptors to store on the archive row (deduplicated across both
-        sources by the UNION).
+        Every unit id mapped to the descriptors to store on its archive row
+        (deduplicated across both sources by the UNION).
     """
+    ids = [uuid.UUID(str(u)) for u in unit_ids]
     rows = await conn.fetch(
         f"""
         SELECT from_unit_id, to_unit_id, link_type, weight
         FROM {fq_table("memory_links")}
-        WHERE (from_unit_id = $1 OR to_unit_id = $1)
+        WHERE (from_unit_id = ANY($1::uuid[]) OR to_unit_id = ANY($4::uuid[]))
           AND bank_id = $2
           AND link_type = ANY($3::text[])
         UNION
@@ -985,27 +994,34 @@ async def snapshot_causal_links(conn: DatabaseConnection, bank_id: str, unit_id:
             AS d(from_unit_id uuid, to_unit_id uuid, link_type text, weight float8)
         WHERE a.bank_id = $2
           AND a.causal_links <> '[]'::jsonb
-          AND (d.from_unit_id = $1 OR d.to_unit_id = $1)
+          AND (d.from_unit_id = ANY($5::uuid[]) OR d.to_unit_id = ANY($6::uuid[]))
           -- Same guard as CausalLinkDescriptor.from_json_dict: the column is
           -- schemaless JSON, and a malformed entry would otherwise be copied
           -- forward as a NULL-endpoint descriptor.
           AND d.from_unit_id IS NOT NULL
           AND d.to_unit_id IS NOT NULL
-          AND d.link_type = ANY($3::text[])
+          AND d.link_type = ANY($7::text[])
         """,
-        unit_id,
+        ids,
         bank_id,
         list(CAUSAL_LINK_TYPES),
+        ids,
+        ids,
+        ids,
+        list(CAUSAL_LINK_TYPES),
     )
-    return [
-        CausalLinkDescriptor(
+    by_unit: dict[str, list[CausalLinkDescriptor]] = {str(u): [] for u in ids}
+    for row in rows:
+        descriptor = CausalLinkDescriptor(
             from_unit_id=str(row["from_unit_id"]),
             to_unit_id=str(row["to_unit_id"]),
             link_type=row["link_type"],
             weight=float(row["weight"]) if row["weight"] is not None else DEFAULT_CAUSAL_LINK_WEIGHT,
         )
-        for row in rows
-    ]
+        for endpoint in {descriptor.from_unit_id, descriptor.to_unit_id}:
+            if endpoint in by_unit:
+                by_unit[endpoint].append(descriptor)
+    return by_unit
 
 
 async def rematerialize_causal_links(

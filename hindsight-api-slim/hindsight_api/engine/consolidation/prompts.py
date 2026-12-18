@@ -2,7 +2,6 @@
 
 from hindsight_api.engine.prompt_utils import (
     default_language_section,
-    escape_for_prompt,
     output_language_directive,
 )
 
@@ -58,7 +57,7 @@ def build_mission_section(observations_mission: str | None) -> str:
     blocks both called "Mission" — the setting's, and the built-in gap that this
     ``## MISSION`` heading names too.
     """
-    return f"## MISSION\n\n{escape_for_prompt(observations_mission or _DEFAULT_MISSION)}"
+    return f"## MISSION\n\n{observations_mission or _DEFAULT_MISSION}"
 
 
 def build_timezone_section(timezone_name: str | None) -> str:
@@ -89,12 +88,14 @@ def build_consolidation_input(
     mission_section = f"{build_mission_section(observations_mission)}\n\n"
     capacity_section = ""
     if observation_capacity_note:
-        capacity_section = f"## CAPACITY CONSTRAINT\n\n{escape_for_prompt(observation_capacity_note)}\n\n"
+        capacity_section = f"## CAPACITY CONSTRAINT\n\n{observation_capacity_note}\n\n"
     # _SPLIT_INPUT_SECTION omits the stable observation-format explanation (now in
     # the cached system prefix) — only the variable facts/observations remain.
     time_section = f"{build_timezone_section(timezone_name)}\n\n"
-    template = mission_section + capacity_section + time_section + _SPLIT_INPUT_SECTION
-    return template.format(facts_text=facts_text, observations_text=observations_text)
+    # Only the fixed INPUT section is a template. The bank's text is joined on after it is
+    # filled, never formatted, so any braces in it reach the model exactly as written (#7688).
+    input_section = _SPLIT_INPUT_SECTION.format(facts_text=facts_text, observations_text=observations_text)
+    return mission_section + capacity_section + time_section + input_section
 
 
 # The consolidation prompt, written for small models (gemma-4). It replaced a prompt that asked
@@ -252,6 +253,8 @@ def build_consolidation_system_prompt(llm_output_language: str | None = None) ->
         f"{_TIME_RULE}\n\n"
         f"{_RULES}\n\n"
         f"{_INPUT_FORMAT}\n\n"
-        f"{_OUTPUT_SECTION}" + output_language_directive(llm_output_language)
+        f"{_OUTPUT_SECTION}"
     )
-    return template.format()
+    # The directive is joined on after the template is filled, so the configured language
+    # is plain text and never read as a template.
+    return template.format() + output_language_directive(llm_output_language)

@@ -626,7 +626,7 @@ class _LaunchRun:
     calls: list[dict[str, Any]]
 
 
-async def _launch_batch(replies: list[dict[str, Any]]) -> _LaunchRun:
+async def _launch_batch(replies: list[dict[str, Any]], mission: str | None = None) -> _LaunchRun:
     """Two facts against one observation stated on day 20: F1 (day 10) is older than it, F2
     (day 25) newer. Each LLM call answers with the next of ``replies``."""
 
@@ -642,7 +642,7 @@ async def _launch_batch(replies: list[dict[str, Any]]) -> _LaunchRun:
 
     config = SimpleNamespace(
         llm_output_language=None,
-        observations_mission=None,
+        observations_mission=mission,
         consolidation_max_attempts=1,
         consolidation_llm_max_retries=None,
         llm_temperature_consolidation=0.0,
@@ -710,6 +710,17 @@ async def test_an_older_fact_left_blank_is_not_asked_again() -> None:
     assert [u.text for u in run.result.updates] == [
         "The Cedar launch is on 3 December. (2026-11-10 00:00: The launch was planned for 1 December.)"
     ]
+
+
+async def test_an_older_fact_adds_no_note_under_a_mission() -> None:
+    # #7379: the note is the fact's own sentence, which no model wrote under the mission, so it
+    # would carry what the mission leaves out. The observation keeps its text and cites the fact.
+    run = await _launch_batch([_launch_reply(None)], mission="Leave out earlier plans.")
+
+    assert [(u.text, u.source_fact_ids) for u in run.result.updates] == [
+        ("The Cedar launch is on 3 December.", ["f-old"])
+    ]
+    assert run.result.creates == []
 
 
 async def test_an_event_date_or_a_sub_minute_gap_does_not_mark_an_observation_later() -> None:

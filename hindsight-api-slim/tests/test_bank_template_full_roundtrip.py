@@ -62,6 +62,7 @@ _SAMPLE_VALUES: dict[str, Any] = {
     "reflect_mission": "Answer as a careful archivist.",
     "retain_mission": "Keep only decisions and the reasoning behind them.",
     "retain_extraction_mode": "custom",
+    "retain_chunking": "scan",
     "retain_custom_instructions": "Extract one fact per decision, dated.",
     "retain_chunk_size": 2500,
     "retain_structured_chunk_size": 1800,

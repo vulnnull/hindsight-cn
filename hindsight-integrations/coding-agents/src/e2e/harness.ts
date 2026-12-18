@@ -372,11 +372,32 @@ export async function runHarnessE2e(harness: HarnessDockerSetup): Promise<E2eRun
   }
 }
 
-export async function getRetainedDocument(run: E2eRun): Promise<unknown> {
+/** The sessions list fields the retention check reads (`GET .../sessions`). */
+interface ListedSession {
+  session_id: string;
+  document_id: string;
+  settings: { document: boolean; tags?: string[] | null };
+}
+
+/**
+ * What the run retained, read back from the server: the `conversation:<id>` document, or, for a
+ * harness that streams into a session (core/session-sync.ts — codex and claude-code by default),
+ * that session's turns. A session saves its turns into the same document only every
+ * `save_every_turns` turns or after minutes idle, so a one-prompt run leaves the document unwritten
+ * while the turns already sit on the server (#7677). Both are read from the server, so the caller's
+ * marker check proves the prompt reached the bank either way; the session only counts when it
+ * saves into a conversation document (`settings.document`), the same document the old path checks.
+ */
+export async function getRetainedConversation(run: E2eRun): Promise<unknown> {
   const headers: Record<string, string> = {};
   if (run.apiToken) headers.Authorization = `Bearer ${run.apiToken}`;
   const bankUrl = `${run.apiUrl.replace(/\/$/, "")}/v1/default/banks/${encodeURIComponent(run.bankId)}`;
-  let id: string | undefined;
+  const harnessTag = `harness:${run.harness}`;
+  const getJson = async (path: string): Promise<unknown> => {
+    const r = await fetch(`${bankUrl}${path}`, { headers });
+    if (!r.ok) throw new Error(`Could not read ${path}: ${r.status}`);
+    return r.json();
+  };
   let lastError: unknown;
   // Retain is intentionally asynchronous. A successful Stop hook can precede document visibility
   // by a few seconds, especially when the configured server has a queue behind extraction work.
@@ -386,32 +407,45 @@ export async function getRetainedDocument(run: E2eRun): Promise<unknown> {
   // mid-hiccup is pure waste — and it is not hypothetical: a saturated machine (several harness
   // containers plus their ingest jobs) made this fail twice with `fetch failed` while the API was
   // healthy before and after.
-  for (let attempt = 0; attempt < 30 && !id; attempt++) {
-    const tag = encodeURIComponent(`harness:${run.harness}`);
+  for (let attempt = 0; attempt < 30; attempt++) {
     try {
-      const list = await fetch(`${bankUrl}/documents?tags=${tag}&tags_match=all`, {
-        headers,
-      });
-      if (!list.ok) throw new Error(`Could not list E2E documents: ${list.status}`);
-      const listed = (await list.json()) as { items?: Array<{ id?: string }> };
-      id = listed.items?.find((item) => item.id?.startsWith("conversation:"))?.id;
+      const listed = (await getJson(
+        `/documents?tags=${encodeURIComponent(harnessTag)}&tags_match=all`
+      )) as { items?: Array<{ id?: string }> };
+      const id = listed.items?.find((item) => item.id?.startsWith("conversation:"))?.id;
+      if (id) return await getJson(`/documents/${encodeURIComponent(id)}`);
+
+      // The run's bank is new, so its sessions are this run's. A server without sessions answers
+      // 404 here, and only the document above can count.
+      const sessions = await fetch(`${bankUrl}/sessions?limit=50`, { headers });
+      if (sessions.ok) {
+        const { items } = (await sessions.json()) as { items: ListedSession[] };
+        const session = items.find(
+          (s) =>
+            s.document_id.startsWith("conversation:") &&
+            s.settings.document &&
+            (s.settings.tags ?? []).includes(harnessTag)
+        );
+        if (session) {
+          return await getJson(
+            `/sessions/${encodeURIComponent(session.session_id)}/turns?limit=1000`
+          );
+        }
+      } else if (sessions.status !== 404) {
+        throw new Error(`Could not list E2E sessions: ${sessions.status}`);
+      }
     } catch (error) {
       lastError = error; // reported below only if every attempt fails
     }
-    if (!id) await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
-  if (!id) {
-    const diagnostics = run.diagnostics.trim() || "no hook diagnostics were written";
-    // Distinguish "the bank never got the document" from "we could never ask" — otherwise a
-    // server that was unreachable throughout reads as a retention bug in the harness.
-    const cause = lastError ? `\nLast error reaching the API: ${String(lastError)}` : "";
-    throw new Error(
-      `${run.harness} did not retain a conversation document in the Hindsight bank.${cause}\nDiagnostics:\n${diagnostics}`
-    );
-  }
-  const document = await fetch(`${bankUrl}/documents/${encodeURIComponent(id)}`, { headers });
-  if (!document.ok) throw new Error(`Could not read retained E2E document: ${document.status}`);
-  return document.json();
+  const diagnostics = run.diagnostics.trim() || "no hook diagnostics were written";
+  // Distinguish "the bank never got the document" from "we could never ask" — otherwise a
+  // server that was unreachable throughout reads as a retention bug in the harness.
+  const cause = lastError ? `\nLast error reaching the API: ${String(lastError)}` : "";
+  throw new Error(
+    `${run.harness} did not retain a conversation document or session in the Hindsight bank.${cause}\nDiagnostics:\n${diagnostics}`
+  );
 }
 
 export const e2eEnabled = E2E;

@@ -28,6 +28,9 @@ export interface SessionCache {
   injectedAtTurn?: number;
   /** SessionStart saw a new/empty bank; consume this on prompt one, then allow reflect. */
   deferInitialReflect?: boolean;
+  /** This session's SessionStart handed the host the page preamble (tool guide included), so the
+   *  prompt hook need not send it again on turn 1 — see HookSpec.sessionStartReachesModel. */
+  preambleDelivered?: boolean;
   pages?: { atTurn: number; list: PageRef[] };
 }
 

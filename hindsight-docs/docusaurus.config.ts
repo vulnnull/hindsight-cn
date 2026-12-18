@@ -1,6 +1,7 @@
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Config} from '@docusaurus/types';
 import type * as Preset from '@docusaurus/preset-classic';
+import {findScheduledPosts} from './scripts/scheduled-posts.mjs';
 
 const umamiUrl = process.env.UMAMI_URL;
 const umamiWebsiteId = process.env.UMAMI_WEBSITE_ID;
@@ -50,6 +51,14 @@ function rewriteSelfLinks(content: string): string {
 
 const ANNOUNCEMENT_BAR = `<strong>Vectorize is now Hindsight AI.</strong> Same team, same open source project, a new name and a new home at hindsight.ai. <a href="${MAIN_SITE_URL}/blog/vectorize-is-now-hindsight-ai" target="_self">Read the announcement →</a>`;
 
+// Posts dated in the future (scripts/scheduled-posts.mjs): hidden from the blog lists until their
+// date, read in the visitor's browser, and from the search index until the first deploy after it.
+// `npm start` and Vercel preview deployments show them, so a scheduled post can be reviewed.
+const SCHEDULED_POSTS =
+  process.env.NODE_ENV === 'production' && process.env.VERCEL_ENV !== 'preview'
+    ? findScheduledPosts(__dirname, ['blog', 'guides'])
+    : {};
+
 const config: Config = {
   title: 'Hindsight',
   tagline: 'Hindsight: Agent Memory That Learns',
@@ -88,6 +97,7 @@ const config: Config = {
   baseUrl: BASE_URL,
 
   customFields: {
+    scheduledPosts: SCHEDULED_POSTS,
     appUrl: APP_URL,
     mainSiteUrl: MAIN_SITE_URL,
   },
@@ -293,6 +303,7 @@ const config: Config = {
         docsRouteBasePath: '/',
         indexBlog: true,
         blogRouteBasePath: '/blog',
+        ignoreFiles: Object.keys(SCHEDULED_POSTS),
         highlightSearchTermsOnTargetPage: false,
         // The search field lives in the docs sidebar (see
         // src/theme/DocSidebar/Desktop/Content), so its results panel opens to

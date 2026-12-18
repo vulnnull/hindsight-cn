@@ -945,15 +945,6 @@ table {
   margin: 1rem 0;
 }
 
-/* display: table above stretches a table to the column but drops Infima's scroll box, so on a
-   phone a wide table widens the whole page. Scroll it in place there instead. */
-@media (max-width: 996px) {
-  table {
-    display: block;
-    overflow-x: auto;
-  }
-}
-
 /* Tables read as cards: a gradient header band (the admonitions' blue-to-teal), hairline rows, a
    tint on hover. In a blog post, a cell that is only bold text becomes an accent chip, so the winning number in a
    comparison table stands out the way it would in an infographic. */
@@ -965,6 +956,20 @@ table {
   overflow: hidden;
   margin: 1.5rem 0;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+/* display: table above stretches a table to the column but drops Infima's scroll box, so on a
+   phone a wide table widens the whole page. Scroll it in place there instead. The box hugs the
+   table (max-content), or its border and header band span the column while the rows stop short.
+   After .markdown table, whose overflow: hidden would otherwise turn the scroll off. */
+@media (max-width: 996px) {
+  table,
+  .markdown table {
+    display: block;
+    overflow-x: auto;
+    width: max-content;
+    max-width: 100%;
+  }
 }
 
 th, td {

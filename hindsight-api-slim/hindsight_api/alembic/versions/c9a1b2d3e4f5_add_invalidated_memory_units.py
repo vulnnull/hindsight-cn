@@ -76,16 +76,18 @@ def _pg_upgrade() -> None:
         f"ON {schema}invalidated_memory_units (bank_id, invalidated_at)"
     )
     # Deleting a document (or bank) should clear its archived facts too, mirroring
-    # the memory_units → documents cascade.
+    # the memory_units → documents cascade. Idempotent per table: a name lookup in
+    # pg_constraint would see another tenant schema's constraint and skip (#7692).
     op.execute(
         f"""
         DO $$ BEGIN
-        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'invalidated_mu_document_fkey') THEN
             ALTER TABLE {schema}invalidated_memory_units
                 ADD CONSTRAINT invalidated_mu_document_fkey
                 FOREIGN KEY (document_id, bank_id)
                 REFERENCES {schema}documents(id, bank_id) ON DELETE CASCADE;
-        END IF; END $$;
+        EXCEPTION
+            WHEN duplicate_object THEN NULL;
+        END $$;
         """
     )
 

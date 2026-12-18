@@ -24,6 +24,7 @@ from hindsight_api.engine.structured_output import strict_json_schema
 def _minimal_config(**overrides):
     cfg = {
         "retain_extraction_mode": "concise",
+        "retain_chunking": "fixed",
         "retain_extract_causal_links": True,
         "retain_custom_instructions": None,
         "retain_mission": None,

@@ -9,6 +9,7 @@ import type {Props} from '@theme/BlogListPage';
 import type {PropBlogPostContent} from '@docusaurus/plugin-content-blog';
 import PageHero from '@site/src/components/PageHero';
 import featured from '@site/src/data/featured-posts.json';
+import {useIsPublished} from '@site/src/lib/use-is-published';
 import styles from './styles.module.css';
 
 type Category = {slug: string; label: string; tag: string | null};
@@ -99,7 +100,9 @@ function postHasTag(content: PropBlogPostContent, tag: string): boolean {
   return (content.metadata.tags ?? []).some((t) => t.label === tag);
 }
 
-export default function BlogListPage({items, metadata}: Props): React.ReactElement {
+export default function BlogListPage({items: allItems, metadata}: Props): React.ReactElement {
+  const isPublished = useIsPublished();
+  const items = allItems.filter(({content}) => isPublished(content.metadata.permalink));
   const {blogTitle, blogDescription} = metadata;
   const location = useLocation();
   const history = useHistory();

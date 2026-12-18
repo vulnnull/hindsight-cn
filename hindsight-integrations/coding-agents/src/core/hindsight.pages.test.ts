@@ -440,6 +440,95 @@ describe("HindsightClient page reads", () => {
     expect(q.has("min_scores")).toBe(false);
   });
 
+  it("searchPages drops the floor when the bank refuses it, and keeps it dropped", async () => {
+    // A bank whose pages an external store searches answers min_scores with a 400 (#7576).
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return url.includes("min_scores")
+          ? { ok: false, status: 400, text: async () => '{"detail":"min_scores is not supported"}' }
+          : { ok: true, status: 200, json: async () => ({ results: [{ id: "p1", name: "A" }] }) };
+      }) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    expect(await c.searchPages("q")).toEqual([{ id: "p1", name: "A", snippet: "" }]);
+    expect(await c.searchPages("q")).toEqual([{ id: "p1", name: "A", snippet: "" }]);
+    expect(urls.map((u) => u.includes("min_scores"))).toEqual([true, false, false]);
+  });
+
+  it("searchPages keeps the floor when the retry without it did not succeed either", async () => {
+    // 400 on the floored request, then the bank is not found: nothing proved the floor was at fault.
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return url.includes("min_scores")
+          ? { ok: false, status: 400, text: async () => "min_scores is not supported" }
+          : { ok: false, status: 404, json: async () => ({ detail: "Bank 'repo-a' not found" }) };
+      }) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    expect(await c.searchPages("q")).toEqual([]);
+    await c.searchPages("q");
+    expect(urls.filter((u) => u.includes("min_scores"))).toHaveLength(2);
+  });
+
+  it("searchPages gives the retry only the time left, so the caller's budget bounds both", async () => {
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(1_000);
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        now.mockReturnValue(1_000 + 600); // the refused request used up the whole budget
+        return { ok: false, status: 400, text: async () => "min_scores is not supported" };
+      }) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    await expect(c.searchPages("q", { timeoutMs: 500 })).rejects.toThrow("timed out");
+    expect(urls).toHaveLength(1);
+    now.mockRestore();
+  });
+
+  it("searchPages keeps the floor when the 400 was about something else", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status: 400, text: async () => "bad bank" })) as any
+    );
+    const c = new HindsightClient({
+      apiUrl: "http://x",
+      bank: "repo-a",
+      pageSearchMinScores: { semantic: 0.55 },
+    });
+    await expect(c.searchPages("q")).rejects.toThrow("400 bad bank");
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        return { ok: true, status: 200, json: async () => ({ results: [] }) };
+      }) as any
+    );
+    expect(await c.searchPages("q")).toEqual([]);
+    expect(urls[0]).toContain("min_scores");
+  });
+
   it("getPage resolves the id shape searchPages hands back", async () => {
     const calls: any[] = [];
     stubFetchRouted(calls, [
@@ -1693,7 +1782,8 @@ describe("HindsightClient.configureBank template import", () => {
 
     // bank config section
     expect(typeof body.bank.reflect_mission).toBe("string");
-    expect(body.bank.retain_default_strategy).toBe("git");
+    // Every plugin retain names its strategy; a bank default would only redirect other clients' (#7020).
+    expect(body.bank).not.toHaveProperty("retain_default_strategy");
     expect(Object.keys(body.bank.retain_strategies)).toEqual(
       expect.arrayContaining(["git", "gitlog", "conversation", "document"])
     );
@@ -1775,7 +1865,7 @@ describe("HindsightClient.configureBank — missions are seeded once (#2492)", (
     expect(body.bank.observations_mission).toBeUndefined();
   });
 
-  it("still adds the strategies and labels the plugin writes through", async () => {
+  it("still adds the strategies the plugin writes through", async () => {
     // Not preferences: without `conversation` the session write-back silently extracts under the
     // bank's own config (the server warns on an unknown strategy, it does not reject), so a
     // transcript would get whatever a commit diff gets. A bank that has none must still get them.
@@ -1783,9 +1873,9 @@ describe("HindsightClient.configureBank — missions are seeded once (#2492)", (
     expect(Object.keys(body.bank.retain_strategies)).toEqual(
       expect.arrayContaining(["git", "gitlog", "conversation", "document"])
     );
-    expect(body.bank.entity_labels).toEqual(
-      expect.arrayContaining([expect.objectContaining({ key: "knowledge" })])
-    );
+    // The tagging label group is NOT a strategy: it tags every client's facts, so it comes only
+    // with the missions, on a bank the plugin sets up itself (#7020).
+    expect(body.bank).not.toHaveProperty("entity_labels");
   });
 
   it("treats a blank override as unset", async () => {

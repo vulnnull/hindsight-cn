@@ -114,6 +114,7 @@ async def test_hierarchical_fields_categorization():
 
     # Verify configurable fields include behavioral settings (safe to modify)
     assert "retain_extraction_mode" in configurable
+    assert "retain_chunking" in configurable
     assert "retain_mission" in configurable
     assert "retain_custom_instructions" in configurable
     assert "retain_chunk_size" in configurable
@@ -165,7 +166,7 @@ async def test_hierarchical_fields_categorization():
     assert "reflect_kb_search_apply_tags" in configurable
 
     # Verify count is correct
-    assert len(configurable) == 68
+    assert len(configurable) == 69
 
     # Verify credential fields (NEVER exposed)
     assert "llm_api_key" in credentials
@@ -908,3 +909,17 @@ async def test_config_permissions_system(memory, request_context):
 
     finally:
         await memory.delete_bank(bank_id, request_context=request_context)
+
+
+@pytest.mark.asyncio
+async def test_retain_chunking_accepts_only_its_modes():
+    """A typo would otherwise be stored and silently run as fixed chunking."""
+    resolver = ConfigResolver(backend=FakeBankConfigBackend())
+
+    await resolver.update_bank_config("test-retain-chunking-mode-bank", {"retain_chunking": "scan"})
+    with pytest.raises(ValueError, match="Invalid retain_chunking 'scann'"):
+        await resolver.update_bank_config("test-retain-chunking-mode-bank", {"retain_chunking": "scann"})
+    with pytest.raises(ValueError, match="Invalid retain strategy 'sessions'.*Invalid retain_chunking 'Scan'"):
+        await resolver.update_bank_config(
+            "test-retain-chunking-mode-bank", {"retain_strategies": {"sessions": {"retain_chunking": "Scan"}}}
+        )

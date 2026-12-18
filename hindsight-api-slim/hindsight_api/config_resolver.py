@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from hindsight_api.config import (
     MCP_SERVER_INSTRUCTIONS_MAX_CHARS,
     RECALL_BUDGET_FUNCTIONS,
+    RETAIN_CHUNKING_MODES,
     HindsightConfig,
     _get_raw_config,
     normalize_config_dict,
@@ -574,6 +575,7 @@ class ConfigResolver:
         # field-specific checks below, so a wrong-shaped value is reported as such
         # instead of tripping a structural validator with a confusing message.
         _validate_config_value_types(normalized_updates)
+        _validate_retain_chunking_value(normalized_updates)
 
         # Validate entity_labels structure
         if "entity_labels" in normalized_updates and normalized_updates["entity_labels"] is not None:
@@ -607,6 +609,7 @@ class ConfigResolver:
                 try:
                     normalized_overrides = normalize_config_dict(strategy_overrides)
                     _validate_config_value_types(normalized_overrides)
+                    _validate_retain_chunking_value(normalized_overrides)
                     # The type check above only sees "str | list"; a strategy's default scopes are
                     # stamped onto its items, so they need the same shape check as the top level.
                     if normalized_overrides.get("default_observation_scopes") is not None:
@@ -915,9 +918,8 @@ def _coerce_stored_bank_overrides(bank_id: str, overrides: dict[str, Any], where
     ``_validate_config_value_types`` rejects bad types at write time, but banks
     configured before that landed can still hold e.g. a JSON object in a
     string-typed field. Every consumer that treats such a value as text blows up
-    identically on every run (``escape_for_prompt`` -> ``re.sub`` ->
-    "expected string or bytes-like object, got 'dict'"), so the bank's
-    consolidation never recovers on its own (issue #3218).
+    identically on every run (e.g. "expected string or bytes-like object, got
+    'dict'"), so the bank's consolidation never recovers on its own (issue #3218).
 
     String fields are JSON-encoded, which preserves the author's intent — the
     structure still reaches the prompt, as text. Anything else is dropped so the
@@ -1052,6 +1054,14 @@ def _validate_reflect_kb_search_updates(updates: dict[str, Any]) -> None:
             raise ValueError(
                 f"reflect_kb_search_media_types: unknown media types {unknown} (expected some of {list(MEDIA_TYPES)})"
             )
+
+
+def _validate_retain_chunking_value(updates: dict[str, Any]) -> None:
+    """Only the exact mode names: the type check sees a str, and any other string (a typo like "scann") would be
+    stored and then silently run as fixed chunking."""
+    value = updates.get("retain_chunking")
+    if value is not None and value not in RETAIN_CHUNKING_MODES:
+        raise ValueError(f"Invalid retain_chunking {value!r}: must be one of {RETAIN_CHUNKING_MODES}")
 
 
 def apply_strategy(config: HindsightConfig, strategy_name: str) -> HindsightConfig:

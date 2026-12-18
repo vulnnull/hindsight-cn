@@ -156,6 +156,9 @@ function createRuntime(core: RuntimeCore) {
       if (input.event!.type === "session.compacted") core.onCompacted(sid);
       else if (input.event!.type === "session.idle") await core.onSessionIdle(sid);
     },
+    // The host calls this when it unloads the plugin, which is the last chance to land a write-back
+    // still in flight (#7671). Bounded by `flush`, so it never holds the exit for long.
+    dispose: () => core.flush(),
   };
 }
 

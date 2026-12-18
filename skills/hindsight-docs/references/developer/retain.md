@@ -295,6 +295,28 @@ All stored in your isolated **memory bank**, ready for `recall()` and `reflect()
 
 ---
 
+## Cutting Conversations by Task
+
+Before extraction, retain cuts a document into chunks of about 3,000 characters. On a conversation that cut can fall in the middle of a task: what was tried lands in one chunk and the verdict on it in the next, so no single memory holds the whole thread.
+
+Set [`retain_chunking`](api/memory-banks.md#retain-chunking) to `scan` *(experimental)* and Hindsight reads the conversation first, then cuts it where one task ends and the next begins:
+
+**Figure: Scan chunking: cut a conversation by task, not by size.** An animated diagram on the docs site; its narration, step by step:
+
+- **fixed**
+  1. With fixed chunking, retain cuts the text every ~3,000 characters, wherever that lands.
+  2. The cuts fall in the middle of tasks: the fix and the user's verdict on it end up in different chunks.
+  3. Each chunk is extracted on its own, so no call sees a whole task.
+  4. The memories hold pieces of each thread. Which fix was right? Which change was shipped?
+- **scan**
+  1. With scan, Hindsight first writes a short outline: one line per turn.
+  2. One LLM call reads the outline and says where each task starts.
+  3. The conversation becomes one piece per task. Tiny pieces join a neighbour; huge ones are capped at 40k characters.
+  4. Each piece goes through normal fact extraction as one chunk.
+  5. Fewer memories, each holding a whole thread: what was tried, what worked, and the verdict.
+
+Text that isn't a conversation is still cut by size. See [`retain_chunking`](api/memory-banks.md#retain-chunking) for how pieces are chosen and how to turn it on.
+
 ## Steering Extraction with a Mission
 
 By default, `retain()` extracts all significant facts from the content. You can narrow this focus with a **retain mission** (`retain_mission`) — a plain-language description of what this bank should pay attention to.

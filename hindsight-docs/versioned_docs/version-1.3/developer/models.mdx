@@ -2,6 +2,8 @@ import {ModelProviderSearch} from '@site/src/components/ModelProviderSearch';
 import ThemedImage from '@theme/ThemedImage';
 import useBaseUrl from '@docusaurus/useBaseUrl';
 import {ProviderSetup} from '@site/src/components/ProviderSetup';
+import Figure from '@site/src/components/Figure';
+import entraFigure from '@site/figures/azure-entra.json';
 
 # Models
 
@@ -46,7 +48,7 @@ A card without "Prompt caching" does not mean a provider has no caching. OpenAI 
 ### Model requirements
 
 - **Follows a JSON schema.** Every call, reflect's tool calls included, is a reply to a response schema (structured output); native tool calling is not used, so the model needs no tool support.
-- **At least 65,000 output tokens.** Retain asks for long structured output. For a model with a smaller output limit, lower `HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS` (for example to `32000` or `16000`). It must stay above `HINDSIGHT_API_RETAIN_CHUNK_SIZE` (default `3000`); the server checks this on startup.
+- **At least 65,000 output tokens.** Retain asks for long structured output. For a model with a smaller output limit, lower `HINDSIGHT_API_RETAIN_MAX_COMPLETION_TOKENS` (for example to `32000` or `16000`). It must stay above the token size of one chunk: `HINDSIGHT_API_RETAIN_CHUNK_SIZE` (default `3000` characters) divided by 4. The server checks this on startup.
 - **Thinking models share the output budget with their reasoning.** On Gemini 2.5+/3.x, GPT-5 and o-series, Grok reasoning and Claude extended thinking, the provider's output cap covers reasoning plus the visible answer, so a small cap can be used up by reasoning and leave the answer cut off. Reflect's synthesis call is uncapped by default for that reason; `HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS` sets a hard ceiling, so leave room for reasoning above your page length. A Gemini call that hits its cap logs a `truncated at max_output_tokens` warning instead of returning half an answer.
 
 The LLM is the main bottleneck for retain. See [Performance](./performance) for ways to speed it up.
@@ -1124,6 +1126,31 @@ export HINDSIGHT_API_LLM_BASE_URL=https://<resource>.openai.azure.com/openai/dep
   `auto` to `none` for Azure hosts. If your deployment serves an OpenAI model,
   set it explicitly to `openai_prompt_cache_key`.
 
+**Sign in with Microsoft Entra ID instead of a key.** For a resource with key
+access disabled, set the key to `azure-entra`. Hindsight then fetches an Entra
+token for every request and refreshes it before it expires. It works for the LLM,
+for `openai` embeddings, for the `cohere` reranker on a Foundry base URL and for
+markitdown's image OCR (`HINDSIGHT_API_FILE_PARSER_MARKITDOWN_OCR_API_KEY`).
+
+<Figure doc={entraFigure} />
+
+Set the key, and the identity:
+
+```bash
+export HINDSIGHT_API_LLM_API_KEY=azure-entra
+export HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY=azure-entra
+export HINDSIGHT_API_RERANKER_COHERE_API_KEY=azure-entra
+
+# The identity, e.g. a service principal with a certificate:
+export AZURE_TENANT_ID=<tenant-id>
+export AZURE_CLIENT_ID=<app-id>
+export AZURE_CLIENT_CERTIFICATE_PATH=/path/to/cert.pem   # or AZURE_CLIENT_SECRET
+```
+
+The identity comes from Azure's `DefaultAzureCredential`: the `AZURE_*` variables
+above, workload identity, managed identity, or a local `az login`. It needs the
+**Cognitive Services User** role on the resource (Owner alone can't call the models).
+
 </ProviderSetup>
 
 ### Vertex AI Setup (Google Cloud)
@@ -1715,8 +1742,6 @@ Answers short typed questions (yes or no, pick one of these, how likely is this)
 
 <ModelProviderSearch only="decision" />
 
-Reflect and page refresh support only `hindsight` and `typesafe` for now. With another provider they keep their LLM-only path and log a warning, while recall and consolidation still use it. To pair another provider with `hindsight` or `typesafe` for reflect, override the reflect provider (see [OpenAI Decisions](#decision-openai)).
-
 When the endpoint serves another model than the provider's default, also set `HINDSIGHT_API_DECISION_MODEL_MODEL` and `HINDSIGHT_API_DECISION_MODEL_TOKENIZER`, and set `HINDSIGHT_API_DECISION_MODEL_MAX_REQUEST_TOKENS` to that model's context window less a margin. On Hindsight Inference it is not needed: it fits each request to the window of the model that serves it.
 
 ### Hindsight Inference {#decision-hindsight}
@@ -1751,7 +1776,7 @@ export HINDSIGHT_API_DECISION_MODEL_API_KEY=your-typesafe-key
 
 ### Cloudflare Clef {#decision-cloudflare}
 
-[Clef](https://blog.cloudflare.com/clef-decision-models) on Workers AI, `clef` or `clef-flash`. Used by recall and consolidation.
+[Clef](https://blog.cloudflare.com/clef-decision-models) on Workers AI, `clef` or `clef-flash`. Used by every operation: recall, consolidation, reflect and pages.
 
 <ProviderSetup>
 
@@ -1767,17 +1792,31 @@ export HINDSIGHT_API_DECISION_MODEL_BASE_URL=https://api.cloudflare.com/client/v
 
 ### OpenAI Decisions {#decision-openai}
 
-The [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (public beta), `gpt-6-luna` by default. Used by recall and consolidation.
+The [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) (public beta), `gpt-6-luna` by default. Used by every operation: recall, consolidation, reflect and pages. Images are not sent to it.
 
 <ProviderSetup>
-
-Here with reflect on TypeSafe, since reflect doesn't support OpenAI yet:
 
 ```bash
 export HINDSIGHT_API_DECISION_MODEL_PROVIDER=openai
 export HINDSIGHT_API_DECISION_MODEL_API_KEY=your-openai-key
-export HINDSIGHT_API_REFLECT_DECISION_MODEL_PROVIDER=typesafe
-export HINDSIGHT_API_REFLECT_DECISION_MODEL_API_KEY=your-typesafe-key
 ```
+
+</ProviderSetup>
+
+### Gemini Decisions {#decision-gemini}
+
+Google's [Gemini Decisions API](https://aistudio.google.com/docs/models/gemini-decision-1) (beta), `gemini-decision-1` by default. Used by every operation: recall, consolidation, reflect and pages. Images are not sent to it yet.
+
+<ProviderSetup>
+
+With Gemini as your LLM too, its key serves both:
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=gemini
+export HINDSIGHT_API_LLM_API_KEY=your-gemini-key
+export HINDSIGHT_API_DECISION_MODEL_PROVIDER=gemini
+```
+
+Otherwise set `HINDSIGHT_API_DECISION_MODEL_API_KEY=your-gemini-key`.
 
 </ProviderSetup>

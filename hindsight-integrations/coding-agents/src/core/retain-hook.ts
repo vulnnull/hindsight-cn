@@ -104,7 +104,7 @@ export interface RetainHookSpec {
    */
   /**
    * Whether this Stop hook can show the user a message (Claude Code's `systemMessage`). A late
-   * live-session note always waits for the next prompt to reach the agent; where the host can, the
+   * session thought always waits for the next prompt to reach the agent; where the host can, the
    * user also sees it now. It used to keep the agent going with `decision: "block"`, which Claude
    * Code shows as "Stop hook error": the user read memory at work as a failure.
    */

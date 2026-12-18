@@ -980,6 +980,8 @@ export class HindsightClient {
       reflectMission?: string;
       retainMission?: string;
       retainExtractionMode?: string;
+      /** How retain cuts a document before extraction (experimental): 'fixed' or 'scan'. */
+      retainChunking?: string;
       retainCustomInstructions?: string;
       retainChunkSize?: number;
       retainStructuredChunkSize?: number;
@@ -1044,7 +1046,7 @@ export class HindsightClient {
       consolidationLlmParallelism?: number;
       /** Memories consolidated per round. */
       consolidationMaxMemoriesPerRound?: number;
-      /** Turn what agents say about live-session notes into rules that later sessions read. */
+      /** Turn what agents say about session thoughts into rules that later sessions read. */
       sessionLearnRules?: boolean;
       /** Max tokens for source facts across all observations in a pass. */
       consolidationSourceFactsMaxTokens?: number;
@@ -1130,6 +1132,7 @@ export class HindsightClient {
     if (options.retainMission !== undefined) updates.retain_mission = options.retainMission;
     if (options.retainExtractionMode !== undefined)
       updates.retain_extraction_mode = options.retainExtractionMode;
+    if (options.retainChunking !== undefined) updates.retain_chunking = options.retainChunking;
     if (options.retainCustomInstructions !== undefined)
       updates.retain_custom_instructions = options.retainCustomInstructions;
     if (options.retainChunkSize !== undefined) updates.retain_chunk_size = options.retainChunkSize;

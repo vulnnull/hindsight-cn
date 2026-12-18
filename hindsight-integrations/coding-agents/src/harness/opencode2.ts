@@ -149,7 +149,7 @@ async function registerCompanionSkill(ctx: Opencode2Context, harness: string): P
 export async function wireOpencode2Runtime(
   core: RuntimeCore,
   ctx: Opencode2Context
-): Promise<() => void> {
+): Promise<() => Promise<void>> {
   const harness = core.harness;
 
   // Let the runtime READ the transcript back once the assistant has finished. `session.context`
@@ -279,7 +279,13 @@ export async function wireOpencode2Runtime(
     // memory-less session must not be able to hide, so it goes in the diagnostic trail too.
   })().catch((e) => diag(harness, "idle_stream_failed", { error: describeError(e) }));
 
-  return () => events.abort();
+  // The host awaits this cleanup when it unloads the plugin, which a one-shot `opencode2 run` does
+  // right after its last idle event — while that event's write-back is still in flight (#7671).
+  // `flush` holds the exit for it, bounded, so the run keeps its final exchange without ever hanging.
+  return async () => {
+    events.abort();
+    await core.flush();
+  };
 }
 
 /**

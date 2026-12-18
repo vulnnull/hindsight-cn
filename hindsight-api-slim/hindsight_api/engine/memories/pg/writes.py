@@ -476,43 +476,73 @@ async def get_archived_memory(*, conn, fq_table, bank_id: str, unit_id: str) -> 
 
 
 async def invalidate_memory(*, conn, fq_table, bank_id: str, unit_id: str, reason: str | None) -> bool:
+    return bool(
+        await invalidate_memories(conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=[unit_id], reason=reason)
+    )
+
+
+async def invalidate_memories(
+    *, conn, fq_table, bank_id: str, unit_ids: Sequence[str], reason: str | None
+) -> list[str]:
+    """Move the live ``unit_ids`` to the archive; returns the ids that were live and moved.
+
+    Every archive row is written (and its causal edges snapshotted) before any link is
+    dropped, so an edge between two memories of the same batch lands on both archive rows.
+    Each step is one statement for the whole batch (the archive insert one executemany).
+    """
     mu = fq_table("memory_units")
     arch = fq_table("invalidated_memory_units")
     ue = fq_table("unit_entities")
     arch_cols = await _archive_columns(conn, fq_table)
+    from .links import snapshot_causal_links
 
+    ids = sorted({str(u) for u in unit_ids})
+    id_list = [uuid.UUID(u) for u in ids]
+    # Lock the rows (in id order, before any link — see delete_unit_links) and only then read
+    # which are live, so none can vanish between this read and the archive insert. The single
+    # form used to learn that from INSERT ... RETURNING; executemany returns nothing.
+    await lock_memory_ids_for_delete(conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=id_list)
+    live_rows = await conn.fetch(f"SELECT id FROM {mu} WHERE id = ANY($1::uuid[]) AND bank_id = $2", id_list, bank_id)
+    moved = sorted(str(r["id"]) for r in live_rows)
+    if not moved:
+        return []
     # Snapshot the entity ids before the delete cascade takes `unit_entities`, so
     # revert can restore the postings the move is about to drop.
-    entity_ids = [
-        r["entity_id"] for r in await conn.fetch(f"SELECT entity_id FROM {ue} WHERE unit_id = $1", str(unit_id))
-    ]
+    entity_ids: dict[str, list] = {u: [] for u in moved}
+    for r in await conn.fetch(
+        f"SELECT unit_id, entity_id FROM {ue} WHERE unit_id = ANY($1::uuid[])", [uuid.UUID(u) for u in moved]
+    ):
+        entity_ids[str(r["unit_id"])].append(r["entity_id"])
     # Causal edges are retain-time extraction output the FK cascade would destroy for good —
     # unlike temporal/semantic links they can't be recomputed, so snapshot their descriptors onto
     # the archive row and revert rematerializes them (#2864).
-    from .links import snapshot_causal_links
-
-    causal_links = await snapshot_causal_links(conn, bank_id, str(unit_id))
-    inserted = await conn.fetchval(
+    causal_links = await snapshot_causal_links(conn, bank_id, moved)
+    # One statement for the batch: executemany is pipelined on asyncpg and array-bound on
+    # Oracle. Previously one INSERT ... RETURNING per id, plus two snapshot reads per id
+    # (about 3,000 round trips for a 1,000-id request).
+    await conn.executemany(
         f"INSERT INTO {arch} ({arch_cols}, invalidation_reason, invalidated_at, entity_ids, causal_links) "
-        f"SELECT {arch_cols}, $2, now(), $3::uuid[], $5::jsonb FROM {mu} WHERE id = $1 AND bank_id = $4 "
-        f"RETURNING id",
-        str(unit_id),
-        reason,
-        entity_ids,
-        bank_id,
-        json.dumps([descriptor.as_json_dict() for descriptor in causal_links]),
+        f"SELECT {arch_cols}, $2, now(), $3::uuid[], $5::jsonb FROM {mu} WHERE id = $1 AND bank_id = $4",
+        [
+            (
+                u,
+                reason,
+                entity_ids[u],
+                bank_id,
+                json.dumps([descriptor.as_json_dict() for descriptor in causal_links[u]]),
+            )
+            for u in moved
+        ],
     )
-    if inserted is None:
-        return False
-    # The row first, then its links in lock order (see delete_unit_links) — after the causal
-    # snapshot above reads them.
+    # The links go after the causal snapshots above read them.
     from .graph import _ops_for
 
-    await lock_memory_ids_for_delete(conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=[unit_id])
-    await _ops_for(conn).delete_unit_links(conn, fq_table("memory_links"), bank_id, [str(unit_id)])
-    # The cascade prunes `unit_entities` with the row.
-    await conn.execute(f"DELETE FROM {mu} WHERE id = $1 AND bank_id = $2", str(unit_id), bank_id)
-    return True
+    await _ops_for(conn).delete_unit_links(conn, fq_table("memory_links"), bank_id, moved)
+    # The cascade prunes `unit_entities` with the rows.
+    await conn.execute(
+        f"DELETE FROM {mu} WHERE id = ANY($1::uuid[]) AND bank_id = $2", [uuid.UUID(u) for u in moved], bank_id
+    )
+    return moved
 
 
 async def set_invalidation_reason(*, conn, fq_table, bank_id: str, unit_id: str, reason: str | None) -> None:

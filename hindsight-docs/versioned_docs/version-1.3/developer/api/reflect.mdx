@@ -259,9 +259,43 @@ bank's `page_default_trigger`, instead (see
 [Mental Models](./mental-models.mdx)). A refresh always gets only the
 best-ranked page in full and the others as snippets, to keep its cost down.
 
+### abstain
+
+Allow an empty answer. For a caller that acts on any text it gets back — a memory
+watcher beside a coding agent, asking at every step whether memory holds something
+the agent must hear — "nothing applies" has to be silence, not a sentence. With
+`abstain: true`, when memory holds nothing that answers the query the response has
+an empty `text` and `abstained: true`, instead of reflect searching on or failing.
+
+`abstain` changes nothing else: reflect searches and reasons as it always does,
+and only its final "nothing found" comes back empty. Word the query as the question
+to decide ("does my change go against a recorded decision?") and put what it is
+about in `context`. `based_on` (with `include.facts`) names the memories an answer
+came from.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={reflectPy} section="reflect-abstain" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={reflectMjs} section="reflect-abstain" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={reflectSh} section="reflect-abstain" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={reflectGo} section="reflect-abstain" language="go" />
+</TabItem>
+</Tabs>
+
 ---
 
 ## Response
+
+### abstained
+
+`true` when the request set `abstain` and memory held nothing that answers it;
+`text` is then empty. Always `false` otherwise.
 
 ### text
 

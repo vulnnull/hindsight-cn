@@ -106,7 +106,11 @@ export async function startStubModel(): Promise<StubModel> {
       const echo = collectText(body).slice(0, 20_000);
       served++;
 
-      const asRecord = (body ?? {}) as Record<string, unknown>;
+      // An empty or non-JSON body parses to a string (or JSON to a number/array/null); `in` throws
+      // on those, so anything that isn't a plain object counts as an empty one (#7660).
+      const asRecord = (
+        body && typeof body === "object" && !Array.isArray(body) ? body : {}
+      ) as Record<string, unknown>;
       // Cursor posts Responses-API payloads even to /chat/completions, so detect by SHAPE (an
       // `input` field instead of `messages`) rather than by path alone.
       const wantsResponses = url.includes("/responses") || "input" in asRecord;
@@ -211,7 +215,12 @@ export async function startStubModel(): Promise<StubModel> {
         ],
         usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
       });
-    })();
+    })().catch((err: unknown) => {
+      // A throw here would be an unhandled rejection, which fails the whole vitest run even when
+      // the harness test passed. Answer 500 instead, so the CLI sees an error and the run goes on.
+      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+      res.end(String(err));
+    });
   });
 
   await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));

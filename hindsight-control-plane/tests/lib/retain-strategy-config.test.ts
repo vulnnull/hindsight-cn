@@ -9,6 +9,7 @@ import {
 const parseEntityLabels = (raw: unknown) => (Array.isArray(raw) ? raw : null);
 const baseValues = (overrides: Partial<RetainStrategyValues> = {}): RetainStrategyValues => ({
   retain_extraction_mode: null,
+  retain_chunking: null,
   retain_chunk_size: 3000,
   retain_structured_chunk_size: null,
   retain_mission: null,
@@ -63,6 +64,7 @@ describe("retain strategy config serialization", () => {
         name: "wide-jsonl",
         values: {
           retain_extraction_mode: null,
+          retain_chunking: null,
           retain_chunk_size: 4000,
           retain_structured_chunk_size: 2000,
           retain_mission: null,
@@ -78,6 +80,20 @@ describe("retain strategy config serialization", () => {
         retain_chunk_size: 4000,
         retain_structured_chunk_size: 2000,
       },
+    });
+  });
+
+  it("round-trips a strategy's chunking and omits it when inherited", () => {
+    const strategies = deserializeRetainStrategies(
+      { sessions: { retain_chunking: "scan" }, inherited: { retain_chunk_size: 4000 } },
+      parseEntityLabels
+    );
+
+    expect(strategies[0]?.values.retain_chunking).toBe("scan");
+    expect(strategies[1]?.values.retain_chunking).toBeNull();
+    expect(serializeRetainStrategies(strategies)).toEqual({
+      sessions: { retain_chunking: "scan" },
+      inherited: { retain_chunk_size: 4000 },
     });
   });
 });

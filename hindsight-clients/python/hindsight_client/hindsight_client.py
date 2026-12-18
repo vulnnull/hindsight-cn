@@ -1732,7 +1732,6 @@ class Hindsight:
         request_obj = recall_request.RecallRequest(
             query=query,
             types=types,
-            prefer_observations=prefer_observations,
             rerank=rerank_obj,
             budget=budget,
             max_tokens=max_tokens,
@@ -1745,6 +1744,10 @@ class Hindsight:
             min_scores=min_scores_obj,
             temporal_window=temporal_window_obj,
         )
+        # Set only when given: servers 0.8.4 to 1.0.0 declare prefer_observations as a plain bool and
+        # answer 422 to null, which the model serializes for any field passed explicitly as None.
+        if prefer_observations is not None:
+            request_obj.prefer_observations = prefer_observations
 
         return await _retry_on_capacity(
             lambda: self._memory_api.recall_memories(bank_id, request_obj, _request_timeout=self._timeout),
@@ -3833,6 +3836,7 @@ class Hindsight:
         # Retain settings
         retain_mission: str | None = None,
         retain_extraction_mode: str | None = None,
+        retain_chunking: str | None = None,
         retain_custom_instructions: str | None = None,
         retain_chunk_size: int | None = None,
         retain_structured_chunk_size: int | None = None,
@@ -3922,6 +3926,7 @@ class Hindsight:
                 reflect_source_facts_max_tokens=reflect_source_facts_max_tokens,
                 retain_mission=retain_mission,
                 retain_extraction_mode=retain_extraction_mode,
+                retain_chunking=retain_chunking,
                 retain_custom_instructions=retain_custom_instructions,
                 retain_chunk_size=retain_chunk_size,
                 retain_structured_chunk_size=retain_structured_chunk_size,
@@ -4001,6 +4006,7 @@ class Hindsight:
         # Retain settings
         retain_mission: str | None = None,
         retain_extraction_mode: str | None = None,
+        retain_chunking: str | None = None,
         retain_custom_instructions: str | None = None,
         retain_chunk_size: int | None = None,
         retain_structured_chunk_size: int | None = None,
@@ -4090,6 +4096,7 @@ class Hindsight:
                 during reflect. -1 to disable (default: -1).
             retain_mission: Steers what gets extracted during retain().
             retain_extraction_mode: Fact extraction mode: 'concise', 'verbose', or 'custom'.
+            retain_chunking: How retain cuts a document before extraction (experimental): 'fixed' or 'scan'.
             retain_custom_instructions: Custom extraction prompt (only active when mode is 'custom').
             retain_chunk_size: Target maximum characters for each content chunk during retain.
             retain_structured_chunk_size: Maximum characters for a single JSONL line or conversation
@@ -4120,7 +4127,7 @@ class Hindsight:
                 restatements, new facts and chatter before the consolidation LLM call.
             consolidation_llm_parallelism: Concurrent LLM calls during consolidation.
             consolidation_max_memories_per_round: Memories consolidated per round.
-            session_learn_rules: Turn what agents say about live-session notes into rules
+            session_learn_rules: Turn what agents say about session thoughts into rules
                 (mental models) that later sessions read.
             mental_model_min_refresh_interval_seconds: Debounce between mental-model refreshes.
             reflect_default_options: Default reflect options for this bank, applied whenever a
@@ -4195,6 +4202,7 @@ class Hindsight:
                 "reflect_source_facts_max_tokens": reflect_source_facts_max_tokens,
                 "retain_mission": retain_mission,
                 "retain_extraction_mode": retain_extraction_mode,
+                "retain_chunking": retain_chunking,
                 "retain_custom_instructions": retain_custom_instructions,
                 "retain_chunk_size": retain_chunk_size,
                 "retain_structured_chunk_size": retain_structured_chunk_size,
