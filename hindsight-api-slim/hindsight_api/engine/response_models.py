@@ -124,6 +124,8 @@ class LLMCallTrace(BaseModel):
         description="When the call started, in Unix epoch milliseconds",
         json_schema_extra={"format": "int64"},
     )
+    input_tokens: int = Field(default=0, description="Input tokens the call billed (0 for a decision-model call)")
+    output_tokens: int = Field(default=0, description="Output tokens the call billed (0 for a decision-model call)")
 
 
 class ObservationRef(BaseModel):

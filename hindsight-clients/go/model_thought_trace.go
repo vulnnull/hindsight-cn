@@ -33,6 +33,7 @@ type ThoughtTrace struct {
 	Answer string `json:"answer"`
 	QuoteScore NullableFloat32 `json:"quote_score,omitempty"`
 	ReflectMs int32 `json:"reflect_ms"`
+	TraceId NullableString `json:"trace_id,omitempty"`
 }
 
 type _ThoughtTrace ThoughtTrace
@@ -246,6 +247,48 @@ func (o *ThoughtTrace) SetReflectMs(v int32) {
 	o.ReflectMs = v
 }
 
+// GetTraceId returns the TraceId field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *ThoughtTrace) GetTraceId() string {
+	if o == nil || IsNil(o.TraceId.Get()) {
+		var ret string
+		return ret
+	}
+	return *o.TraceId.Get()
+}
+
+// GetTraceIdOk returns a tuple with the TraceId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *ThoughtTrace) GetTraceIdOk() (*string, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.TraceId.Get(), o.TraceId.IsSet()
+}
+
+// HasTraceId returns a boolean if a field has been set.
+func (o *ThoughtTrace) HasTraceId() bool {
+	if o != nil && o.TraceId.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetTraceId gets a reference to the given NullableString and assigns it to the TraceId field.
+func (o *ThoughtTrace) SetTraceId(v string) {
+	o.TraceId.Set(&v)
+}
+// SetTraceIdNil sets the value for TraceId to be an explicit nil
+func (o *ThoughtTrace) SetTraceIdNil() {
+	o.TraceId.Set(nil)
+}
+
+// UnsetTraceId ensures that no value is present for TraceId, not even an explicit nil
+func (o *ThoughtTrace) UnsetTraceId() {
+	o.TraceId.Unset()
+}
+
 func (o ThoughtTrace) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -265,6 +308,9 @@ func (o ThoughtTrace) ToMap() (map[string]interface{}, error) {
 		toSerialize["quote_score"] = o.QuoteScore.Get()
 	}
 	toSerialize["reflect_ms"] = o.ReflectMs
+	if o.TraceId.IsSet() {
+		toSerialize["trace_id"] = o.TraceId.Get()
+	}
 	return toSerialize, nil
 }
 

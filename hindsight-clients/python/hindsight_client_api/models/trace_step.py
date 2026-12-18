@@ -29,7 +29,9 @@ class TraceStep(BaseModel):
     kind: StrictStr = Field(description="search, or the model call's scope (e.g. round_query, final).")
     ms: StrictInt
     detail: Optional[StrictStr] = Field(default='', description="For a search: its query and how many memories it found.")
-    __properties: ClassVar[List[str]] = ["kind", "ms", "detail"]
+    input_tokens: Optional[StrictInt] = None
+    output_tokens: Optional[StrictInt] = None
+    __properties: ClassVar[List[str]] = ["kind", "ms", "detail", "input_tokens", "output_tokens"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -70,6 +72,16 @@ class TraceStep(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
+        # set to None if input_tokens (nullable) is None
+        # and model_fields_set contains the field
+        if self.input_tokens is None and "input_tokens" in self.model_fields_set:
+            _dict['input_tokens'] = None
+
+        # set to None if output_tokens (nullable) is None
+        # and model_fields_set contains the field
+        if self.output_tokens is None and "output_tokens" in self.model_fields_set:
+            _dict['output_tokens'] = None
+
         return _dict
 
     @classmethod
@@ -84,7 +96,9 @@ class TraceStep(BaseModel):
         _obj = cls.model_validate({
             "kind": obj.get("kind"),
             "ms": obj.get("ms"),
-            "detail": obj.get("detail") if obj.get("detail") is not None else ''
+            "detail": obj.get("detail") if obj.get("detail") is not None else '',
+            "input_tokens": obj.get("input_tokens"),
+            "output_tokens": obj.get("output_tokens")
         })
         return _obj
 

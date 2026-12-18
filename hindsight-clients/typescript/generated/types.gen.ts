@@ -4440,6 +4440,18 @@ export type LlmCallTrace = {
    * When the call started, in Unix epoch milliseconds
    */
   started_at_ms?: number;
+  /**
+   * Input Tokens
+   *
+   * Input tokens the call billed (0 for a decision-model call)
+   */
+  input_tokens?: number;
+  /**
+   * Output Tokens
+   *
+   * Output tokens the call billed (0 for a decision-model call)
+   */
+  output_tokens?: number;
 };
 
 /**
@@ -9801,6 +9813,12 @@ export type ThoughtTrace = {
    * Reflect Ms
    */
   reflect_ms: number;
+  /**
+   * Trace Id
+   *
+   * The check's run: GET .../llm-requests?trace_id=<this> lists every model call it made (prompt, reply, tokens, duration), when the server records them (HINDSIGHT_API_LLM_TRACE_ENABLED). Kept for a check that failed or timed out too; null on traces written before it was kept.
+   */
+  trace_id?: string | null;
 };
 
 /**
@@ -9975,6 +9993,18 @@ export type TraceStep = {
    * For a search: its query and how many memories it found.
    */
   detail?: string;
+  /**
+   * Input Tokens
+   *
+   * For an LLM call: the input tokens it billed. Null for a search, a decision-model call or a failed turn: their usage is on the check's llm_requests rows (trace_id).
+   */
+  input_tokens?: number | null;
+  /**
+   * Output Tokens
+   *
+   * For an LLM call: the output tokens it billed. Null for a search, a decision-model call or a failed turn.
+   */
+  output_tokens?: number | null;
 };
 
 /**

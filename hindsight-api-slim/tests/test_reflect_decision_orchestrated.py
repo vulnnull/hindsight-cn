@@ -436,6 +436,39 @@ async def test_the_search_query_is_written_with_the_callers_context():
 
 
 @pytest.mark.asyncio
+async def test_the_decision_model_judges_against_the_request_and_its_context():
+    """A session check's request is a fixed question; the work it is about is in the context."""
+    sufficient = AsyncMock(return_value=True)
+    prune = AsyncMock(side_effect=lambda q, texts: [1.0] * len(texts))
+    functions = _functions()
+    functions["search_observations_fn"] = AsyncMock(
+        return_value={"observations": [{"id": "obs-1", "text": "o"}, {"id": "obs-2", "text": "p"}]}
+    )
+
+    await run_reflect_agent(
+        llm_config=_ScriptedProvider([_done()]),
+        bank_id="b",
+        query="what do you know that could help my latest step?",
+        context="MY REQUEST:\nfix parse_quantity" + "x" * 10_000,
+        bank_profile={"name": "T", "mission": "M"},
+        has_mental_models=True,
+        budget="mid",
+        max_iterations=6,
+        evidence_is_sufficient_fn=sufficient,
+        prune_evidence_fn=prune,
+        **functions,
+    )
+
+    ranked_against = prune.await_args.args[0]
+    judged_against = sufficient.await_args.args[0]
+    assert ranked_against == judged_against
+    assert ranked_against.startswith("what do you know that could help my latest step?\n\n## Context\nMY REQUEST:")
+    assert "parse_quantity" in ranked_against
+    # The context is cut so the candidates still fit beside it.
+    assert len(ranked_against) < 7_000
+
+
+@pytest.mark.asyncio
 async def test_a_failed_search_query_rewrite_searches_the_request_as_written():
     provider = _ScriptedProvider([_done()])
     provider.call = AsyncMock(side_effect=RuntimeError("provider down"))  # type: ignore[method-assign]

@@ -27,6 +27,10 @@ type LLMCallTrace struct {
 	DurationMs int32 `json:"duration_ms"`
 	// When the call started, in Unix epoch milliseconds
 	StartedAtMs *int64 `json:"started_at_ms,omitempty"`
+	// Input tokens the call billed (0 for a decision-model call)
+	InputTokens *int32 `json:"input_tokens,omitempty"`
+	// Output tokens the call billed (0 for a decision-model call)
+	OutputTokens *int32 `json:"output_tokens,omitempty"`
 }
 
 type _LLMCallTrace LLMCallTrace
@@ -41,6 +45,10 @@ func NewLLMCallTrace(scope string, durationMs int32) *LLMCallTrace {
 	this.DurationMs = durationMs
 	var startedAtMs int64 = 0
 	this.StartedAtMs = &startedAtMs
+	var inputTokens int32 = 0
+	this.InputTokens = &inputTokens
+	var outputTokens int32 = 0
+	this.OutputTokens = &outputTokens
 	return &this
 }
 
@@ -51,6 +59,10 @@ func NewLLMCallTraceWithDefaults() *LLMCallTrace {
 	this := LLMCallTrace{}
 	var startedAtMs int64 = 0
 	this.StartedAtMs = &startedAtMs
+	var inputTokens int32 = 0
+	this.InputTokens = &inputTokens
+	var outputTokens int32 = 0
+	this.OutputTokens = &outputTokens
 	return &this
 }
 
@@ -134,6 +146,70 @@ func (o *LLMCallTrace) SetStartedAtMs(v int64) {
 	o.StartedAtMs = &v
 }
 
+// GetInputTokens returns the InputTokens field value if set, zero value otherwise.
+func (o *LLMCallTrace) GetInputTokens() int32 {
+	if o == nil || IsNil(o.InputTokens) {
+		var ret int32
+		return ret
+	}
+	return *o.InputTokens
+}
+
+// GetInputTokensOk returns a tuple with the InputTokens field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *LLMCallTrace) GetInputTokensOk() (*int32, bool) {
+	if o == nil || IsNil(o.InputTokens) {
+		return nil, false
+	}
+	return o.InputTokens, true
+}
+
+// HasInputTokens returns a boolean if a field has been set.
+func (o *LLMCallTrace) HasInputTokens() bool {
+	if o != nil && !IsNil(o.InputTokens) {
+		return true
+	}
+
+	return false
+}
+
+// SetInputTokens gets a reference to the given int32 and assigns it to the InputTokens field.
+func (o *LLMCallTrace) SetInputTokens(v int32) {
+	o.InputTokens = &v
+}
+
+// GetOutputTokens returns the OutputTokens field value if set, zero value otherwise.
+func (o *LLMCallTrace) GetOutputTokens() int32 {
+	if o == nil || IsNil(o.OutputTokens) {
+		var ret int32
+		return ret
+	}
+	return *o.OutputTokens
+}
+
+// GetOutputTokensOk returns a tuple with the OutputTokens field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *LLMCallTrace) GetOutputTokensOk() (*int32, bool) {
+	if o == nil || IsNil(o.OutputTokens) {
+		return nil, false
+	}
+	return o.OutputTokens, true
+}
+
+// HasOutputTokens returns a boolean if a field has been set.
+func (o *LLMCallTrace) HasOutputTokens() bool {
+	if o != nil && !IsNil(o.OutputTokens) {
+		return true
+	}
+
+	return false
+}
+
+// SetOutputTokens gets a reference to the given int32 and assigns it to the OutputTokens field.
+func (o *LLMCallTrace) SetOutputTokens(v int32) {
+	o.OutputTokens = &v
+}
+
 func (o LLMCallTrace) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -148,6 +224,12 @@ func (o LLMCallTrace) ToMap() (map[string]interface{}, error) {
 	toSerialize["duration_ms"] = o.DurationMs
 	if !IsNil(o.StartedAtMs) {
 		toSerialize["started_at_ms"] = o.StartedAtMs
+	}
+	if !IsNil(o.InputTokens) {
+		toSerialize["input_tokens"] = o.InputTokens
+	}
+	if !IsNil(o.OutputTokens) {
+		toSerialize["output_tokens"] = o.OutputTokens
 	}
 	return toSerialize, nil
 }

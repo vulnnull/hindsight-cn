@@ -52,7 +52,8 @@ const BATCH = 200;
 /** What memory must mind in a coding session, added to the server's own question at every check
  *  (`state.thought_query`, kept by the server until changed). The server's question serves any agent;
  *  these are the code-specific rules the published start reflect asks for (`buildReflectQuery`), plus
- *  the two lines the server's question carried until 2026-12-17. */
+ *  the two lines the server's question carried until 2026-12-17. The agent's own reflect calls
+ *  (`hindsight_reflect`) send the same rules (`withCodingRules`). */
 export const THOUGHT_QUERY =
   "This is coding work in a software repository. Report recorded DECISIONS and their rationale, never the " +
   "current implementation: what the code does (a commit's diff, how a function works now) is a state, never " +

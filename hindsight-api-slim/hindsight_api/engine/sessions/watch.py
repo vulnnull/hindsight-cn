@@ -176,10 +176,10 @@ class WatchState(BaseModel):
     # agent had set aside twice ("only my suggestion") came back a third time, reworded each time.
     # By bank-wide number, not by text: the words are on the thought's row in session_moments, and the
     # texts duplicated them in a state rewritten on every append (2026-12-09).
+    # This session's notes only: sessions are independent, and nothing carries over from another one.
+    # Earlier runs of the same request used to hand theirs over (``_inherit``, until 2026-12-18), so a
+    # rerun never heard a note an earlier run had set aside, right or wrong.
     set_aside: list[int] = Field(default_factory=list)
-    # The notes the agent called outdated: the next run of the same request sets them aside even when
-    # this run used other notes (see the service's _inherit).
-    found_wrong: list[int] = Field(default_factory=list)
     # The file the request points to, as the agent read it ("Read JOB.md and do what it says"): a
     # scheduled job's request is one line, so its rules, and the exceptions they make, live there.
     # Stored in the session's own column, not in this JSON: it is the largest part of the state and
@@ -191,8 +191,6 @@ class WatchState(BaseModel):
     batch_actions: int = 0
     # Whether the agent said something worth a check in it: then it closes as soon as it may.
     batch_ready: bool = False
-    # Whether the notes earlier runs of the same request set aside were taken over (see the service).
-    inherited: bool = False
 
 
 class Step(BaseModel):
@@ -441,6 +439,15 @@ def situation(
 ) -> str:
     """The moment as reflect's context: what the question is about, in the agent's own voice."""
     parts = [f"MY REQUEST:\n{goal[:3000]}"]
+    if request_file:
+        # Current, so it wins: in beta a check holding a job's file ("5 GiB since the last run") still
+        # cited an older memory of the same job ("10 GiB") against the run.
+        # Right after the request, before the work: reflect's decision model reads the head of this
+        # context (agent._DECISION_CONTEXT_MAX_CHARS), and a long batch of work pushed the file past it.
+        parts.append(
+            "THE FILE MY REQUEST POINTS TO (its rules are part of my request and are current: where memory "
+            "says otherwise, the file wins and memory is out of date):\n" + request_file
+        )
     if m.trigger != "request" and m.text.strip():
         # First, so reflect searches for what the step needs: with the request first it searched the
         # request's words, and an agent that wrote "the dev Gemma key isn't on this machine" got Gemma
@@ -458,13 +465,6 @@ def situation(
         # about one edited file, reworded, on 48 commands in an hour (beta).
         if m.files:
             parts.append("FILES I CHANGED SO FAR: " + files_line(m.files))
-    if request_file:
-        # Current, so it wins: in beta a check holding a job's file ("5 GiB since the last run") still
-        # cited an older memory of the same job ("10 GiB") against the run.
-        parts.append(
-            "THE FILE MY REQUEST POINTS TO (its rules are part of my request and are current: where memory "
-            "says otherwise, the file wins and memory is out of date):\n" + request_file
-        )
     if sent:
         parts.append("ALREADY TOLD ME:\n" + "\n".join(sent))
     if set_aside:

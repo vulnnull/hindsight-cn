@@ -29,7 +29,9 @@ class LLMCallTrace(BaseModel):
     scope: StrictStr = Field(description="Call scope: agent_1, agent_2, final, etc.")
     duration_ms: StrictInt = Field(description="Execution time in milliseconds")
     started_at_ms: Optional[StrictInt] = Field(default=0, description="When the call started, in Unix epoch milliseconds")
-    __properties: ClassVar[List[str]] = ["scope", "duration_ms", "started_at_ms"]
+    input_tokens: Optional[StrictInt] = Field(default=0, description="Input tokens the call billed (0 for a decision-model call)")
+    output_tokens: Optional[StrictInt] = Field(default=0, description="Output tokens the call billed (0 for a decision-model call)")
+    __properties: ClassVar[List[str]] = ["scope", "duration_ms", "started_at_ms", "input_tokens", "output_tokens"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -84,7 +86,9 @@ class LLMCallTrace(BaseModel):
         _obj = cls.model_validate({
             "scope": obj.get("scope"),
             "duration_ms": obj.get("duration_ms"),
-            "started_at_ms": obj.get("started_at_ms") if obj.get("started_at_ms") is not None else 0
+            "started_at_ms": obj.get("started_at_ms") if obj.get("started_at_ms") is not None else 0,
+            "input_tokens": obj.get("input_tokens") if obj.get("input_tokens") is not None else 0,
+            "output_tokens": obj.get("output_tokens") if obj.get("output_tokens") is not None else 0
         })
         return _obj
 

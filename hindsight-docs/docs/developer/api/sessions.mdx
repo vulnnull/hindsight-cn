@@ -46,9 +46,11 @@ Your client does one thing: after something happens, it sends the new messages.
   milliseconds and carries any thoughts waiting for you.
 - **Follow.** With `thoughts` on, each **moment** (a user's request, or a batch of the agent's work,
   closed when the agent says something or after 5 actions) is checked against memory in the
-  background. Your append never waits for it. A check runs one [reflect](./reflect) with `abstain`:
-  most moments end silently, and a thought is sent only when memory holds something the agent cannot
-  see and has not been told already.
+  background. Your append never waits for it. A check runs one [reflect](./reflect) with `abstain`
+  and at most three LLM calls (one writes the search, one a follow-up search when the first found too little, one the answer): most moments end silently, and a
+  thought is sent only when memory holds something the agent cannot see and has not been told already
+  in this session. Sessions are independent: what the agent set aside in one never mutes a thought in
+  another, even for the same request.
 - **Save.** With `document` on, every few turns (`HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS`, 10 by
   default; and every 600 turns of a turn that keeps going), and when the session goes idle, the new
   turns are appended to the session's document, and memories are extracted from it like from any
@@ -228,8 +230,11 @@ saves are retained) and the counts of the list (`message_count`, `checked_count`
   `feedback`: a `verdict` (`used`, `known`, `all_clear`, `outdated`) and the agent's own `reason`. Each
   thought also has its `moment` (the request, or what the agent said in the batch it answered) and its
   `trace`: the `question` reflect was asked and the `context` sent with it, the `steps` it took (`kind`,
-  `ms`, `detail`), the `memories` it read (`id`, `text`), its `answer`, the `quote_score`, and how long
-  reflect took (`reflect_ms`).
+  `ms`, `detail`, and for an LLM call its `input_tokens` and `output_tokens`, null for a decision-model
+  call or a failed turn), the `memories` it read
+  (`id`, `text`), its `answer`, the `quote_score`, how long reflect took (`reflect_ms`), and its
+  `trace_id`: `GET .../llm-requests?trace_id=<trace_id>` lists every model call the check made, with
+  its prompt and reply, when the server records them (`HINDSIGHT_API_LLM_TRACE_ENABLED`).
 - `recent_moments`, oldest first: the latest 200 moments (kept `HINDSIGHT_API_SESSION_RETENTION_DAYS`,
   7 by default, like the session's turns and thoughts), each with when it ended (`at`), its `trigger`,
   its `moment` and how many `steps` it holds, the turns it spans (`from_seq` to `turn_seq`: read them
@@ -365,8 +370,9 @@ whole bank, so the thoughts could carry memories outside the caller's tags.
 | `HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS` | With `document` on, the conversation is saved once this many turns have ended since the last save | `10` |
 | `HINDSIGHT_API_SESSION_DOCUMENT`, `_THOUGHTS`, `_DROP_SAVED_TURNS`, `_INDEX_TOOL_OUTPUT` | A new session's flags when its first append does not set them; per bank as `session_document`, ... | `true`, `false`, `false`, `true` |
 
-The checks use reflect's [decision model](../configuration#decision-model) when one is set: most
-moments are then settled without an LLM call.
+The checks use reflect's [decision model](../configuration#decision-model) when one is set: it drops
+the memories that do not bear on the moment before the answer is written. Without one, the first LLM
+call names the first search itself.
 
 The coding-agents plugin streams every Claude Code and Codex session into a live session (see
 [Coding Agents](/sdks/integrations/coding-agents)). Agents can also read sessions through the

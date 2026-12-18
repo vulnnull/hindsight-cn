@@ -16,7 +16,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timezone, tzinfo
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol, cast
 
 from pydantic import BaseModel
 
@@ -184,6 +184,13 @@ _ABSTAIN_DIRECTIVE = (
 # A parallel round's recall, when the decision model will prune it: wide enough that a decision
 # the fused order ranks low still reaches the decision model, which re-ranks and cuts it.
 _ROUND_RECALL_MAX_TOKENS = 8192
+# How much of the caller's context the decision model reads with the request (rank, cut and the
+# "is this enough?" verdict), from its head. The rank puts the request in both its state and its
+# instructions, so an unbounded context would crowd out the candidates. 6000 characters (~1.5k
+# tokens) holds the head of the session watcher's situation: its earlier requests (2 x 1000), its
+# latest step, its request (3000) and the file the request points to, which it puts before the work
+# and the notes that follow (a long job file can fill the window and leave the work past it).
+_DECISION_CONTEXT_MAX_CHARS = 6000
 
 DEFAULT_MAX_ITERATIONS = 10
 
@@ -249,6 +256,49 @@ class ReflectToolCallError(RuntimeError):
     salvage that text, and risk surfacing raw call JSON as the answer, we fail loudly,
     naming the requested choice and the reply's finish reason.
     """
+
+
+class ReflectLLMCallLimitError(RuntimeError):
+    """A run capped at ``max_llm_calls`` LLM calls needed one more.
+
+    The cap is hard: the run fails rather than make the call. A session check (3 calls: the search
+    query, one follow-up search and the answer) counts it as a failed check and the session goes on.
+    """
+
+
+class _LLMCallCap:
+    """The run's LLM, refusing any call past ``limit``. Decision-model calls do not go through it.
+
+    It wraps the provider instead of counting at each call site: reflect calls the LLM from the loop,
+    the closing ``done``, the standalone synthesis (and its split map calls), the length rewrite and
+    the structured extraction, and a count kept per site would miss the next one added. A call counts
+    when it is made, so one that fails still spends its place.
+    """
+
+    def __init__(self, llm: "AnyLLMProvider", limit: int) -> None:
+        self._llm = llm
+        self._limit = limit
+        self._calls = 0
+
+    @property
+    def spent(self) -> bool:
+        return self._calls >= self._limit
+
+    def _spend(self) -> None:
+        if self.spent:
+            raise ReflectLLMCallLimitError(f"Reflect reached its cap of {self._limit} LLM call(s).")
+        self._calls += 1
+
+    async def call(self, *args: Any, **kwargs: Any) -> Any:
+        self._spend()
+        return await self._llm.call(*args, **kwargs)
+
+    async def call_with_tools(self, *args: Any, **kwargs: Any) -> Any:
+        self._spend()
+        return await self._llm.call_with_tools(*args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._llm, name)
 
 
 class ReflectToolExecutionError(RuntimeError):
@@ -622,6 +672,7 @@ async def _run_reflect_agent_inner(
     reflect_id: str,
     tz: tzinfo = timezone.utc,
     on_interrupt: list[Callable[[], None]] | None = None,
+    max_llm_calls: int | None = None,
 ) -> ReflectAgentResult:
     """
     Execute the reflect agent loop.
@@ -668,12 +719,27 @@ async def _run_reflect_agent_inner(
             returns empty instead of failing.
         evidence_text_only: the model reads each retrieved memory as its text and dates only,
             without its entities, tags and metadata (about half of a result's size).
+        max_llm_calls: a hard cap on the run's LLM calls (decision-model calls aside), for an
+            internal caller with a fixed cost per run (a session check passes 3). The run gets at
+            most this many iterations, a ceiling only: a failed turn retried in place or a ``done``
+            asked again also spend calls. What enforces the cap is the wrapper around the LLM: a call
+            past it raises ``ReflectLLMCallLimitError``. It counts reflect's calls into the provider;
+            the provider's own retries (429/5xx) and a failover chain's members run inside one call.
 
     Returns:
         ReflectAgentResult with final answer and metadata
     """
     start_time = time.perf_counter()
     decision_orchestrated = evidence_is_sufficient_fn is not None
+    call_cap: _LLMCallCap | None = None
+    if max_llm_calls is not None:
+        # With 3 (a session check): iteration 0 writes the search query (decision-orchestrated) or
+        # names the first search (agent turns), iteration 1 writes one follow-up search when the
+        # first round was not enough, and the last answers. The wrapper is what makes the cap hard on
+        # the paths that would spend more: retried turns, re-asked answers, the fallback answer.
+        call_cap = _LLMCallCap(llm_config, max_llm_calls)
+        llm_config = cast("AnyLLMProvider", call_cap)
+        max_iterations = min(max_iterations, max_llm_calls)
 
     # Transport-level output cap for the synthesis calls. Decoupled from
     # ``max_tokens`` (a visible-length bound enforced via prompt + rewrite): None by
@@ -1014,7 +1080,7 @@ async def _run_reflect_agent_inner(
                 # to the next member before the re-asks below spend this one again (#7313).
                 accept_reply=lambda reply: _closing_done_usable(reply, answer_as_document),
             )
-        except OperationCancelledError:
+        except (OperationCancelledError, ReflectLLMCallLimitError):
             raise
         except Exception as e:
             # repr, not str: a provider timeout is a bare TimeoutError whose str() is
@@ -1069,7 +1135,14 @@ async def _run_reflect_agent_inner(
         while True:
             reply = await _ask_for_done(feedback)
             closing = next((tc for tc in reply.tool_calls if _is_done_tool(tc.name)), None) if reply else None
-            if reply is not None and closing is not None and empty_answers < _MAX_EMPTY_ANSWER_REASKS:
+            # Out of calls, a done with no answer is not asked again: an abstaining caller gets its
+            # empty answer below, any other fails on the missing answer.
+            if (
+                reply is not None
+                and closing is not None
+                and empty_answers < _MAX_EMPTY_ANSWER_REASKS
+                and not (call_cap is not None and call_cap.spent)
+            ):
                 missing = _missing_done_answer(closing, reply.finish_reason, answer_as_document)
                 if missing:
                     empty_answers += 1
@@ -1259,6 +1332,15 @@ async def _run_reflect_agent_inner(
             directives_applied=directives_applied,
         )
 
+    # What the decision model judges evidence against: the request and the context it came with.
+    # It used to be the request alone, which assumed the request says what it is about. The session
+    # watcher's request is a fixed question ("what do you know that could help my latest step?") with
+    # the work in the context, so the ranker read 83 candidates against a question naming no task,
+    # ranked decoys first, and the cut dropped the two memories holding the amended rule.
+    decision_request = (
+        f"{query}\n\n## Context\n{context[:_DECISION_CONTEXT_MAX_CHARS]}" if context and context.strip() else query
+    )
+
     async def _decision_says_sufficient(
         evidence: str, trace_scope: str, pictures: list[EvidenceImage] | None = None
     ) -> bool:
@@ -1270,14 +1352,14 @@ async def _run_reflect_agent_inner(
         assert evidence_is_sufficient_fn is not None
         decision_start = time.perf_counter()
         try:
-            # Judged against the request itself, not the distilled search query: that query is
+            # Judged against the request (with its context), not the distilled search query: that query is
             # a retrieval aid and can ask for more than the request does ("implementation logic
             # and policy"), which read as "partly answered" on evidence the request was happy with.
             # The pictures go along when there are some: an answer only a picture holds read as
             # "not enough", and bought a round the evidence did not need.
             if pictures:
-                return await evidence_is_sufficient_fn(query, evidence, pictures=pictures)
-            return await evidence_is_sufficient_fn(query, evidence)
+                return await evidence_is_sufficient_fn(decision_request, evidence, pictures=pictures)
+            return await evidence_is_sufficient_fn(decision_request, evidence)
         except OperationCancelledError:
             raise
         except Exception as e:
@@ -1298,11 +1380,11 @@ async def _run_reflect_agent_inner(
         if prune_evidence_fn is None:
             return tool_results
         prune_start = time.perf_counter()
-        # Ranked against the request itself, not the distilled query: the request says what to
+        # Ranked against the request (with its context), not the distilled query: the request says what to
         # prefer ("decisions, never the current implementation"), and pruning on the short query
         # kept the later commit that undid a decision as readily as the decision (sde-bench
         # dedupe-history), so the answer reported the decision as superseded.
-        pruned = await _prune_round(query, tool_results, prune_evidence_fn, reflect_id, tz)
+        pruned = await _prune_round(decision_request, tool_results, prune_evidence_fn, reflect_id, tz)
         _record_llm({"scope": "decision_prune", "duration_ms": int((time.perf_counter() - prune_start) * 1000)})
         return pruned
 
@@ -1405,7 +1487,13 @@ async def _run_reflect_agent_inner(
         # turns, where the LLM writes follow-up queries from what it has read.
         if decision_orchestrated and iteration == 1 and pages_answered:
             return await _finish(iteration)
-        if round_landed and evidence_is_sufficient_fn is not None and not decision_model_failed:
+        # Not on the last iteration: it answers whatever the verdict, so the check would only cost a call.
+        if (
+            round_landed
+            and evidence_is_sufficient_fn is not None
+            and not decision_model_failed
+            and iteration < max_iterations - 1
+        ):
             round_landed = False
             if round_found_nothing_new:
                 # Judging the same evidence again gives the same verdict: only the cap would end it.
@@ -1528,7 +1616,7 @@ async def _run_reflect_agent_inner(
                     .strip()
                     .strip('"')
                 )
-            except OperationCancelledError:
+            except (OperationCancelledError, ReflectLLMCallLimitError):
                 raise
             except Exception as exc:
                 logger.warning(
@@ -1587,10 +1675,10 @@ async def _run_reflect_agent_inner(
                     )
                     break
 
-                except OperationCancelledError:
+                except (OperationCancelledError, ReflectLLMCallLimitError):
                     # A cancellation is not a provider failure: never retried, never
                     # synthesized around, and it must reach the HTTP layer as itself so a
-                    # client disconnect stays a 499 (issue #2122).
+                    # client disconnect stays a 499 (issue #2122). Nor is the call cap.
                     raise
                 except Exception as e:
                     err_duration = int((time.perf_counter() - llm_start) * 1000)
@@ -2498,7 +2586,15 @@ async def _rewrite_to_length_budget(
         # document nobody validated (#4910).
         rejections = 0
         while True:
-            rewritten = await _call()
+            try:
+                rewritten = await _call()
+            except ReflectLLMCallLimitError:
+                # A run out of LLM calls keeps the document it has, as when the model will not comply.
+                return (
+                    _rewrite(answer, document)
+                    if rejections
+                    else LengthRewrite(applied=False, markdown=answer, structure=document)
+                )
             try:
                 trimmed = _document_from_rewrite(rewritten)
             except DocumentSectionsInvalidError as exc:
@@ -2525,7 +2621,12 @@ async def _rewrite_to_length_budget(
                 continue
             return _rewrite(trimmed.markdown, trimmed.structure)
 
-    rewritten = await _call()
+    try:
+        rewritten = await _call()
+    except ReflectLLMCallLimitError:
+        # A run out of LLM calls (a session check spends its 3 on the search query, a follow-up search and the answer)
+        # keeps the answer as written: over the length budget is better than no answer at all.
+        return LengthRewrite(applied=False, markdown=answer, structure=None)
     # An empty rewrite must not empty the answer -- the document branch keeps the
     # input for the same reason. Returning "" here would hand back a blank answer
     # from past the ReflectNoAnswerError guard, throwing away a complete

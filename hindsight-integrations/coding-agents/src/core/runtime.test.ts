@@ -601,7 +601,10 @@ describe("RuntimeCore reflect tool settings", () => {
 
     const tool = core.toolSpecs().find((spec) => spec.name === "hindsight_reflect")!;
     await tool.handler({ query: "why?" });
-    expect(reflect).toHaveBeenCalledWith("why?", { budget: "mid", timeoutMs: 660_000 });
+    expect(reflect).toHaveBeenCalledWith(expect.stringMatching(/^why\?/), {
+      budget: "mid",
+      timeoutMs: 660_000,
+    });
   });
 });
 
