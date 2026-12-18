@@ -59,7 +59,7 @@ interface SeedContextClient {
   ): Promise<Set<string>>;
   // Optional: lets the git note see a git-log document written at a commit HEAD is behind
   // (gitLogIsCurrent). The minimal test clients omit it and keep the exact-HEAD check.
-  documentTags?(documentId: string): Promise<string[] | undefined>;
+  documentTags?(documentId: string, scopeTag: string): Promise<string[] | undefined>;
   listPages(opts?: { timeoutMs?: number }): Promise<unknown>;
   // Optional: reads the `sessionContext` entries. The minimal test clients omit them.
   getPage?: SessionContextClient["getPage"];

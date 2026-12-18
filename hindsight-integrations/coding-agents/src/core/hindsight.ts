@@ -871,15 +871,18 @@ export class HindsightClient {
   }
 
   /**
-   * The tags on one document, or undefined when the bank holds none with that id. Read from the
-   * document LISTING narrowed by `q` (a substring match on the id, so the exact id is picked out of
-   * the page) rather than GET /documents/{id}, which also sends the document's full text: the
-   * caller, the git-log freshness check on SessionStart, reads a ~100k-character document for one tag.
+   * The tags on one document, or undefined when the bank holds none with that id among the
+   * documents tagged `scopeTag` (a tag the document always carries). Read from the document
+   * LISTING narrowed by that tag rather than GET /documents/{id}, which also sends the document's
+   * full text: the caller, the git-log freshness check on SessionStart, reads a ~100k-character
+   * document for one tag. Not narrowed by `q`: the server matches it against the id AND the stored
+   * text of every document, with no index, which in a bank of git diffs outlasts the timeout (#7214).
    */
-  async documentTags(documentId: string): Promise<string[] | undefined> {
+  async documentTags(documentId: string, scopeTag: string): Promise<string[] | undefined> {
     const limit = 100;
+    const tag = encodeURIComponent(scopeTag);
     for (let offset = 0; ; offset += limit) {
-      const q = `?q=${encodeURIComponent(documentId)}&limit=${limit}&offset=${offset}`;
+      const q = `?tags=${tag}&tags_match=all_strict&limit=${limit}&offset=${offset}`;
       const r = await this.req("GET", this.bankUrl(`/documents${q}`));
       const j = (await r.json()) as { items?: { id?: string; tags?: string[] }[]; total?: number };
       const items = j.items ?? [];

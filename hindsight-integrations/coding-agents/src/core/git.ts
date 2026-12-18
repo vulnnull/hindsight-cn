@@ -16,6 +16,7 @@ import { uuidV5 } from "./uuid";
 const US = "\x1f";
 const RS = "\x1e"; // record separator between commits in gitLogText
 const GITLOG_HEAD = "gitlog-head:"; // tag naming the commit the git-log document was written at
+const GITLOG_SOURCE = "source:git-log"; // every git-log document carries it; looked up by it (#7214)
 const GITLOG_FORMAT = `--format=%h${US}%ad${US}%an${US}%s${US}%b${RS}`;
 const GITLOG_DIVIDER = "\n\n---\n\n"; // between two commit records in the git-log document
 
@@ -323,7 +324,7 @@ async function retainGitLog(
     ...new Set([
       ...(stamp?.tags ?? []),
       "source:git",
-      "source:git-log",
+      GITLOG_SOURCE,
       ...(head ? [`${GITLOG_HEAD}${head}`] : []),
     ]),
   ];
@@ -410,7 +411,7 @@ async function appendGitLog(
 ): Promise<number | null> {
   const log = opts.log ?? (() => {});
   const canonical = `gitlog:${repoNameOf(repo)}`;
-  const tags = await client.documentTags?.(canonical).catch(() => undefined);
+  const tags = await client.documentTags?.(canonical, GITLOG_SOURCE).catch(() => undefined);
   const base = tags?.find((t) => t.startsWith(GITLOG_HEAD))?.slice(GITLOG_HEAD.length);
   if (!base) return null;
   const records = gitLogRecordsSince(repo, base, head);
@@ -461,7 +462,7 @@ export async function gitLogIsCurrent(
   const canonical = `gitlog:${repoNameOf(repo)}`;
   if ((await client.listDocumentIds(`${GITLOG_HEAD}${head}`, "all_strict")).has(canonical))
     return true;
-  const tags = (await client.documentTags?.(canonical)) ?? [];
+  const tags = (await client.documentTags?.(canonical, GITLOG_SOURCE)) ?? [];
   return tags.some(
     (tag) => tag.startsWith(GITLOG_HEAD) && commitsSince(repo, tag.slice(GITLOG_HEAD.length)) === 0
   );

@@ -252,7 +252,9 @@ describe("syncGitLog", () => {
       retain,
       listDocumentIds: async (tag: string) =>
         new Set([...docs].filter(([, tags]) => tags.includes(tag)).map(([id]) => id)),
-      documentTags: async (id: string) => docs.get(id),
+      // Like the server: only a document carrying the scope tag is found.
+      documentTags: async (id: string, scope: string) =>
+        docs.get(id)?.includes(scope) ? docs.get(id) : undefined,
     } as unknown as HindsightClient;
     return { client, retain, docs };
   }
@@ -341,7 +343,8 @@ describe("syncGitLog appends", () => {
       retain,
       listDocumentIds: async (tag: string) =>
         new Set([...docs].filter(([, d]) => d.tags.includes(tag)).map(([id]) => id)),
-      documentTags: async (id: string) => docs.get(id)?.tags,
+      documentTags: async (id: string, scope: string) =>
+        docs.get(id)?.tags.includes(scope) ? docs.get(id)?.tags : undefined,
       supportsAppendRetain: async () => append,
     } as unknown as HindsightClient;
     /** What the `i`th retain asked for beyond its positional arguments. */

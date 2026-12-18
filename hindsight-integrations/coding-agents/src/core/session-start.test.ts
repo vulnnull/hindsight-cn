@@ -474,7 +474,7 @@ describe("buildSessionStartContext", () => {
       const { out, documentTags, canonical } = await banner("second", "first");
 
       expect(out.systemMessage).toContain("git in sync");
-      expect(documentTags).toHaveBeenCalledWith(canonical);
+      expect(documentTags).toHaveBeenCalledWith(canonical, "source:git-log");
     });
 
     it("still reports catching up when HEAD has a commit the document lacks", async () => {
