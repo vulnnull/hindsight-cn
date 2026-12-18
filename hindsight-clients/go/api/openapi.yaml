@@ -1626,6 +1626,56 @@ paths:
       summary: Get memory units by ID
       tags:
       - Memory
+  /v1/default/banks/{bank_id}/memories/invalidate:
+    post:
+      description: "Invalidate up to 1000 world/experience memories in one request,\
+        \ each exactly as PATCH /memories/{memory_id} with state 'invalidated' does\
+        \ (archived, excluded from recall, reversible one at a time with state 'valid').\
+        \ The work runs in one transaction and queues consolidation and graph maintenance\
+        \ once. Each ID gets a status; an unknown ID does not stop the others. A malformed\
+        \ ID fails the request with 400."
+      operationId: invalidate_memories
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvalidateMemoriesRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvalidateMemoriesResponse'
+          description: Successful Response
+        "404":
+          description: The bank does not exist.
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Invalidate memory units
+      tags:
+      - Memory
   /v1/default/banks/{bank_id}/memories/{memory_id}:
     get:
       description: "Get a single memory unit by ID with all its metadata including\
@@ -12184,6 +12234,44 @@ components:
         source_facts:
           $ref: '#/components/schemas/SourceFactsIncludeOptions'
       title: IncludeOptions
+    InvalidateMemoriesRequest:
+      description: Request body for invalidating several memories at once.
+      example:
+        memory_ids:
+        - 0b6e1d2a-6f0c-4a51-9d7e-3c2f4f1a9b10
+        - 5c9a7e44-2b1d-4c3e-8f6a-1d2e3f4a5b6c
+        reason: duplicate
+      properties:
+        memory_ids:
+          description: "World/experience memory IDs to invalidate, at most 1000. Duplicates\
+            \ count once."
+          items:
+            type: string
+          maxItems: 1000
+          minItems: 1
+          type: array
+        reason:
+          nullable: true
+          type: string
+      required:
+      - memory_ids
+      title: InvalidateMemoriesRequest
+    InvalidateMemoriesResponse:
+      description: "One result per distinct requested ID, in request order."
+      example:
+        results:
+        - memory_id: memory_id
+          status: invalidated
+        - memory_id: memory_id
+          status: invalidated
+      properties:
+        results:
+          items:
+            $ref: '#/components/schemas/MemoryInvalidateResult'
+          type: array
+      required:
+      - results
+      title: InvalidateMemoriesResponse
     KnowledgeBankConfigResponse:
       example:
         bank_id: bank_id
@@ -14722,6 +14810,31 @@ components:
       required:
       - id
       title: MemoryGraphTableRow
+    MemoryInvalidateResult:
+      description: One id's outcome in a bulk invalidate.
+      example:
+        memory_id: memory_id
+        status: invalidated
+      properties:
+        memory_id:
+          title: Memory Id
+          type: string
+        status:
+          description: "'invalidated': moved to the archive by this call. 'already_invalidated':\
+            \ it was archived before (its recorded reason is left as it was). 'not_found':\
+            \ no such memory in this bank. 'not_curatable': an observation, which\
+            \ is derived and cannot be invalidated."
+          enum:
+          - invalidated
+          - already_invalidated
+          - not_found
+          - not_curatable
+          title: MemoryInvalidateStatus
+          type: string
+      required:
+      - memory_id
+      - status
+      title: MemoryInvalidateResult
     MemoryItem:
       description: Single memory item for retain.
       example:

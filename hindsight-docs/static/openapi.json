@@ -2462,6 +2462,78 @@
         }
       }
     },
+    "/v1/default/banks/{bank_id}/memories/invalidate": {
+      "post": {
+        "tags": [
+          "Memory"
+        ],
+        "summary": "Invalidate memory units",
+        "description": "Invalidate up to 1000 world/experience memories in one request, each exactly as PATCH /memories/{memory_id} with state 'invalidated' does (archived, excluded from recall, reversible one at a time with state 'valid'). The work runs in one transaction and queues consolidation and graph maintenance once. Each ID gets a status; an unknown ID does not stop the others. A malformed ID fails the request with 400.",
+        "operationId": "invalidate_memories",
+        "parameters": [
+          {
+            "name": "bank_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Bank Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvalidateMemoriesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvalidateMemoriesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The bank does not exist."
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/default/banks/{bank_id}/memories/{memory_id}": {
       "get": {
         "tags": [
@@ -17733,6 +17805,62 @@
         "title": "IncludeOptions",
         "description": "Options for including additional data in recall results."
       },
+      "InvalidateMemoriesRequest": {
+        "properties": {
+          "memory_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Memory Ids",
+            "description": "World/experience memory IDs to invalidate, at most 1000. Duplicates count once."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Optional free-text reason recorded on every memory."
+          }
+        },
+        "type": "object",
+        "required": [
+          "memory_ids"
+        ],
+        "title": "InvalidateMemoriesRequest",
+        "description": "Request body for invalidating several memories at once.",
+        "example": {
+          "memory_ids": [
+            "0b6e1d2a-6f0c-4a51-9d7e-3c2f4f1a9b10",
+            "5c9a7e44-2b1d-4c3e-8f6a-1d2e3f4a5b6c"
+          ],
+          "reason": "duplicate"
+        }
+      },
+      "InvalidateMemoriesResponse": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryInvalidateResult"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "title": "InvalidateMemoriesResponse",
+        "description": "One result per distinct requested ID, in request order."
+      },
       "KnowledgeBankConfigResponse": {
         "properties": {
           "bank_id": {
@@ -20773,6 +20901,32 @@
         ],
         "title": "MemoryGraphTableRow",
         "description": "One row of the flat table view that accompanies the memory graph."
+      },
+      "MemoryInvalidateResult": {
+        "properties": {
+          "memory_id": {
+            "type": "string",
+            "title": "Memory Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "invalidated",
+              "already_invalidated",
+              "not_found",
+              "not_curatable"
+            ],
+            "title": "MemoryInvalidateStatus",
+            "description": "'invalidated': moved to the archive by this call. 'already_invalidated': it was archived before (its recorded reason is left as it was). 'not_found': no such memory in this bank. 'not_curatable': an observation, which is derived and cannot be invalidated."
+          }
+        },
+        "type": "object",
+        "required": [
+          "memory_id",
+          "status"
+        ],
+        "title": "MemoryInvalidateResult",
+        "description": "One id's outcome in a bulk invalidate."
       },
       "MemoryItem": {
         "properties": {

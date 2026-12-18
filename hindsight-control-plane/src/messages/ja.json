@@ -1480,6 +1480,7 @@
     "actionDeleteKnowledgeDocument": "ナレッジドキュメントを削除",
     "actionFileRetain": "ファイルをアップロード",
     "actionUpdateMemory": "メモリを更新",
+    "actionInvalidateMemories": "メモリを一括無効化",
     "actionUpdateDocument": "ドキュメントを更新",
     "actionDeleteDocument": "ドキュメントを削除",
     "actionDeleteDocuments": "ドキュメントを一括削除",

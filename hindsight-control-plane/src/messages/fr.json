@@ -1480,6 +1480,7 @@
     "actionDeleteKnowledgeDocument": "Supprimer un document de connaissances",
     "actionFileRetain": "Téléverser un fichier",
     "actionUpdateMemory": "Mettre à jour un souvenir",
+    "actionInvalidateMemories": "Invalider des souvenirs",
     "actionUpdateDocument": "Mettre à jour un document",
     "actionDeleteDocument": "Supprimer un document",
     "actionDeleteDocuments": "Supprimer des documents",

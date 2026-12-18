@@ -806,6 +806,7 @@ from .remote_retry import is_transient_remote_error, status_code_of
 from .response_models import (
     DIRECTIVE_PRIORITY_MAX,
     DIRECTIVE_PRIORITY_MIN,
+    MAX_MEMORY_IDS_PER_INVALIDATE,
     VALID_RECALL_FACT_TYPES,
     Budget,
     ConsolidationStrategiesPreview,
@@ -815,6 +816,8 @@ from .response_models import (
     KnowledgeDocumentHit,
     LLMCallTrace,
     MemoryFact,
+    MemoryInvalidateResult,
+    MemoryInvalidateStatus,
     MinScores,
     PageSearchScores,
     RecallScores,
@@ -13811,6 +13814,149 @@ class MemoryEngine(MemoryEngineInterface):
         augmented = embedding_processing.augment_texts_with_dates([shim], self._format_readable_date)
         embeddings = await embedding_processing.generate_embeddings_batch(self.embeddings, augmented)
         return str(embeddings[0]) if embeddings else None
+
+    @_bind_bank_id()
+    async def invalidate_memory_units(
+        self,
+        bank_id: str,
+        memory_ids: list[str],
+        *,
+        reason: str | None = None,
+        request_context: "RequestContext",
+    ) -> list[MemoryInvalidateResult]:
+        """Invalidate many world/experience memories in one transaction.
+
+        Each memory goes to the archive exactly as :meth:`update_memory_unit` with
+        ``state='invalidated'`` moves it (reversible the same way, one memory at a time), but
+        the observation sweep, the relink/prune queueing and the store's archive move run once
+        over the whole set, and consolidation and graph maintenance are queued once per call.
+        Returns one result per distinct id, in request order. An id the caller cannot read is
+        reported ``not_found``; one it can read but not write refuses the whole call (403).
+        """
+        ids: list[str] = []
+        for memory_id in memory_ids:
+            try:
+                ids.append(str(uuid.UUID(memory_id)))
+            except ValueError:
+                raise ValueError(f"Invalid memory_id: '{memory_id}' is not a valid UUID")
+        ids = list(dict.fromkeys(ids))
+        if not ids:
+            raise ValueError("memory_ids must not be empty.")
+        if len(ids) > MAX_MEMORY_IDS_PER_INVALIDATE:
+            raise ValueError(f"At most {MAX_MEMORY_IDS_PER_INVALIDATE} memory_ids per request.")
+
+        await self._authenticate_tenant(request_context)
+        if self._operation_validator:
+            ctx = BankWriteContext(
+                bank_id=bank_id, operation=BankWriteOperation.UPDATE_MEMORY_UNIT, request_context=request_context
+            )
+            await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
+            for memory_id in ids:
+                update_ctx = MemoryUpdateContext(
+                    bank_id=bank_id, memory_id=memory_id, request_context=request_context, state="invalidated"
+                )
+                await self._validate_operation(self._operation_validator.validate_memory_update(update_ctx))
+        tag_scope = await self._tag_scope(bank_id, request_context)
+        write_scope = await self._write_tag_scope(bank_id, request_context)
+
+        from .graph_maintenance import enqueue_entity_prune_candidates, enqueue_relink_victims
+        from .memories import get_memories
+
+        store = get_memories()
+        backend = await self._get_backend()
+        status: dict[str, MemoryInvalidateStatus] = {}
+        document_of: dict[str, str | None] = {}
+        with track_observation_changes() as changes:
+            async with acquire_with_retry(backend) as conn:
+                async with conn.transaction():
+                    # Bank row first, the lock order every bank-scoped delete takes (#6979).
+                    await conn.fetchrow(
+                        f"SELECT bank_id FROM {fq_table('banks')} WHERE bank_id = $1 FOR NO KEY UPDATE", bank_id
+                    )
+                    live = {
+                        m.unit_id: m
+                        for m in await store.get_memories(conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=ids)
+                    }
+                    to_move: list[str] = []
+                    for memory_id in ids:
+                        record = live.get(memory_id) or await store.get_archived_memory(
+                            conn=conn, fq_table=fq_table, bank_id=bank_id, unit_id=memory_id
+                        )
+                        if record is None or (tag_scope and not tags_satisfy_groups(record.tags, tag_scope)):
+                            status[memory_id] = "not_found"
+                            continue
+                        self._refuse_unwritable(record.tags, write_scope, f"memory '{memory_id}'")
+                        if record.fact_type not in ("experience", "world"):
+                            status[memory_id] = "not_curatable"
+                        elif memory_id in live:
+                            to_move.append(memory_id)
+                            document_of[memory_id] = record.document_id
+                        else:
+                            status[memory_id] = "already_invalidated"
+                    if to_move:
+                        # Same sequence as the single-memory invalidate, once over the set: sweep
+                        # before the move (in the sweep's lock order), queue relink victims and
+                        # prune candidates while the links and postings still exist, move, and
+                        # sweep again for a racing observation insert.
+                        await self._delete_stale_observations_for_memories(conn, bank_id, to_move)
+                        await enqueue_relink_victims(conn, bank_id, to_move)
+                        await enqueue_entity_prune_candidates(conn, bank_id, to_move)
+                        moved = await store.invalidate_memories(
+                            conn=conn, fq_table=fq_table, bank_id=bank_id, unit_ids=to_move, reason=reason
+                        )
+                        await self._delete_stale_observations_for_memories(conn, bank_id, to_move)
+                        moved_set = set(moved)
+                        for memory_id in to_move:
+                            # Not moved means it left the live set between the read and the move.
+                            status[memory_id] = "invalidated" if memory_id in moved_set else "not_found"
+
+        invalidated = [m for m in ids if status[m] == "invalidated"]
+        if invalidated:
+            # One history event per fact, each naming only the observations that stood on it.
+            events = [
+                DocumentEvent(
+                    document_id=doc_id,
+                    kind=DocumentEventKind.FACT_INVALIDATED,
+                    fact_id=memory_id,
+                    observations_removed=ObservationIdSample.of(
+                        obs for obs, sources in changes.removed.items() if memory_id in sources
+                    ),
+                )
+                for memory_id in invalidated
+                if (doc_id := document_of.get(memory_id))
+            ]
+            consolidation_submitted = False
+            config = await self._config_resolver.resolve_full_config(bank_id, request_context)
+            if config.enable_auto_consolidation:
+                try:
+                    submitted = await self.submit_async_consolidation(bank_id=bank_id, request_context=request_context)
+                    consolidation_submitted = True
+                    await append_operation_events(backend, submitted["operation_id"], events)
+                except Exception as e:
+                    logger.warning(f"Failed to submit consolidation after bulk invalidate in bank {bank_id}: {e}")
+            try:
+                await self.submit_async_graph_maintenance(
+                    bank_id=bank_id, request_context=request_context, force_sweep=True
+                )
+            except Exception as e:
+                logger.warning(f"Failed to submit graph maintenance after bulk invalidate in bank {bank_id}: {e}")
+            await self._submit_refreshes_for_retracted_grounding(bank_id, request_context=request_context)
+            if self._operation_validator:
+                for memory_id in invalidated:
+                    try:
+                        await self._operation_validator.on_memory_update_complete(
+                            MemoryUpdateResult(
+                                bank_id=bank_id,
+                                memory_id=memory_id,
+                                request_context=request_context,
+                                action="invalidate",
+                                consolidation_submitted=consolidation_submitted,
+                            )
+                        )
+                    except Exception as hook_err:
+                        logger.warning(f"Post-memory-update hook error (non-fatal): {hook_err}")
+
+        return [MemoryInvalidateResult(memory_id=m, status=status[m]) for m in ids]
 
     @_bind_bank_id()
     async def update_memory_unit(

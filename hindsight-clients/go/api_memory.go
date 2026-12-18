@@ -1293,6 +1293,139 @@ func (a *MemoryAPIService) GetObservationTreeExecute(r ApiGetObservationTreeRequ
 	return localVarReturnValue, localVarHTTPResponse, nil
 }
 
+type ApiInvalidateMemoriesRequest struct {
+	ctx context.Context
+	ApiService *MemoryAPIService
+	bankId string
+	invalidateMemoriesRequest *InvalidateMemoriesRequest
+	authorization *string
+}
+
+func (r ApiInvalidateMemoriesRequest) InvalidateMemoriesRequest(invalidateMemoriesRequest InvalidateMemoriesRequest) ApiInvalidateMemoriesRequest {
+	r.invalidateMemoriesRequest = &invalidateMemoriesRequest
+	return r
+}
+
+func (r ApiInvalidateMemoriesRequest) Authorization(authorization string) ApiInvalidateMemoriesRequest {
+	r.authorization = &authorization
+	return r
+}
+
+func (r ApiInvalidateMemoriesRequest) Execute() (*InvalidateMemoriesResponse, *http.Response, error) {
+	return r.ApiService.InvalidateMemoriesExecute(r)
+}
+
+/*
+InvalidateMemories Invalidate memory units
+
+Invalidate up to 1000 world/experience memories in one request, each exactly as PATCH /memories/{memory_id} with state 'invalidated' does (archived, excluded from recall, reversible one at a time with state 'valid'). The work runs in one transaction and queues consolidation and graph maintenance once. Each ID gets a status; an unknown ID does not stop the others. A malformed ID fails the request with 400.
+
+ @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
+ @param bankId
+ @return ApiInvalidateMemoriesRequest
+*/
+func (a *MemoryAPIService) InvalidateMemories(ctx context.Context, bankId string) ApiInvalidateMemoriesRequest {
+	return ApiInvalidateMemoriesRequest{
+		ApiService: a,
+		ctx: ctx,
+		bankId: bankId,
+	}
+}
+
+// Execute executes the request
+//  @return InvalidateMemoriesResponse
+func (a *MemoryAPIService) InvalidateMemoriesExecute(r ApiInvalidateMemoriesRequest) (*InvalidateMemoriesResponse, *http.Response, error) {
+	var (
+		localVarHTTPMethod   = http.MethodPost
+		localVarPostBody     interface{}
+		formFiles            []formFile
+		localVarReturnValue  *InvalidateMemoriesResponse
+	)
+
+	localBasePath, err := a.client.cfg.ServerURLWithContext(r.ctx, "MemoryAPIService.InvalidateMemories")
+	if err != nil {
+		return localVarReturnValue, nil, &GenericOpenAPIError{error: err.Error()}
+	}
+
+	localVarPath := localBasePath + "/v1/default/banks/{bank_id}/memories/invalidate"
+	localVarPath = strings.Replace(localVarPath, "{"+"bank_id"+"}", url.PathEscape(parameterValueToString(r.bankId, "bankId")), -1)
+
+	localVarHeaderParams := make(map[string]string)
+	localVarQueryParams := url.Values{}
+	localVarFormParams := url.Values{}
+	if r.invalidateMemoriesRequest == nil {
+		return localVarReturnValue, nil, reportError("invalidateMemoriesRequest is required and must be specified")
+	}
+
+	// to determine the Content-Type header
+	localVarHTTPContentTypes := []string{"application/json"}
+
+	// set Content-Type header
+	localVarHTTPContentType := selectHeaderContentType(localVarHTTPContentTypes)
+	if localVarHTTPContentType != "" {
+		localVarHeaderParams["Content-Type"] = localVarHTTPContentType
+	}
+
+	// to determine the Accept header
+	localVarHTTPHeaderAccepts := []string{"application/json"}
+
+	// set Accept header
+	localVarHTTPHeaderAccept := selectHeaderAccept(localVarHTTPHeaderAccepts)
+	if localVarHTTPHeaderAccept != "" {
+		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
+	}
+	if r.authorization != nil {
+		parameterAddToHeaderOrQuery(localVarHeaderParams, "authorization", r.authorization, "simple", "")
+	}
+	// body params
+	localVarPostBody = r.invalidateMemoriesRequest
+	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
+	if err != nil {
+		return localVarReturnValue, nil, err
+	}
+
+	localVarHTTPResponse, err := a.client.callAPI(req)
+	if err != nil || localVarHTTPResponse == nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	localVarBody, err := io.ReadAll(localVarHTTPResponse.Body)
+	localVarHTTPResponse.Body.Close()
+	localVarHTTPResponse.Body = io.NopCloser(bytes.NewBuffer(localVarBody))
+	if err != nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	if localVarHTTPResponse.StatusCode >= 300 {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 422 {
+			var v HTTPValidationError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	err = a.client.decode(&localVarReturnValue, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+	if err != nil {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: err.Error(),
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	return localVarReturnValue, localVarHTTPResponse, nil
+}
+
 type ApiListMemoriesRequest struct {
 	ctx context.Context
 	ApiService *MemoryAPIService

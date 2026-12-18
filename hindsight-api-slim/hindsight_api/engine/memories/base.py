@@ -2854,6 +2854,21 @@ class MemoriesExtension(Extension, ABC):
         ``reason`` is recorded alongside it.
         """
 
+    async def invalidate_memories(
+        self, *, conn, fq_table, bank_id: str, unit_ids: list[str], reason: str | None
+    ) -> list[str]:
+        """:meth:`invalidate_memory` for many memories at once; returns the ids that were live
+        and are now archived. Default: one :meth:`invalidate_memory` per id. A store whose
+        writes are round trips should override it; Postgres drops the batch's links and rows
+        in one statement each."""
+        moved: list[str] = []
+        for unit_id in unit_ids:
+            if await self.invalidate_memory(
+                conn=conn, fq_table=fq_table, bank_id=bank_id, unit_id=unit_id, reason=reason
+            ):
+                moved.append(unit_id)
+        return moved
+
     @abstractmethod
     async def set_invalidation_reason(self, *, conn, fq_table, bank_id: str, unit_id: str, reason: str | None) -> None:
         """Update the recorded reason on a memory that is already archived."""

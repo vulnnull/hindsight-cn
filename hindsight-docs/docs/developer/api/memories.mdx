@@ -25,6 +25,7 @@ import memoriesGo from '!!raw-loader!@site/examples/api/memories.go';
 | `POST` | `/v1/default/banks/{bank}/memories/get` | Fetch several memory units by ID |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}/history` | Refresh history of a derived observation |
 | `PATCH` | `/v1/default/banks/{bank}/memories/{id}` | Curate: edit / invalidate / restore |
+| `POST` | `/v1/default/banks/{bank}/memories/invalidate` | Invalidate many memory units in one call |
 | `DELETE` | `/v1/default/banks/{bank}/memories/{id}/observations` | Clear a memory's derived observations |
 
 ## List memory units
@@ -233,6 +234,25 @@ Restoring moves the fact back into the active set, brings back the cause-and-eff
 </Tabs>
 
 Behind the scenes, invalidating **moves** the row out of the active `memory_units` table into a separate archive, so recall and consolidation never need a "skip invalidated" filter — the rows simply aren't there.
+
+### Invalidate many memories at once
+
+A cleanup tool often retires a whole batch. `POST /memories/invalidate` takes up to 1000 ids and an optional `reason`, and invalidates each one exactly as above, but in one transaction: consolidation and graph maintenance are queued once for the batch instead of once per memory. Every id gets its own status — `invalidated`, `already_invalidated` (its recorded reason is left unchanged), `not_found`, or `not_curatable` (an observation) — so an unknown id does not stop the rest. Restore stays one memory at a time.
+
+<Tabs>
+<TabItem value="python" label="Python">
+<CodeSnippet code={memoriesPy} section="invalidate-memories" language="python" />
+</TabItem>
+<TabItem value="node" label="Node.js">
+<CodeSnippet code={memoriesMjs} section="invalidate-memories" language="javascript" />
+</TabItem>
+<TabItem value="cli" label="CLI">
+<CodeSnippet code={memoriesSh} section="invalidate-memories" language="bash" />
+</TabItem>
+<TabItem value="go" label="Go">
+<CodeSnippet code={memoriesGo} section="invalidate-memories" language="go" />
+</TabItem>
+</Tabs>
 
 :::note Documents are the source of truth
 A memory is extracted from a document. Editing or invalidating a memory does **not** change the document it came from — that's deliberate: the document stays as an accurate historical record. As a result, **reprocessing a document resets curation** of the facts it produced (extraction runs fresh from the original text). Fix systematic issues at the mission level and reprocess; use edit/invalidate for the residue.

@@ -14,6 +14,7 @@ A **memory unit** is the atomic fact Hindsight extracts and stores. This page co
 | `POST` | `/v1/default/banks/{bank}/memories/get` | Fetch several memory units by ID |
 | `GET` | `/v1/default/banks/{bank}/memories/{id}/history` | Refresh history of a derived observation |
 | `PATCH` | `/v1/default/banks/{bank}/memories/{id}` | Curate: edit / invalidate / restore |
+| `POST` | `/v1/default/banks/{bank}/memories/invalidate` | Invalidate many memory units in one call |
 | `DELETE` | `/v1/default/banks/{bank}/memories/{id}/observations` | Clear a memory's derived observations |
 
 ## List memory units
@@ -449,6 +450,64 @@ client.MemoryAPI.UpdateMemory(ctx, memBankID, memoryID).
 ```
 
 Behind the scenes, invalidating **moves** the row out of the active `memory_units` table into a separate archive, so recall and consolidation never need a "skip invalidated" filter — the rows simply aren't there.
+
+### Invalidate many memories at once
+
+A cleanup tool often retires a whole batch. `POST /memories/invalidate` takes up to 1000 ids and an optional `reason`, and invalidates each one exactly as above, but in one transaction: consolidation and graph maintenance are queued once for the batch instead of once per memory. Every id gets its own status — `invalidated`, `already_invalidated` (its recorded reason is left unchanged), `not_found`, or `not_curatable` (an observation) — so an unknown id does not stop the rest. Restore stays one memory at a time.
+
+### Python
+
+```python
+# Retire many facts in one call (up to 1000 ids). Each id gets a status:
+# invalidated, already_invalidated, not_found or not_curatable.
+result = await client.memory.invalidate_memories(
+    bank_id=BANK_ID,
+    invalidate_memories_request=InvalidateMemoriesRequest(
+        memory_ids=[memory_id],
+        reason="duplicate",
+    ),
+)
+for item in result.results:
+    print(item.memory_id, item.status)
+```
+
+### Node.js
+
+```javascript
+// Retire many facts in one call (up to 1000 ids). Each id gets a status:
+// invalidated, already_invalidated, not_found or not_curatable.
+const bulk = await fetch(`${HINDSIGHT_URL}/v1/default/banks/${BANK_ID}/memories/invalidate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ memory_ids: [memoryId], reason: 'duplicate' }),
+}).then(r => r.json());
+for (const { memory_id, status } of bulk.results) console.log(memory_id, status);
+```
+
+### CLI
+
+```bash
+# Retire many facts in one call (up to 1000 ids). Each id gets a status:
+# invalidated, already_invalidated, not_found or not_curatable.
+curl -s -X POST "$HINDSIGHT_URL/v1/default/banks/$BANK_ID/memories/invalidate" \
+  -H "Content-Type: application/json" \
+  -d "{\"memory_ids\": [\"$MEMORY_ID\"], \"reason\": \"duplicate\"}"
+```
+
+### Go
+
+```go
+// Retire many facts in one call (up to 1000 ids). Each id gets a status:
+// invalidated, already_invalidated, not_found or not_curatable.
+result, _, _ := client.MemoryAPI.InvalidateMemories(ctx, memBankID).
+	InvalidateMemoriesRequest(hindsight.InvalidateMemoriesRequest{
+		MemoryIds: []string{memoryID},
+		Reason:    *hindsight.NewNullableString(hindsight.PtrString("duplicate")),
+	}).Execute()
+for _, item := range result.GetResults() {
+	fmt.Println(item.GetMemoryId(), item.GetStatus())
+}
+```
 
 > **📝 Documents are the source of truth**
 >

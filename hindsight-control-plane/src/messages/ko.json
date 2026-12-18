@@ -1480,6 +1480,7 @@
     "actionDeleteKnowledgeDocument": "지식 문서 삭제",
     "actionFileRetain": "파일 업로드",
     "actionUpdateMemory": "메모리 업데이트",
+    "actionInvalidateMemories": "메모리 일괄 무효화",
     "actionUpdateDocument": "문서 업데이트",
     "actionDeleteDocument": "문서 삭제",
     "actionDeleteDocuments": "문서 일괄 삭제",

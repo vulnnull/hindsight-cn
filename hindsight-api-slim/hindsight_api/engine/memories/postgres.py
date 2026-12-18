@@ -718,6 +718,13 @@ class PostgresMemories(MemoriesExtension):
             conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_id=unit_id, reason=reason
         )
 
+    async def invalidate_memories(
+        self, *, conn, fq_table, bank_id: str, unit_ids: list[str], reason: str | None
+    ) -> list[str]:
+        return await writes.invalidate_memories(
+            conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_ids=unit_ids, reason=reason
+        )
+
     async def set_invalidation_reason(self, *, conn, fq_table, bank_id: str, unit_id: str, reason: str | None) -> None:
         await writes.set_invalidation_reason(
             conn=conn, fq_table=fq_store_table, bank_id=bank_id, unit_id=unit_id, reason=reason

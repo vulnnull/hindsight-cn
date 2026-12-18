@@ -1480,6 +1480,7 @@
     "actionDeleteKnowledgeDocument": "刪除知識文件",
     "actionFileRetain": "上載檔案",
     "actionUpdateMemory": "更新記憶",
+    "actionInvalidateMemories": "批量作廢記憶",
     "actionUpdateDocument": "更新文件",
     "actionDeleteDocument": "刪除文件",
     "actionDeleteDocuments": "批量刪除文件",

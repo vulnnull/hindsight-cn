@@ -1480,6 +1480,7 @@
     "actionDeleteKnowledgeDocument": "Eliminar documento de conocimiento",
     "actionFileRetain": "Subir archivo",
     "actionUpdateMemory": "Actualizar memoria",
+    "actionInvalidateMemories": "Invalidar memorias",
     "actionUpdateDocument": "Actualizar documento",
     "actionDeleteDocument": "Eliminar documento",
     "actionDeleteDocuments": "Eliminar documentos",

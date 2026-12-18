@@ -1480,6 +1480,7 @@
     "actionDeleteKnowledgeDocument": "Wissensdokument löschen",
     "actionFileRetain": "Datei hochladen",
     "actionUpdateMemory": "Erinnerung aktualisieren",
+    "actionInvalidateMemories": "Erinnerungen ungültig machen",
     "actionUpdateDocument": "Dokument aktualisieren",
     "actionDeleteDocument": "Dokument löschen",
     "actionDeleteDocuments": "Dokumente löschen",

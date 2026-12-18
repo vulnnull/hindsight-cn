@@ -124,6 +124,8 @@ hindsight_client_api/models/graph_data_response.py
 hindsight_client_api/models/http_validation_error.py
 hindsight_client_api/models/image_content_block.py
 hindsight_client_api/models/include_options.py
+hindsight_client_api/models/invalidate_memories_request.py
+hindsight_client_api/models/invalidate_memories_response.py
 hindsight_client_api/models/knowledge_bank_config_response.py
 hindsight_client_api/models/knowledge_bank_config_update.py
 hindsight_client_api/models/knowledge_bank_list_response.py
@@ -175,6 +177,7 @@ hindsight_client_api/models/memory_graph_edge_data.py
 hindsight_client_api/models/memory_graph_node.py
 hindsight_client_api/models/memory_graph_node_data.py
 hindsight_client_api/models/memory_graph_table_row.py
+hindsight_client_api/models/memory_invalidate_result.py
 hindsight_client_api/models/memory_item.py
 hindsight_client_api/models/memory_timeseries_bucket.py
 hindsight_client_api/models/memory_unit_list_item.py

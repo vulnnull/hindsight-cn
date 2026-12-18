@@ -43,6 +43,7 @@ function getActionOptions(t: TranslateFn) {
     { value: "recall", label: t("actionRecall") },
     { value: "reflect", label: t("actionReflect") },
     { value: "update_memory", label: t("actionUpdateMemory") },
+    { value: "invalidate_memories", label: t("actionInvalidateMemories") },
     { value: "clear_memories", label: t("actionClearMemories") },
     { value: "update_document", label: t("actionUpdateDocument") },
     { value: "delete_document", label: t("actionDeleteDocument") },

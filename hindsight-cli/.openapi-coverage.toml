@@ -65,6 +65,7 @@ preview_prompt = "Preview/diagnostics endpoint (control-plane dialog); not expos
 # Memory curation (edit / invalidate / revert) is exposed via the HTTP API, SDKs,
 # and the control plane, not the end-user CLI. update_memory covers all three.
 update_memory = "Curation endpoint; exposed via the API, SDKs, and control plane, not the CLI"
+invalidate_memories = "Bulk curation endpoint; exposed via the API and SDKs, not the CLI, like update_memory"
 
 # UI-only endpoints powering the control-plane LLM Requests (per-bank tracing) tab.
 # The trace waterfall, token charts, and metadata viewers don't map to a useful

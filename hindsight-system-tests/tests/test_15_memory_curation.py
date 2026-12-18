@@ -181,3 +181,35 @@ async def test_the_curated_memory_comes_back_typed(client, curated_bank):
     restored = await client.memory.update_memory(curated_bank, target.id, {"state": "valid"})
     assert restored.state == "valid"
     assert restored.invalidation_reason is None
+
+
+async def test_a_cleanup_invalidates_many_memories_in_one_call(client, curated_bank):
+    """A cleanup tool retracts a batch at once. Each id gets its own answer, an id
+    the bank never had does not stop the rest, and every retracted memory leaves
+    recall with the same paper trail a one-by-one invalidate would leave."""
+    cello = await _memory_named(client, curated_bank, "cello")
+    berlin = await _memory_named(client, curated_bank, "Berlin")
+    unknown = "00000000-0000-4000-8000-000000000000"
+
+    answer = await client.memory.invalidate_memories(
+        curated_bank, {"memory_ids": [cello.id, berlin.id, unknown], "reason": "cleanup"}
+    )
+    assert [(r.memory_id, r.status) for r in answer.results] == [
+        (cello.id, "invalidated"),
+        (berlin.id, "invalidated"),
+        (unknown, "not_found"),
+    ]
+
+    response = await client.arecall(bank_id=curated_bank, query=QUERY)
+    assert not {CELLO, BERLIN} & {r.text for r in response.results}
+    for needle in ("cello", "Berlin"):
+        retracted = await _memory_named(client, curated_bank, needle, state="invalidated")
+        assert retracted.invalidation_reason == "cleanup"
+
+    # Running the same cleanup again is harmless: both are already retracted.
+    again = await client.memory.invalidate_memories(curated_bank, {"memory_ids": [cello.id, berlin.id]})
+    assert [r.status for r in again.results] == ["already_invalidated", "already_invalidated"]
+
+    # And each comes back on its own, exactly as after a single invalidate.
+    restored = await client.memory.update_memory(curated_bank, cello.id, {"state": "valid"})
+    assert restored.state == "valid"
