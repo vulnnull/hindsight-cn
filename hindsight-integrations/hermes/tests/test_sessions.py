@@ -1,4 +1,4 @@
-"""Session mode: the conversation streams into a Hindsight session, notes come back before a turn.
+"""Session mode: the conversation streams into a Hindsight session, thoughts come back before a turn.
 
 A real HTTP server on a thread stands in for Hindsight's sessions endpoint, so the plugin's own
 requests (body, ids, acknowledgement) are what is asserted.
@@ -17,7 +17,7 @@ import pytest
 class _Sessions:
     def __init__(self, status: int = 200) -> None:
         self.bodies: list[dict] = []
-        self.notes: list[dict] = []
+        self.thoughts: list[dict] = []
         self.status = status
 
 
@@ -33,7 +33,10 @@ def server():
                 self.send_response(state.status)
                 self.end_headers()
                 return
-            out = {"thoughts": [n for n in state.notes if n["seq"] > body.get("acked_thought", 0)], "checking": False}
+            out = {
+                "thoughts": [n for n in state.thoughts if n["seq"] > body.get("acked_thought", 0)],
+                "checking": False,
+            }
             data = json.dumps(out).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
@@ -55,7 +58,7 @@ def _session_provider(provider, server):
 
 
 def test_without_thoughts_the_session_only_saves_one_append_per_turn(provider, server):
-    """The default with sessions_api on: no prompt or tool call sent mid-turn, no notes, the turn saved by the session."""
+    """The default with sessions_api on: no prompt or tool call sent mid-turn, no thoughts, the turn saved by the session."""
     instance, fake = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
     instance.on_turn_start(1, "Fix the rounding")
     assert instance.on_tool_result("terminal", {"command": "ls"}, "pay.py", tool_call_id="c1") is None
@@ -105,10 +108,10 @@ def test_a_turn_streams_as_openai_messages_and_is_not_retained_twice(provider, s
     assert fake.retains == []  # the session saves the turn
 
 
-def test_notes_are_injected_before_the_next_turn_and_acknowledged_once(provider, server):
+def test_thoughts_are_injected_before_the_next_turn_and_acknowledged_once(provider, server):
     instance, _ = _session_provider(provider, server)
     instance.on_turn_start(1, "Fix the rounding")
-    server.notes = [
+    server.thoughts = [
         {
             "seq": 7,
             "number": 2848,
@@ -119,10 +122,10 @@ def test_notes_are_injected_before_the_next_turn_and_acknowledged_once(provider,
     ]
     block = instance.prefetch("Fix the rounding")
     assert "Half cents round down." in block and 'Source (d): "q"' in block
-    assert "From Hindsight memory (live session #<note number>)" in block  # the agent is asked to credit it
-    assert "Hindsight note (live session #<note number>)" in block  # and to mention it even when not needed
+    assert "Thanks to Hindsight thought #<number>" in block  # the agent is asked to credit it
+    assert "> Hindsight thought #<number> —" in block  # and to mention it even when not needed
     # Named by its bank-wide number, the one the server reads verdicts by, not its seq in the session.
-    assert "Note #2848: Half cents round down." in block
+    assert "Hindsight thought #2848: Half cents round down." in block
     # Delivered: the next request acknowledges it, and it is not injected again.
     assert instance.prefetch("next") == ""
     assert server.bodies[-1]["acked_thought"] == 7
@@ -190,7 +193,7 @@ def test_a_turn_whose_session_send_fails_is_retained_per_turn(provider, server):
     assert len(fake.retains) == 1
 
 
-def test_tool_calls_stream_mid_turn_and_notes_ride_on_the_result_without_waiting(provider, server):
+def test_tool_calls_stream_mid_turn_and_thoughts_ride_on_the_result_without_waiting(provider, server):
     instance, _ = _session_provider(provider, server)
     instance.on_turn_start(1, "Fix the rounding")
     assert instance.on_tool_result("terminal", {"command": "ls"}, "pay.py", tool_call_id="c1") is None
@@ -198,7 +201,7 @@ def test_tool_calls_stream_mid_turn_and_notes_ride_on_the_result_without_waiting
     assert [m["id"] for m in live] == ["t1:call:c1", "t1:result:c1"]
     assert live[0]["tool_calls"][0]["function"]["name"] == "terminal"
 
-    server.notes = [{"seq": 3, "text": "Half cents round down.", "source": {}}]
+    server.thoughts = [{"seq": 3, "text": "Half cents round down.", "source": {}}]
     out = instance.on_tool_result("patch", {"path": "pay.py"}, "ok", tool_call_id="c2")
     assert out.startswith("ok") and "Half cents round down." in out
 

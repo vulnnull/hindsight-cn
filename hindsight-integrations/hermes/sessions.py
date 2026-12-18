@@ -3,8 +3,8 @@
 Hermes hands its memory provider the turn as OpenAI-style messages, which is the format the
 session API takes, so the messages go through as they are, each with an id the provider derives
 from the turn. Hindsight then saves each turn into memory (no per-turn retain from this side) and,
-with the live session on, writes notes back when memory records a decision the turn goes against.
-The provider hands those notes to the agent with the context it injects before each turn.
+with the live session on, writes thoughts back when memory records a decision the turn goes against.
+The provider hands those thoughts to the agent with the context it injects before each turn.
 
 Plain request/response over stdlib HTTP: it runs on Hermes' sync worker threads, and works against
 any server version (an older one answers 404 and the provider falls back to its per-turn retain).
@@ -31,7 +31,7 @@ class SessionThought:
     seq: int
     text: str
     # The bank-wide number the server matches the agent's verdict line by (seq only counts within the
-    # session, so naming a note by it credited the wrong note or none). 0 from a server before numbers.
+    # session, so naming a thought by it credited the wrong thought or none). 0 from a server before numbers.
     number: int = 0
     quote: str = ""
     document_id: str = ""
@@ -40,7 +40,7 @@ class SessionThought:
 @dataclass
 class AppendResult:
     supported: bool
-    notes: list[SessionThought] = field(default_factory=list)
+    thoughts: list[SessionThought] = field(default_factory=list)
     checking: bool = False
 
 
@@ -75,7 +75,7 @@ class _ThoughtSource(BaseModel):
 
 class _Thought(BaseModel):
     seq: int
-    number: int = 0  # absent on a server before bank-wide note numbers
+    number: int = 0  # absent on a server before bank-wide thought numbers
     text: str = ""
     source: _ThoughtSource | None = None
 
@@ -86,8 +86,8 @@ class _AppendReply(BaseModel):
 
 
 class SessionLink:
-    """One Hermes session's link to its Hindsight session. Notes are handed over until acknowledged:
-    ``take_notes`` returns the ones not delivered yet, and the next request acknowledges them."""
+    """One Hermes session's link to its Hindsight session. Thoughts are handed over until acknowledged:
+    ``take_thoughts`` returns the ones not delivered yet, and the next request acknowledges them."""
 
     def __init__(
         self,
@@ -130,7 +130,7 @@ class SessionLink:
                 return AppendResult(supported=False)
             raise
         self._options = None
-        notes = [
+        thoughts = [
             SessionThought(
                 seq=n.seq,
                 text=n.text,
@@ -142,44 +142,47 @@ class SessionLink:
         ]
         with self._lock:
             known = {n.seq for n in self._pending}
-            self._pending += [n for n in notes if n.seq not in known]
-        return AppendResult(supported=True, notes=notes, checking=reply.checking)
+            self._pending += [n for n in thoughts if n.seq not in known]
+        return AppendResult(supported=True, thoughts=thoughts, checking=reply.checking)
 
-    def take_notes(self) -> list[SessionThought]:
-        """The notes not handed over yet: asks the session once (never waits for a running check; a
-        note not back yet reaches the agent on a later tool result or turn). A ``wait_s`` that polled
-        while a check ran was dropped: it only delayed replies for a note that rarely came in time."""
+    def take_thoughts(self) -> list[SessionThought]:
+        """The thoughts not handed over yet: asks the session once (never waits for a running check; a
+        thought not back yet reaches the agent on a later tool result or turn). A ``wait_s`` that polled
+        while a check ran was dropped: it only delayed replies for a thought that rarely came in time."""
         self.append()
-        return self.pop_notes()
+        return self.pop_thoughts()
 
-    def pop_notes(self) -> list[SessionThought]:
-        """The notes earlier requests brought back and not handed over yet, without asking again."""
+    def pop_thoughts(self) -> list[SessionThought]:
+        """The thoughts earlier requests brought back and not handed over yet, without asking again."""
         with self._lock:
-            notes, self._pending = self._pending, []
-        if notes:
-            self._acked = max(self._acked, *(n.seq for n in notes))
-        return notes
+            thoughts, self._pending = self._pending, []
+        if thoughts:
+            self._acked = max(self._acked, *(n.seq for n in thoughts))
+        return thoughts
 
 
-NOTE_CREDIT = "> **From Hindsight memory (live session #<note number>)** —"
-# Every note is mentioned, so the user sees Hindsight at work even when it had nothing to add; the
+# The same lines the coding-agents plugin asks for. Until 2026-12-18 Hermes asked for its own
+# "From Hindsight memory (live session #N)" and "Hindsight note (live session #N)", from before
+# notes were renamed thoughts; the server still reads those for older plugin versions.
+THOUGHT_CREDIT = "> **Thanks to Hindsight thought #<number>**,"
+# Every thought is mentioned, so the user sees Hindsight at work even when it had nothing to add; the
 # server counts both lines (the session's verdicts).
-NOTE_DISMISS = "> **Hindsight note (live session #<note number>)** —"
+THOUGHT_DISMISS = "> Hindsight thought #<number> —"
 
 
-def notes_block(notes: list[SessionThought]) -> str:
-    """The notes as the context block the agent reads before its turn."""
+def thoughts_block(thoughts: list[SessionThought]) -> str:
+    """The thoughts as the context block the agent reads before its turn."""
     lines = [
         "# Hindsight live session",
-        "Notes from this project's memory about what you are doing now. Check the quoted source before acting on one.",
+        "Thoughts from this project's memory about what you are doing now. Check the quoted source before acting on one.",
         # The same credit the plugin's recall asks for, so the user sees memory at work.
-        "Tell the user about every note, one line each, naming it by its number: one that shaped what you do, starting with "
-        f'"{NOTE_CREDIT} <what it told you>"; one you did not need, starting with '
-        f'"{NOTE_DISMISS} <what it said>; all clear: <why>". '
-        "Never use the first line for a note you did not use.",
+        "Tell the user about every thought, one line each, naming it by its number: one that shaped what you do, starting with "
+        f'"{THOUGHT_CREDIT} <what it told you>"; one you did not need, starting with '
+        f'"{THOUGHT_DISMISS} <what it said>; all clear: <why>". '
+        "Never use the first line for a thought you did not use.",
     ]
-    for n in notes:
-        lines.append(f"\n- Note #{n.number or n.seq}: {n.text}")
+    for n in thoughts:
+        lines.append(f"\n- Hindsight thought #{n.number or n.seq}: {n.text}")
         if n.quote:
             lines.append(f'  Source ({n.document_id}): "{n.quote}"')
     return "\n".join(lines)

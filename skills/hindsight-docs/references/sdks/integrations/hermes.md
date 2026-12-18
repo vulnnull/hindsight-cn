@@ -442,7 +442,7 @@ Renaming, moving and deleting pages are left to the Hindsight UI.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `sessions_api` | `true` | Send the conversation through Hindsight's sessions API instead of retaining each turn. Hindsight saves the turns into memory itself, several at a time (every 10 messages, or once the conversation goes quiet), so a conversation costs far fewer extraction and consolidation calls than one retain per turn (with `auto_retain: false` nothing is saved). A server with sessions turned off (`HINDSIGHT_API_ENABLE_SESSIONS=false`), or one from before them, answers 404 on the first turn, and from then on every turn is retained per turn. |
-| `thoughts` | `false` | With `sessions_api` on, the session also checks what the agent does against what memory records, and writes a note when something conflicts. The prompt goes in when a turn starts and each tool call with its result as soon as the tool returns; a note reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a note it used to you with a `From Hindsight memory (live session)` line. Each check is a model call. |
+| `thoughts` | `false` | With `sessions_api` on, the session also checks what the agent does against what memory records, and writes a thought when something conflicts. The prompt goes in when a turn starts and each tool call with its result as soon as the tool returns; a thought reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a thought it used to you with a `Thanks to Hindsight thought #N` line. Each check is a model call. |
 
 ### Integration
 
@@ -533,7 +533,7 @@ These are used **only when there is no config file at all**. Once `hermes memory
 | `HINDSIGHT_RECALL_INDICATOR` | `false` hides the "recalled N memories" status line (`recall_indicator`) |
 | `HINDSIGHT_RECALL_SYNC` | `true` recalls against the current message before answering (`recall_sync`) |
 | `HINDSIGHT_SESSIONS_API` | `false` retains each turn instead of using the sessions API (`sessions_api`) |
-| `HINDSIGHT_THOUGHTS` | `true` turns on the live session's checks and notes (`thoughts`) |
+| `HINDSIGHT_THOUGHTS` | `true` turns on the live session's checks and thoughts (`thoughts`) |
 
 ## Client Version
 

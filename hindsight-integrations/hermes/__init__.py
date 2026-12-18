@@ -60,7 +60,7 @@ from .embedded import (
     _start_daemon,
     _stop_daemon,
 )
-from .sessions import SessionLink, SessionOptions, notes_block, tool_call_messages, turn_messages
+from .sessions import SessionLink, SessionOptions, thoughts_block, tool_call_messages, turn_messages
 from .settings import (
     _DEFAULT_API_URL,
     _DEFAULT_IDLE_TIMEOUT,
@@ -1259,7 +1259,7 @@ class HindsightMemoryProvider(MemoryProvider):
             },
             {
                 "key": "thoughts",
-                "description": "With sessions_api on: the session also checks each turn against memory and sends notes when the agent goes against what it records (one model call per check)",
+                "description": "With sessions_api on: the session also checks each turn against memory and sends thoughts when the agent goes against what it records (one model call per check)",
                 "default": False,
             },
             {
@@ -2289,7 +2289,7 @@ class HindsightMemoryProvider(MemoryProvider):
         # 20-turn chat at a 6 s pace, measured 2026-12-17. On by default; a server that answers 404
         # (sessions off, or too old) makes the link unsupported and every turn is retained per turn.
         self._sessions_api = bool(cfg.get("sessions_api", True))
-        # The session's checks and notes: off, the session only saves the turns, and the prompt and
+        # The session's checks and thoughts: off, the session only saves the turns, and the prompt and
         # tool calls are no longer sent mid-turn (only a check reads them before the turn ends).
         self._thoughts = bool(cfg.get("thoughts", False))
 
@@ -2629,13 +2629,13 @@ class HindsightMemoryProvider(MemoryProvider):
         self._prefetch_thread.join(timeout=timeout)
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
-        notes = self._session_notes()
+        thoughts = self._session_thoughts()
         # Opt-in: recall synchronously against the *current* message so the
         # injected memories match this turn's query, not the previous turn's.
         # See NousResearch/hermes-agent#5820.
         if self._recall_sync:
             block = self._finish_prefetch(*(("", 0) if self._recall_disabled() else self._do_recall(query)))
-            return "\n\n".join(b for b in (notes, block) if b)
+            return "\n\n".join(b for b in (thoughts, block) if b)
         # The first turn of a session has no previous turn to have warmed a result, so it would
         # inject nothing — and a new device's first question ("my doctor wants me on amoxicillin")
         # is where a forgotten allergy costs most. Start the background recall for this message
@@ -2649,7 +2649,7 @@ class HindsightMemoryProvider(MemoryProvider):
         with self._prefetch_lock:
             result, count = self._prefetch_result, self._prefetch_count
             self._prefetch_result, self._prefetch_count = "", 0
-        return "\n\n".join(b for b in (notes, self._finish_prefetch(result, count)) if b)
+        return "\n\n".join(b for b in (thoughts, self._finish_prefetch(result, count)) if b)
 
     # -- live session --------------------------------------------------------------
 
@@ -2684,7 +2684,7 @@ class HindsightMemoryProvider(MemoryProvider):
 
     def on_turn_start(self, turn_number: int, message: str, **kwargs) -> None:
         """The prompt goes into the session as soon as the turn starts, so the live session's heads-up check
-        runs while the agent reads it; a note it writes reaches the agent on a later tool result or turn."""
+        runs while the agent reads it; a thought it writes reaches the agent on a later tool result or turn."""
         link = self._session() if self._thoughts else None
         if link is None or not message:
             return
@@ -2695,16 +2695,16 @@ class HindsightMemoryProvider(MemoryProvider):
         except Exception as exc:
             logger.warning("Hindsight session: prompt not sent: %s", exc)
 
-    def _session_notes(self) -> str:
+    def _session_thoughts(self) -> str:
         link = self._session() if self._thoughts else None
         if link is None:
             return ""
         try:
-            notes = link.take_notes()
+            thoughts = link.take_thoughts()
         except Exception as exc:
-            logger.warning("Hindsight session: notes not fetched: %s", exc)
+            logger.warning("Hindsight session: thoughts not fetched: %s", exc)
             return ""
-        return notes_block(notes) if notes else ""
+        return thoughts_block(thoughts) if thoughts else ""
 
     def _sync_session_turn(
         self, user_content: str, assistant_content: str, messages: list[dict[str, Any]] | None
@@ -2741,8 +2741,8 @@ class HindsightMemoryProvider(MemoryProvider):
         self, tool_name: str = "", args: Any = None, result: Any = None, tool_call_id: str = "", **_: Any
     ) -> str | None:
         """Hermes' ``transform_tool_result`` hook: the call goes into the session as soon as the tool
-        returns, so the live session checks it mid-turn, and any note already back rides on this result. Never
-        waits for a check: a note that is not back yet reaches the agent on a later tool result."""
+        returns, so the live session checks it mid-turn, and any thought already back rides on this result. Never
+        waits for a check: a thought that is not back yet reaches the agent on a later tool result."""
         link = self._session() if self._thoughts and self._turn_started else None
         if link is None or not tool_call_id:
             return None
@@ -2754,11 +2754,11 @@ class HindsightMemoryProvider(MemoryProvider):
                 timeout=_TOOL_RESULT_SEND_TIMEOUT_S,
             )
             self._sent_calls.add(tool_call_id)
-            notes = link.pop_notes()
+            thoughts = link.pop_thoughts()
         except Exception as exc:
             logger.warning("Hindsight session: tool call not sent: %s", exc)
             return None
-        return f"{result}\n\n{notes_block(notes)}" if notes else None
+        return f"{result}\n\n{thoughts_block(thoughts)}" if thoughts else None
 
     def recall_status(self) -> Optional[RecallStatus]:
         """Count injected by the last prefetch; None if nothing injected or ``recall_indicator=false``."""
@@ -3553,6 +3553,6 @@ def register(ctx) -> None:
     """Register Hindsight as a memory provider plugin."""
     provider = HindsightMemoryProvider()
     ctx.register_memory_provider(provider)
-    # Notes from the live session reach the agent on tool results, mid-turn. Older Hermes: no hooks.
+    # Thoughts from the live session reach the agent on tool results, mid-turn. Older Hermes: no hooks.
     if hasattr(ctx, "register_hook"):
         ctx.register_hook("transform_tool_result", provider.on_tool_result)

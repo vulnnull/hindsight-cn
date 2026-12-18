@@ -137,7 +137,8 @@ CREDIT_RE = re.compile(
     r"From Hindsight memory \(live session (#\d+[^)]*)\)|Hindsight thought (#\d+(?:\s*(?:/|,|and)\s*#\d+)*)\*\*"
 )
 DISMISS_RE = re.compile(
-    # "Hindsight note (live session #N)" is the Hermes plugin's line; the older ", set aside" and
+    # "Hindsight note (live session #N)" is older Hermes plugins' line (it now asks for the thought
+    # lines below), still read for sessions they run; the older ", set aside" and
     # ", already done" endings are no client's any more (dropped 2026-12-09).
     r"Hindsight note \(live session (#\d+[^)]*)\)"
     # Agents drift from the asked "#N — ...; no change:": beta also had "#N: ... . No change:", and

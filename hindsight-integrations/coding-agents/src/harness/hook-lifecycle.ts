@@ -347,7 +347,7 @@ export const HOOK_HARNESSES: Record<HookHarnessName, HookHarnessSpec> = {
       hostTimeoutSec: 60,
       harness: "claude-code",
       accept: notGrokHosted,
-      // A late live-session note is shown to the user at once (`systemMessage`), and reaches the agent
+      // A late session thought is shown to the user at once (`systemMessage`), and reaches the agent
       // with the next prompt. Not `decision: "block"`: Claude Code labels that "Stop hook error".
       stopShowsNotes: true,
       parse: (ev) => ({

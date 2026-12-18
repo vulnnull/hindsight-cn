@@ -4120,7 +4120,7 @@ class Hindsight:
                 restatements, new facts and chatter before the consolidation LLM call.
             consolidation_llm_parallelism: Concurrent LLM calls during consolidation.
             consolidation_max_memories_per_round: Memories consolidated per round.
-            session_learn_rules: Turn what agents say about live-session notes into rules
+            session_learn_rules: Turn what agents say about session thoughts into rules
                 (mental models) that later sessions read.
             mental_model_min_refresh_interval_seconds: Debounce between mental-model refreshes.
             reflect_default_options: Default reflect options for this bank, applied whenever a

@@ -1044,7 +1044,7 @@ export class HindsightClient {
       consolidationLlmParallelism?: number;
       /** Memories consolidated per round. */
       consolidationMaxMemoriesPerRound?: number;
-      /** Turn what agents say about live-session notes into rules that later sessions read. */
+      /** Turn what agents say about session thoughts into rules that later sessions read. */
       sessionLearnRules?: boolean;
       /** Max tokens for source facts across all observations in a pass. */
       consolidationSourceFactsMaxTokens?: number;
