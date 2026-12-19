@@ -19581,6 +19581,18 @@
             "title": "Started At Ms",
             "description": "When the call started, in Unix epoch milliseconds",
             "default": 0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens",
+            "description": "Input tokens the call billed (0 for a decision-model call)",
+            "default": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens",
+            "description": "Output tokens the call billed (0 for a decision-model call)",
+            "default": 0
           }
         },
         "type": "object",
@@ -28321,6 +28333,18 @@
           "reflect_ms": {
             "type": "integer",
             "title": "Reflect Ms"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id",
+            "description": "The check's run: GET .../llm-requests?trace_id=<this> lists every model call it made (prompt, reply, tokens, duration), when the server records them (HINDSIGHT_API_LLM_TRACE_ENABLED). Kept for a check that failed or timed out too; null on traces written before it was kept."
           }
         },
         "type": "object",
@@ -28531,6 +28555,30 @@
             "title": "Detail",
             "description": "For a search: its query and how many memories it found.",
             "default": ""
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens",
+            "description": "For an LLM call: the input tokens it billed. Null for a search, a decision-model call or a failed turn: their usage is on the check's llm_requests rows (trace_id)."
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens",
+            "description": "For an LLM call: the output tokens it billed. Null for a search, a decision-model call or a failed turn."
           }
         },
         "type": "object",

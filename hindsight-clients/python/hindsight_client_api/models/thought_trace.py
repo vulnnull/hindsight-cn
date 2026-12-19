@@ -35,7 +35,8 @@ class ThoughtTrace(BaseModel):
     answer: StrictStr = Field(description="What reflect wrote, before the thought went out.")
     quote_score: Optional[Union[StrictFloat, StrictInt]] = None
     reflect_ms: StrictInt
-    __properties: ClassVar[List[str]] = ["question", "context", "steps", "memories", "answer", "quote_score", "reflect_ms"]
+    trace_id: Optional[StrictStr] = None
+    __properties: ClassVar[List[str]] = ["question", "context", "steps", "memories", "answer", "quote_score", "reflect_ms", "trace_id"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -95,6 +96,11 @@ class ThoughtTrace(BaseModel):
         if self.quote_score is None and "quote_score" in self.model_fields_set:
             _dict['quote_score'] = None
 
+        # set to None if trace_id (nullable) is None
+        # and model_fields_set contains the field
+        if self.trace_id is None and "trace_id" in self.model_fields_set:
+            _dict['trace_id'] = None
+
         return _dict
 
     @classmethod
@@ -113,7 +119,8 @@ class ThoughtTrace(BaseModel):
             "memories": [TraceMemory.from_dict(_item) for _item in obj["memories"]] if obj.get("memories") is not None else None,
             "answer": obj.get("answer"),
             "quote_score": obj.get("quote_score"),
-            "reflect_ms": obj.get("reflect_ms")
+            "reflect_ms": obj.get("reflect_ms"),
+            "trace_id": obj.get("trace_id")
         })
         return _obj
 

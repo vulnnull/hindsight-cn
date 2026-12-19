@@ -28,6 +28,7 @@ import { diagFilePath } from "./diag";
 import { describeError } from "./log";
 import type { RetainStamp } from "./retain-stamp";
 import type { PageTrigger } from "./missions";
+import { THOUGHT_QUERY } from "./session-sync";
 
 export interface ToolResult {
   // Index signature so this structurally satisfies the MCP SDK's CallToolResult (which carries
@@ -116,6 +117,15 @@ function guarded(fn: (args: any) => Promise<unknown>): (args: any) => Promise<To
 const LIVE_CREDIT =
   'When the answer changes what you do, say so in your reply: "> 🧠 **From Hindsight memory** — <what it told you>".';
 
+/** The agent's question, then the coding rules a session's checks add (THOUGHT_QUERY), the way the
+ *  server adds them to its own check: "Also: ...". Reflect treats the query as its instructions (the
+ *  request's `context` is only appended to it as "Additional context"), and since 2026-12-17 the
+ *  server's prompt holds no code rule. Without it, an agent double-checking a thought on sde-bench got
+ *  the current buggy code back as the decision and dismissed the correct thought. */
+function withCodingRules(query: string): string {
+  return `${query}\n\nAlso: ${THOUGHT_QUERY}`;
+}
+
 /**
  * A live session's tools: two reads, so the agent can ask when it knows what it is missing. Live
  * mode had none (2026-10-21): memory reached the agent only as the watcher's thoughts, which guess
@@ -159,7 +169,7 @@ export function buildLiveTools(
       inputSchema: { query: z.string().describe("the question to answer from memory") },
       annotations: READ_ONLY_ANNOTATIONS,
       handler: guarded(async ({ query }: { query: string }) => ({
-        answer: await client.reflect(query, {
+        answer: await client.reflect(withCodingRules(query), {
           budget: opts.reflectBudget ?? "high",
           timeoutMs: opts.reflectTimeoutMs ?? DEFAULT_REFLECT_TOOL_TIMEOUT_MS,
           observationsOnly: true,
@@ -359,7 +369,7 @@ export function buildPageTools(
       inputSchema: { query: z.string().describe("the question to reason over memory about") },
       annotations: READ_ONLY_ANNOTATIONS,
       handler: guarded(async ({ query }: { query: string }) =>
-        client.reflect(query, {
+        client.reflect(withCodingRules(query), {
           budget: opts.reflectBudget ?? "high",
           timeoutMs: opts.reflectTimeoutMs ?? DEFAULT_REFLECT_TOOL_TIMEOUT_MS,
         })

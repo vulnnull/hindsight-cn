@@ -26,6 +26,8 @@ type TraceStep struct {
 	Ms int32 `json:"ms"`
 	// For a search: its query and how many memories it found.
 	Detail *string `json:"detail,omitempty"`
+	InputTokens NullableInt32 `json:"input_tokens,omitempty"`
+	OutputTokens NullableInt32 `json:"output_tokens,omitempty"`
 }
 
 type _TraceStep TraceStep
@@ -133,6 +135,90 @@ func (o *TraceStep) SetDetail(v string) {
 	o.Detail = &v
 }
 
+// GetInputTokens returns the InputTokens field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *TraceStep) GetInputTokens() int32 {
+	if o == nil || IsNil(o.InputTokens.Get()) {
+		var ret int32
+		return ret
+	}
+	return *o.InputTokens.Get()
+}
+
+// GetInputTokensOk returns a tuple with the InputTokens field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *TraceStep) GetInputTokensOk() (*int32, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.InputTokens.Get(), o.InputTokens.IsSet()
+}
+
+// HasInputTokens returns a boolean if a field has been set.
+func (o *TraceStep) HasInputTokens() bool {
+	if o != nil && o.InputTokens.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetInputTokens gets a reference to the given NullableInt32 and assigns it to the InputTokens field.
+func (o *TraceStep) SetInputTokens(v int32) {
+	o.InputTokens.Set(&v)
+}
+// SetInputTokensNil sets the value for InputTokens to be an explicit nil
+func (o *TraceStep) SetInputTokensNil() {
+	o.InputTokens.Set(nil)
+}
+
+// UnsetInputTokens ensures that no value is present for InputTokens, not even an explicit nil
+func (o *TraceStep) UnsetInputTokens() {
+	o.InputTokens.Unset()
+}
+
+// GetOutputTokens returns the OutputTokens field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *TraceStep) GetOutputTokens() int32 {
+	if o == nil || IsNil(o.OutputTokens.Get()) {
+		var ret int32
+		return ret
+	}
+	return *o.OutputTokens.Get()
+}
+
+// GetOutputTokensOk returns a tuple with the OutputTokens field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *TraceStep) GetOutputTokensOk() (*int32, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.OutputTokens.Get(), o.OutputTokens.IsSet()
+}
+
+// HasOutputTokens returns a boolean if a field has been set.
+func (o *TraceStep) HasOutputTokens() bool {
+	if o != nil && o.OutputTokens.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetOutputTokens gets a reference to the given NullableInt32 and assigns it to the OutputTokens field.
+func (o *TraceStep) SetOutputTokens(v int32) {
+	o.OutputTokens.Set(&v)
+}
+// SetOutputTokensNil sets the value for OutputTokens to be an explicit nil
+func (o *TraceStep) SetOutputTokensNil() {
+	o.OutputTokens.Set(nil)
+}
+
+// UnsetOutputTokens ensures that no value is present for OutputTokens, not even an explicit nil
+func (o *TraceStep) UnsetOutputTokens() {
+	o.OutputTokens.Unset()
+}
+
 func (o TraceStep) MarshalJSON() ([]byte, error) {
 	toSerialize,err := o.ToMap()
 	if err != nil {
@@ -147,6 +233,12 @@ func (o TraceStep) ToMap() (map[string]interface{}, error) {
 	toSerialize["ms"] = o.Ms
 	if !IsNil(o.Detail) {
 		toSerialize["detail"] = o.Detail
+	}
+	if o.InputTokens.IsSet() {
+		toSerialize["input_tokens"] = o.InputTokens.Get()
+	}
+	if o.OutputTokens.IsSet() {
+		toSerialize["output_tokens"] = o.OutputTokens.Get()
 	}
 	return toSerialize, nil
 }

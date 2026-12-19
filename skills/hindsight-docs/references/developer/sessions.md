@@ -132,8 +132,8 @@ The client asks the agent to answer each note in one line, in front of the user:
 was **outdated** (false or out of date, so Hindsight sets it aside), with a short reason. Hindsight reads those lines from the
 agent's next messages and stores the verdict on the note.
 
-Verdicts feed back into the session: a note set aside or called outdated is never raised again, in this
-session or in the next run of the same scheduled job. They are also the measure of the whole
+Verdicts feed back into the session: a note set aside or called outdated is never raised again in this
+session. Sessions are independent: nothing carries over to another one, even for the same request. They are also the measure of the whole
 feature. A note that was used changed what the agent did.
 
 ### 6. The conversation becomes memory
@@ -211,8 +211,10 @@ keeps each message once, with no diffs, and replaced that buffer.
 
 ## What it costs
 
-Per check, one decision-model call, and an LLM call only when there is a note worth writing. In beta,
-about 6% of checks wrote a note. The second decision-model call runs only for those notes.
+Per check, at most three LLM calls: one writes the search query, one writes a follow-up search when
+the decision model judges the first one found too little, and one writes the answer. The decision
+model's calls rank and trim what the searches found. A check's model calls are listed by its trace id
+(`trace.trace_id` on the moment or thought) in the LLM request log.
 
 Saving costs what retaining the same conversation costs. Saving every few turns instead of every turn
 means fewer appends to the document, and each append re-reads the document to chunk it.

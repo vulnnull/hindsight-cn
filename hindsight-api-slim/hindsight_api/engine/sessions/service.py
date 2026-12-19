@@ -53,6 +53,7 @@ from ...config import get_config
 from ...extensions import BankReadOperation, BankWriteOperation
 from ...worker.exceptions import DeferOperation
 from ..db_utils import acquire_with_retry, escape_like
+from ..llm_trace import new_trace_context, reset_trace_context, set_trace_context
 from ..llm_wrapper import sanitize_value
 from ..schema import fq_table
 from . import watch as W
@@ -105,6 +106,13 @@ MAX_ROUNDS = 4
 # longer reports itself as checking. The operation itself is retried by the worker poller.
 CHECKING_STALE_S = 300
 REFLECT_MAX_TOKENS = 600
+# A check's whole LLM spend: one call writes the search query, at most one writes a follow-up search
+# when the decision model judges the first round not enough, and one writes the answer. Budget.LOW
+# alone allowed 5 iterations. Two calls (no follow-up) were tried first: replayed on the first checks
+# of 182 sde-bench sessions, 128 stated the task's rule in full against 143 with the follow-up allowed,
+# which a quarter of checks used (2.25 calls on average). Without a decision model the first call
+# names one search (observations, the first forced layer) and the second may reach the raw facts.
+CHECK_MAX_LLM_CALLS = 3
 # A check that has not answered by then gives up: its note would reach an agent that has long moved
 # on. Reflect's own limit is 300 s; in beta checks on a loaded machine took p90 97 s, p99 209 s, and
 # four ran the full 300 s. 60 s until 2026-12-17: once a check ran the full reflect loop, 4 of 50
@@ -131,8 +139,6 @@ RECENT_CHECKS = 200
 # the other counted as not needed.
 # The coding-agents plugin has the agent name notes as thoughts: "**Thanks to Hindsight thought #12**"
 # only when it changed the work, else one plain "Hindsight thought #12 — ..." with its verdict.
-# Short requests ("go on", "fix it") repeat across unrelated sessions: only a longer one names a job.
-INHERIT_MIN_GOAL_CHARS = 40
 CREDIT_RE = re.compile(
     r"From Hindsight memory \(live session (#\d+[^)]*)\)|Hindsight thought (#\d+(?:\s*(?:/|,|and)\s*#\d+)*)\*\*"
 )
@@ -457,19 +463,18 @@ async def _recent_thoughts(conn: Any, bank_id: str, session_id: str, since: date
     return [ThoughtLog.model_validate(conn.parse_json(r["thought"])) for r in rows]
 
 
-async def _thoughts_numbered(
-    conn: Any, bank_id: str, numbers: list[int], session_id: str | None = None
-) -> list[ThoughtLog]:
-    """Thoughts by their bank-wide number: one session's, or the bank's (what earlier runs set aside)."""
+async def _thoughts_numbered(conn: Any, bank_id: str, numbers: list[int], session_id: str) -> list[ThoughtLog]:
+    """The session's thoughts by their bank-wide number. Never another session's: sessions are independent."""
     if not numbers:
         return []
-    marks = ", ".join(f"${i + 2}" for i in range(len(numbers)))
-    where = f"bank_id = $1 AND thought_number IN ({marks})"
-    args: list[Any] = [bank_id, *numbers]
-    if session_id is not None:
-        args.append(session_id)
-        where += f" AND session_id = ${len(args)}"
-    rows = await conn.fetch(f"SELECT thought FROM {fq_table('session_moments')} WHERE {where}", *args)
+    marks = ", ".join(f"${i + 3}" for i in range(len(numbers)))
+    rows = await conn.fetch(
+        f"SELECT thought FROM {fq_table('session_moments')}"
+        f" WHERE bank_id = $1 AND session_id = $2 AND thought_number IN ({marks})",
+        bank_id,
+        session_id,
+        *numbers,
+    )
     return [ThoughtLog.model_validate(conn.parse_json(r["thought"])) for r in rows]
 
 
@@ -520,7 +525,20 @@ def _trace_steps(result: Any) -> list[TraceStep]:
         query = str((t.input or {}).get("query") or "")[:200]
         steps.append((t.started_at_ms, TraceStep(kind=t.tool, ms=t.duration_ms, detail=f"{query} -> {found} found")))
     for c in result.llm_trace:
-        steps.append((c.started_at_ms, TraceStep(kind=c.scope, ms=c.duration_ms)))
+        # Reflect's trace carries no tokens for a decision-model call or a failed turn (it records 0):
+        # None, not "billed 0". Their usage is on the check's llm_requests rows (``trace_id``).
+        billed = not c.scope.startswith("decision") and not c.scope.endswith("_err")
+        steps.append(
+            (
+                c.started_at_ms,
+                TraceStep(
+                    kind=c.scope,
+                    ms=c.duration_ms,
+                    input_tokens=c.input_tokens if billed else None,
+                    output_tokens=c.output_tokens if billed else None,
+                ),
+            )
+        )
     return [step for _, step in sorted(steps, key=lambda x: x[0])]
 
 
@@ -697,7 +715,6 @@ class SessionService:
             verdicts: dict[str, int] = conn.parse_json(row["verdicts"]) or {}
             self._apply_feedback(state, verdicts, judged, feedback)
             await _save_thoughts(conn, bank_id, session_id, judged)
-            await self._inherit(conn, bank_id, session_id, settings, state)
             acked = max(int(row["acked_thought"]), request.acked_thought or 0)
             # After the highest ack ever sent, not the one in this request: a client whose state
             # was wiped (a reboot clears the temp dir it lives in) sends 0 and was handed every
@@ -814,55 +831,9 @@ class SessionService:
             verdicts[fb.verdict] = verdicts.get(fb.verdict, 0) + 1
             if fb.verdict == "used":
                 state.set_aside = [x for x in state.set_aside if x != note.number]
-                state.found_wrong = [x for x in state.found_wrong if x != note.number]
                 continue
             if before is None:
                 state.set_aside = [*state.set_aside, note.number][-W.SET_ASIDE_KEPT :]
-            if fb.verdict == "outdated" and note.number not in state.found_wrong:
-                state.found_wrong = [*state.found_wrong, note.number][-W.SET_ASIDE_KEPT :]
-
-    async def _inherit(
-        self, conn: Any, bank_id: str, session_id: str, settings: SessionSettings, state: W.WatchState
-    ) -> None:
-        """A scheduled job runs as a new session each time, with the same request word for word, so its
-        runs kept hearing the note their earlier runs had set aside (beta: disk-guard was told six runs
-        in a row that one folder is outside its rules). Take over what the last runs of the same request
-        set aside, once. "Same" ignores numbers: each run's request names its own run folder
-        (".../20261031-040756.139/"), and an exact match never hit a single earlier run.
-
-        Only from runs that used none of their notes: a run that used memory set a note aside because
-        it already did it, not because it does not apply. On sdebench seqledger (2026-11-23) one such
-        "already done" muted all six right notes of the next attempt, though three earlier attempts had
-        used that rule. What a run called wrong still carries.
-        """
-        if not settings.thoughts or state.inherited or len(state.goal) < INHERIT_MIN_GOAL_CHARS:
-            return
-        state.inherited = True
-        # Numbers out of both sides. Oracle's REGEXP_REPLACE replaces every match by default and
-        # takes a position, not flags, as its fourth argument.
-        flags = "" if _oracle(conn) else ", 'g'"
-        goal = _json_text(conn, "watch_state", "goal")
-        earlier = await conn.fetch(
-            f"""
-            SELECT {_json_part(conn, "watch_state", "set_aside")} AS set_aside,
-                   {_json_part(conn, "watch_state", "found_wrong")} AS found_wrong,
-                   {_json_text(conn, "verdicts", "used")} AS used
-            FROM {fq_table("sessions")}
-            WHERE bank_id = $1 AND session_id <> $2
-              AND regexp_replace({goal}, '[0-9]+', '#'{flags}) = regexp_replace($3, '[0-9]+', '#'{flags})
-            ORDER BY updated_at DESC LIMIT 5
-            """,
-            bank_id,
-            session_id,
-            state.goal,
-        )
-        taken = [t for r in earlier if not int(r["used"] or 0) for t in (conn.parse_json(r["set_aside"]) or [])]
-        state.set_aside = list(dict.fromkeys(state.set_aside + taken))[-W.SET_ASIDE_KEPT :]
-        # What any earlier run called wrong is set aside too, used notes or not. It was carried into
-        # found_wrong, which no check read (2026-12-09 audit): the check is told set_aside only.
-        wrong = [t for r in earlier for t in (conn.parse_json(r["found_wrong"]) or [])]
-        state.found_wrong = list(dict.fromkeys(state.found_wrong + wrong))[-W.SET_ASIDE_KEPT :]
-        state.set_aside = list(dict.fromkeys(state.set_aside + wrong))[-W.SET_ASIDE_KEPT :]
 
     async def _poll(self, bank_id: str, session_id: str, ack: int | None) -> SessionAppendResponse:
         """An append with nothing in it: what a client sends to fetch notes. No lock unless a note goes
@@ -1101,14 +1072,11 @@ class SessionService:
         from ..memory_engine import Budget
 
         goal = state.goal or m.text
-        # What the agent set aside is kept by thought number (bank-wide: an earlier run's too): the
-        # words come from the thoughts' rows.
+        # What the agent set aside in this session, by thought number: the words come from the thoughts' rows.
         async with acquire_with_retry(await self._engine._get_backend()) as conn:
-            aside_notes = await _thoughts_numbered(conn, bank_id, list(state.set_aside))
+            aside_notes = await _thoughts_numbered(conn, bank_id, list(state.set_aside), session_id)
             spent_notes = [
-                n
-                for n in await _thoughts_numbered(conn, bank_id, list(state.set_aside), session_id)
-                if n.feedback is not None and n.feedback.verdict in ("outdated", "all_clear")
+                n for n in aside_notes if n.feedback is not None and n.feedback.verdict in ("outdated", "all_clear")
             ]
             recent_notes = await _recent_thoughts(
                 conn, bank_id, session_id, datetime.now(timezone.utc) - timedelta(seconds=W.RECENT_REWORD_S)
@@ -1119,8 +1087,14 @@ class SessionService:
         text, error = "", None
         memories: list[TraceMemory] = []
         steps: list[TraceStep] = []
+        # The check's own trace, bound around reflect: reflect joins a bound run of its own operation
+        # and bank (``operation_trace_context``), so every model call it makes, decision calls included,
+        # is an llm_requests row with this trace_id. Minted here, not read off the result, so a check that
+        # timed out or failed still points at the calls it made.
+        run = new_trace_context(bank_id, "reflect")
         started_at = _now()
         t0 = time.monotonic()
+        trace_token = set_trace_context(run)
         try:
             # What reflect reads, mental models aside: observations, facts and source documents, each
             # memory as its text and dates. It read observations only until 2026-12-17; replayed on
@@ -1137,6 +1111,7 @@ class SessionService:
                     abstain=True,
                     exclude_mental_models=True,
                     evidence_text_only=True,
+                    _max_llm_calls=CHECK_MAX_LLM_CALLS,
                     # Reflect's own bar for every check: a stricter one for requests (0.5, from beta's
                     # rule-only heads-ups) was dropped with the open question, which should lean to speaking.
                     request_context=rc,
@@ -1157,6 +1132,8 @@ class SessionService:
         except Exception as e:  # a failed check is counted and the session goes on: notes are best-effort
             logger.warning(f"session check failed for {bank_id}/{session_id}: {e}")
             error = "failed"
+        finally:
+            reset_trace_context(trace_token)
         reflect_ms = int((time.monotonic() - t0) * 1000)
         memory_ids = [x.id for x in memories]
 
@@ -1211,6 +1188,7 @@ class SessionService:
                 memories=memories,
                 answer=text,
                 reflect_ms=reflect_ms,
+                trace_id=run.trace_id,
             ),
         )
 
@@ -1280,6 +1258,7 @@ class SessionService:
                             answer=text,
                             quote_score=source.score if source else None,
                             reflect_ms=reflect_ms,
+                            trace_id=run.trace_id,
                         ),
                         created_at=_now(),
                     )

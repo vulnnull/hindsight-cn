@@ -8,6 +8,7 @@ import styles from './HomeHero.module.css';
 import {useSignupUrl} from './useSignupUrl';
 
 const REPO = 'https://github.com/hindsightai/hindsight';
+const MOST_POPULAR_POST = '/blog/2026/12/14/happy-birthday-hindsight';
 
 /**
  * The first screen of hindsight.ai/oss.
@@ -79,7 +80,12 @@ export default function HomeHero(): ReactNode {
             Agent Memory <span className={styles.titleAccent}>That Learns</span>
           </h1>
 
+          {/* The claim links to the post that backs it: Hindsight passed Mem0
+              in GitHub stars in December 2026 (72,809 on Dec 14). */}
           <p className={styles.subtitle}>
+            <Link className={styles.claim} to={MOST_POPULAR_POST}>
+              The most popular open source agent memory.
+            </Link>{' '}
             State of the art long-term memory for your agents.
           </p>
 

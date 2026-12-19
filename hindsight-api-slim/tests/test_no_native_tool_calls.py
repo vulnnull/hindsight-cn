@@ -21,8 +21,10 @@ import hindsight_api
 _ROOT = Path(hindsight_api.__file__).parent
 
 #: Where ``call_with_tools`` may be defined: the wrapper that implements it once, the
-#: failover chain that forwards to its members' wrappers, and the test double.
+#: failover chain that forwards to its members' wrappers, the reflect call cap that counts and
+#: forwards to the provider it wraps, and the test double.
 _ALLOWED = {
+    ("engine/reflect/agent.py", "_LLMCallCap"),
     ("engine/llm_wrapper.py", "LLMProvider"),
     ("engine/llm_wrapper.py", "ConfiguredLLMProvider"),
     ("engine/multi_llm.py", "MultiLLMProvider"),

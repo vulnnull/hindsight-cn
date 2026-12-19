@@ -7,6 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildMcpServer, resolveHarness, resolveProjectCwd, selectTools } from "./mcp-server";
 import { resolveConfig } from "./core/config";
 import type { HindsightClient } from "./core/hindsight";
+import { THOUGHT_QUERY } from "./core/session-sync";
 
 // Plain stub — no SDK, no network. selectTools only needs a client reference to hand to
 // buildPageTools when enabled; it never calls any client method itself.
@@ -44,8 +45,9 @@ describe("selectTools", () => {
     });
     const r = await reflect.handler({ query: "where is the gemma key?" });
     expect(JSON.parse(r.content[0].text).answer).toContain("~/.sdebench/env");
+    // The agent's question stays first; the coding rules follow it, as on a session's checks.
     expect(calls[1]).toEqual([
-      "where is the gemma key?",
+      `where is the gemma key?\n\nAlso: ${THOUGHT_QUERY}`,
       expect.objectContaining({ observationsOnly: true }),
     ]);
   });
@@ -86,7 +88,10 @@ describe("selectTools", () => {
     const tools = selectTools(cfg, client, "b");
 
     await tools.find((tool) => tool.name === "hindsight_reflect")!.handler({ query: "why?" });
-    expect(reflect).toHaveBeenCalledWith("why?", { budget: "mid", timeoutMs: 660_000 });
+    expect(reflect).toHaveBeenCalledWith(expect.stringMatching(/^why\?/), {
+      budget: "mid",
+      timeoutMs: 660_000,
+    });
   });
 
   it("also attributes documents ingested through the MCP tool to that harness", async () => {

@@ -97,6 +97,16 @@ class TurnStore(ABC):
         their ``message_id`` (role ``DROPPED_ROLE``, no content, never read or found), so a resent
         message is still known by its id: a client resends its last unacknowledged batch."""
 
+    async def expire(self, bank_id: str, before: datetime, sessions: dict[str, int]) -> None:
+        """Retention: in each session, remove the turns with ``seq`` up to its value and ``at`` before
+        ``before`` that are stored by now, the ones kept by id only included: what the maintenance
+        sweep deletes from ``session_turns`` for a bank whose turns are in Postgres.
+
+        The sweep asks it only of a memories store's own turn store (``store_turn_store``): Postgres's
+        turns are deleted by the sweep's SQL, which finds them by ``created_at`` across every schema
+        without a list of sessions. So the default does nothing."""
+        return None
+
     @abstractmethod
     async def delete_session(self, conn: Any, bank_id: str, session_id: str) -> None:
         """Delete the session's turns inside the caller's transaction (``conn``), as ``append`` joins it."""
