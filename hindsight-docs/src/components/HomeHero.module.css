@@ -75,6 +75,15 @@
   line-height: 1.6;
 }
 
+.hero .claim {
+  color: var(--hs-band-ink) !important;
+  font-weight: 600;
+}
+
+.hero .claim:hover {
+  text-decoration: underline;
+}
+
 /* ── The product ─────────────────────────────────────────────────────────
    A bank's graph, running. Wider than the text column: it is the one thing in
    the band that is worth looking at rather than reading. */
