@@ -1,0 +1,127 @@
+{
+ "name": "Flat",
+ "description": "Editorial and sharp: flat 1px lines, square corners, grays plus one accent, mono caps section labels. Show the data (cells, lines, rows) rather than boxes about it.",
+ "fontUrl": "https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@600&display=swap",
+ "font": "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+ "fontWeight": 400,
+ "fontSize": 22,
+ "charWidth": 0.54,
+ "codeFont": "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace",
+ "arrowFont": "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace",
+ "arrowFontSize": 19,
+ "groupLabelFont": "'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace",
+ "groupLabelCase": "upper",
+ "groupLabelSpacing": 1,
+ "groupLabelSize": 22,
+ "groupLabelWeight": 600,
+ "groupLabelColor": "#71717a",
+ "groupFill": "none",
+ "groupStroke": "none",
+ "groupPadding": 0,
+ "background": "#ffffff",
+ "grid": null,
+ "shadow": false,
+ "radius": 0,
+ "text": "#09090b",
+ "stroke": "#d4d4d8",
+ "strokeWidth": 1,
+ "fill": "#ffffff",
+ "arrowColor": "#71717a",
+ "arrowWidth": 1,
+ "arrowHead": "open",
+ "arrowRoute": "elbow",
+ "accent": "#0074d9",
+ "accentSoft": "#e6f3ff",
+ "cellFills": [
+  "#e4e4e7",
+  "#d4d4d8",
+  "#c4c4c8"
+ ],
+ "cardFill": "#f4f4f5",
+ "tagFill": "#f4f4f5",
+ "tagText": "#52525b",
+ "codeFill": "#f4f4f5",
+ "codeText": "#18181b",
+ "exportPadding": 44,
+ "tones": {
+  "accent": {
+   "fill": "#e6f3ff",
+   "stroke": "#0074d9",
+   "text": "#0074d9"
+  },
+  "card": {
+   "fill": "#f4f4f5",
+   "stroke": "#f4f4f5",
+   "text": "#18181b"
+  },
+  "quiet": {
+   "fill": "#ffffff",
+   "stroke": "#e4e4e7",
+   "text": "#71717a"
+  },
+  "bare": {
+   "fill": "transparent",
+   "stroke": "transparent",
+   "text": "#18181b"
+  },
+  "journey": {
+   "fill": "#ffffff",
+   "stroke": "#0074d9",
+   "text": "#09090b"
+  }
+ },
+ "dark": {
+  "background": "#111113",
+  "grid": null,
+  "text": "#fafafa",
+  "stroke": "#3f3f46",
+  "fill": "#111113",
+  "arrowColor": "#a1a1aa",
+  "accent": "#3396e8",
+  "accentSoft": "#0b2338",
+  "cellFills": [
+   "#27272a",
+   "#3a3a40",
+   "#4a4a52"
+  ],
+  "groupLabelColor": "#a1a1aa",
+  "groupFill": "none",
+  "groupStroke": "none",
+  "cardFill": "#1a1a1d",
+  "tagFill": "#27272a",
+  "tagText": "#d4d4d8",
+  "codeFill": "#1a1a1d",
+  "codeText": "#e4e4e7",
+  "tones": {
+   "accent": {
+    "fill": "#0b2338",
+    "stroke": "#3396e8",
+    "text": "#3396e8"
+   },
+   "card": {
+    "fill": "#1a1a1d",
+    "stroke": "#1a1a1d",
+    "text": "#e4e4e7"
+   },
+   "quiet": {
+    "fill": "#111113",
+    "stroke": "#27272a",
+    "text": "#a1a1aa"
+   },
+   "bare": {
+    "fill": "transparent",
+    "stroke": "transparent",
+    "text": "#e4e4e7"
+   },
+   "journey": {
+    "fill": "#111113",
+    "stroke": "#3396e8",
+    "text": "#fafafa"
+   }
+  }
+ },
+ "boxMinWidth": 40,
+ "boxMinHeight": 30,
+ "arrowLabelWidth": 260,
+ "tagSize": 16
+}

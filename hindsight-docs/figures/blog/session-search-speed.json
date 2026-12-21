@@ -1,0 +1,64 @@
+{
+ "title": "Session search latency by bank size",
+ "elements": [
+  {
+   "id": "speed",
+   "type": "group",
+   "x": 0,
+   "y": 0,
+   "label": {
+    "title": "Session search latency",
+    "note": "as the bank grows · one bank, every session searched"
+   },
+   "children": [
+    "c"
+   ],
+   "layout": {
+    "direction": "row"
+   }
+  },
+  {
+   "id": "c",
+   "type": "rectangle",
+   "tone": "bare",
+   "width": 760,
+   "content": [
+    {
+     "type": "subtitle",
+     "text": "147 → 1,448 → 13,448 sessions"
+    },
+    {
+     "type": "chart",
+     "kind": "line",
+     "unit": "ms",
+     "width": 700,
+     "height": 260,
+     "labels": [
+      "20k messages",
+      "200k",
+      "2M messages"
+     ],
+     "series": [
+      {
+       "name": "median",
+       "values": [
+        46,
+        39,
+        56
+       ]
+      },
+      {
+       "name": "p99",
+       "tone": "gray",
+       "values": [
+        83,
+        63,
+        81
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

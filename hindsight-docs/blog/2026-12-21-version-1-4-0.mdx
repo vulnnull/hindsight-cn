@@ -1,0 +1,41 @@
+---
+title: "What's new in Hindsight 1.4.0"
+description: The Sessions API is stable and documented, plus session fixes for Oracle and for retention on custom memories stores
+authors: [nicoloboschi]
+date: 2026-12-21T15:00:00Z
+hide_table_of_contents: true
+tags: [release]
+---
+
+Hindsight 1.4.0 makes the **Sessions API stable**. It has been on by default since 1.3.3, and now it is documented and ready to build on. This release also fixes session reads and writes on Oracle and session retention on banks whose turns a custom memories store keeps. See the [changelog](/changelog) for the full list.
+
+<!-- truncate -->
+
+- [**Sessions are stable**](#sessions-are-stable): Build on the Sessions API.
+- [**Other changes**](#other-changes): Session fixes.
+
+## Sessions are stable
+
+A session is one conversation your client streams into a bank while it happens: a coding agent's run, a support chat, an assistant's day. Send each turn, tool calls and outputs included, and Hindsight stores it, lets you read it back and search it, and saves it into memory every few turns. Storing and searching run no LLM.
+
+The endpoints, their requests and their answers are now stable. We will not change them in a way that breaks your client. The docs are in [Sessions](/developer/sessions) and the [Sessions API](/developer/api/sessions).
+
+To see why we built it, how search stays fast at 2 million messages, and what it means to learn from a session instead of only searching it, read the launch post: [Introducing Sessions: the last storage layer your agents will ever need](/blog/2026/12/21/sessions-api).
+
+Two things to know before you start:
+
+- Sessions are on by default. `HINDSIGHT_API_ENABLE_SESSIONS=false` turns them off; every sessions endpoint then answers 404.
+- A session's turns are kept for **7 days** by default, then removed. Turns waiting to be saved into memory are never removed, but a session with `document` off saves nothing, so its turns go after a week. Change it with `HINDSIGHT_API_SESSION_RETENTION_DAYS` (`0` keeps them forever).
+
+## Other changes
+
+- Session reads and writes work on Oracle. Before, saving a session failed there.
+- Session retention now also expires turns on banks whose turns a custom memories store keeps. Before, those turns were kept forever.
+- Knowledge processing no longer fails on Windows.
+
+## Try it
+
+- **Self-hosted Hindsight:** pull the latest image, run `pip install -U hindsight-all`, or `helm upgrade hindsight oci://images.hindsight.ai/charts/hindsight`. See [Installation](/developer/installation).
+- **Hindsight Cloud:** [start free](https://ui.hindsight.ai/signup), no server to run.
+- **Everything in this release:** the [changelog](/changelog).
+- Star us on [GitHub](https://github.com/hindsightai/hindsight).

@@ -1,0 +1,248 @@
+{
+ "title": "How a session works",
+ "elements": [
+  {
+   "id": "agent",
+   "type": "rectangle",
+   "x": 0,
+   "y": -38,
+   "width": 250,
+   "content": [
+    {
+     "type": "title",
+     "text": "Agent"
+    },
+    {
+     "type": "text",
+     "text": "`id 41`  user\n`id 42`  assistant\n`id 43`  tool: edit_file\n`id 42`  retried · **stored once**"
+    },
+    {
+     "type": "subtitle",
+     "text": "`returns in milliseconds`"
+    }
+   ]
+  },
+  {
+   "id": "session",
+   "type": "group",
+   "x": 330,
+   "y": 0,
+   "label": {
+    "title": "Session",
+    "note": "chat-42 · one cell per turn"
+   },
+   "children": [
+    "b1",
+    "b2",
+    "b3"
+   ],
+   "layout": {
+    "direction": "row",
+    "gap": 36,
+    "align": "start"
+   }
+  },
+  {
+   "id": "b1",
+   "type": "rectangle",
+   "tone": "bare",
+   "content": [
+    {
+     "type": "cells",
+     "count": 10,
+     "columns": 10,
+     "size": 12,
+     "lit": [
+      7,
+      8,
+      9
+     ],
+     "bracket": [
+      0,
+      9
+     ]
+    }
+   ]
+  },
+  {
+   "id": "b2",
+   "type": "rectangle",
+   "tone": "bare",
+   "content": [
+    {
+     "type": "cells",
+     "count": 10,
+     "columns": 10,
+     "size": 12,
+     "bracket": [
+      0,
+      9
+     ]
+    }
+   ]
+  },
+  {
+   "id": "b3",
+   "type": "rectangle",
+   "tone": "bare",
+   "content": [
+    {
+     "type": "cells",
+     "count": 4,
+     "columns": 4,
+     "size": 12,
+     "bracket": [
+      0,
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "id": "document",
+   "type": "group",
+   "x": 330,
+   "y": 190,
+   "label": {
+    "title": "Document",
+    "note": "session:chat-42 · the conversation, no tool output",
+    "position": "bottom"
+   },
+   "children": [
+    "p1",
+    "p2",
+    "p3"
+   ],
+   "layout": {
+    "direction": "row",
+    "gap": 36,
+    "align": "start"
+   }
+  },
+  {
+   "id": "p1",
+   "type": "rectangle",
+   "tone": "accent",
+   "width": 200,
+   "height": 70,
+   "content": [
+    {
+     "type": "lines",
+     "count": 4,
+     "lit": true
+    }
+   ]
+  },
+  {
+   "id": "p2",
+   "type": "rectangle",
+   "tone": "accent",
+   "width": 200,
+   "height": 70,
+   "content": [
+    {
+     "type": "lines",
+     "count": 4,
+     "lit": true
+    }
+   ]
+  },
+  {
+   "id": "p3",
+   "type": "rectangle",
+   "tone": "accent",
+   "width": 100,
+   "height": 70,
+   "content": [
+    {
+     "type": "lines",
+     "count": 4,
+     "lit": true
+    }
+   ]
+  },
+  {
+   "id": "retain",
+   "type": "rectangle",
+   "tone": "bare",
+   "x": 316,
+   "y": 300,
+   "width": 620,
+   "content": [
+    {
+     "type": "text",
+     "text": "Memories are extracted from the document, like any retain."
+    },
+    {
+     "type": "subtitle",
+     "text": "No close call: a session that ends and one that crashes look the same."
+    }
+   ]
+  },
+  {
+   "id": "a-append",
+   "type": "arrow",
+   "tone": "accent",
+   "start": {
+    "id": "agent"
+   },
+   "end": {
+    "id": "b1"
+   },
+   "label": {
+    "text": "append"
+   },
+   "fromSide": "right",
+   "toSide": "left",
+   "labelPosition": "above"
+  },
+  {
+   "id": "s1",
+   "type": "arrow",
+   "tone": "accent",
+   "start": {
+    "id": "b1"
+   },
+   "end": {
+    "id": "p1"
+   },
+   "fromSide": "bottom",
+   "toSide": "top",
+   "label": {
+    "text": "save · 10 turns"
+   }
+  },
+  {
+   "id": "s2",
+   "type": "arrow",
+   "tone": "accent",
+   "start": {
+    "id": "b2"
+   },
+   "end": {
+    "id": "p2"
+   },
+   "fromSide": "bottom",
+   "toSide": "top",
+   "label": {
+    "text": "save · 10 turns"
+   }
+  },
+  {
+   "id": "s3",
+   "type": "arrow",
+   "tone": "accent",
+   "start": {
+    "id": "b3"
+   },
+   "end": {
+    "id": "p3"
+   },
+   "fromSide": "bottom",
+   "toSide": "top",
+   "label": {
+    "text": "save · quiet 10 min"
+   }
+  }
+ ]
+}

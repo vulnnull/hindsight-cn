@@ -1,39 +1,20 @@
 
-# Live sessions
+# Sessions
 
-A **live session** is one conversation that your client streams into a bank while it happens: a
-coding agent's run, a support chat, an assistant's day. Hindsight keeps every turn of it, so you can
-read it back and search it; saves it into memory every few turns; and, with `thoughts` on, follows it
-and sends **thoughts** back when memory holds something that helps the agent's next step.
-
-It turns retain and reflect into a three-way conversation: the user, your agent, and Hindsight
-following along.
+A **session** is one conversation that your client streams into a bank while it happens: a coding
+agent's run, a support chat, an assistant's day. Hindsight keeps every turn of it (messages, tool
+calls and tool outputs), so you can read it back and search it with no LLM; saves it into memory in
+batches; and, with `thoughts` on, follows it and sends **thoughts** back when memory holds something
+that helps the agent's next step. For how and why it works this way, see [Sessions](../sessions.md).
 
 > **📝 Note**
 >
 Sessions are on by default. With `HINDSIGHT_API_ENABLE_SESSIONS=false` every endpoint on this page answers
-404.
-**Figure: Session Lifecycle.** An animated diagram on the docs site; its narration, step by step:
-
-- **Append & notes**
-  1. The agent sends its new messages (user, assistant, tool calls and results), each with its own id. The first append creates the session.
-  2. Hindsight keeps one row per session: the request, the turns not saved yet, the notes. A message id it already has is skipped, so a retried append stores nothing twice. Tool output is never stored.
-  3. The reply comes back right away: the notes the agent has not acknowledged yet, and whether a check is still running. The agent never waits.
-  4. Anyone can read the session: its counts, the request and files the checks read, and every note with the agent's verdict. The control plane's Sessions view shows it.
-- **Watch check**
-  1. With watch on, some moments are worth a look: a new request, or a batch of the agent's work.
-  2. The append queues a check and returns at once. The check waits until the session is quiet (1 s, or 3 s at most), so a plan and the command after it are one check.
-  3. A check is one reflect over observations, with search queries and permission to abstain. A decision model settles most moments with no LLM call.
-  4. Memory holds a decision this edit goes against.
-  5. A decision model judges whether the note is worth interrupting for; if so it is stored on the session. Most checks end silent and are only counted. At most three notes per request, never the same memory twice.
-  6. The agent gets the note in the reply to its next append, and hands it over.
-  7. Then it sends ack = the note's seq (its position among the session's notes), so the note is not sent again.
-- **Save**
-  1. The agent says its turn is over.
-  2. With retain: turns (the default), every 10 turn ends (HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS) queue a save.
-  3. The save appends the new turns to the session's document. Tool output and file lists are left out. Memories are extracted as from any retained document.
-  4. An append that leaves turns unsaved queues a save too, one per session. Not due yet, it waits until the session has been quiet for 10 minutes; an append that makes it due moves it to now.
-  5. There is no close: a session that finished and one that crashed end the same way. With document off, nothing is saved.
+404 and the session MCP tools are hidden.
+<ThemedImage
+  alt="An agent appends messages to session chat-42; a retried message is stored once. Every 10 turn ends, and when the session goes quiet for 10 minutes, the new turns are appended to the document session:chat-42, without tool output, where memories are extracted like any retain."
+  sources={{ light: useBaseUrl("/img/blog/sessions-flow.svg"), dark: useBaseUrl("/img/blog/sessions-flow-dark.svg") }}
+/>
 
 {/* Import raw source files */}
 
@@ -45,18 +26,20 @@ Make sure you've completed the [Quick Start](./quickstart.md) to install the cli
 Your client does one thing: after something happens, it sends the new messages.
 
 - **Append.** `POST /v1/default/banks/{bank_id}/sessions/{session_id}` with the messages since
-  your last append. The first append creates the session. Each message is stored as a **turn**,
-  numbered by `seq` (1, 2, 3, ...) in the session, tool outputs included. The response comes back in
-  milliseconds and carries any thoughts waiting for you.
+  your last append. The first append that carries messages creates the session (an empty append
+  only polls). Each message is stored as a **turn**, numbered by `seq` (1, 2, 3, ...) in the session,
+  tool outputs included; `system` messages make no turn. The append returns at once, never waiting
+  for memory, and carries any thoughts waiting for you.
 - **Follow.** With `thoughts` on, each **moment** (a user's request, or a batch of the agent's work,
-  closed when the agent says something or after 5 actions) is checked against memory in the
+  closed when the agent says something, a tool call fails, or after 5 actions) is checked against memory in the
   background. Your append never waits for it. A check runs one [reflect](./reflect.md) with `abstain`
   and at most three LLM calls (one writes the search, one a follow-up search when the first found too little, one the answer): most moments end silently, and a
   thought is sent only when memory holds something the agent cannot see and has not been told already
   in this session. Sessions are independent: what the agent set aside in one never mutes a thought in
   another, even for the same request.
-- **Save.** With `document` on, every few turns (`HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS`, 10 by
-  default; and every 600 turns of a turn that keeps going), and when the session goes idle, the new
+- **Save.** With `document` on, every 10 turn ends (`HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS`; a turn
+  end is an append with `turn_end: true`), once 600 turns wait unsaved inside a turn that keeps going,
+  and when the session goes idle, the new
   turns are appended to the session's document, and memories are extracted from it like from any
   [retained](./retain.md) document. Thoughts do not need the document: they read the bank's memories.
   There is no "close": a session is idle once it has been quiet for a while (10 minutes by default),
@@ -65,6 +48,9 @@ Your client does one thing: after something happens, it sends the new messages.
   the checks read, how its moments ended, and every thought with what the agent said it did with it.
   `GET .../sessions/{session_id}/turns` reads its turns, and `GET .../sessions/search` finds turns
   across the bank's sessions by their words. The control plane's **Sessions** view shows the same.
+- **Keep.** Turns, moments and thoughts are deleted after `HINDSIGHT_API_SESSION_RETENTION_DAYS` (7 by
+  default). A turn not saved yet is never removed, but a session with `document` off saves nothing,
+  so its turns go after a week: set `0` to keep every turn.
 
 ### Safe to retry, any server
 
@@ -72,11 +58,13 @@ The protocol is plain request and response, so any server instance can take any 
 call is safe to repeat:
 
 - Each message carries **your own id**, unique in the session. An append that is retried after a lost
-  response stores nothing twice.
+  response stores nothing twice. (A turn removed by `drop_saved_turns`, beyond the last 200 ids it
+  keeps, or by retention, is stored again if resent.)
 - **Thoughts are delivered until you acknowledge them.** Send `acked_thought` = the `seq` of the last thought
   you handed to your agent; the response carries only the thoughts after it.
 - Checks and saves are queued jobs. A server that dies in the middle of one leaves it to the next
-  worker, and a save that is retried writes the same turns once.
+  worker (a check that fails is recorded, not retried), and a save that is retried writes the same
+  turns once.
 
 ## Sending messages
 
@@ -177,16 +165,17 @@ Messages are in the OpenAI chat format most agents already keep, plus your own `
 
 | Message | Fields |
 |---|---|
-| Something said | `role` (`user`, `assistant`, `system`), `content` (a string, or a list of parts whose text parts are read) |
+| Something said | `role` (`user`, `assistant`, `system`), `content` (a string, or a list of parts whose text parts are read). A `system` message makes no turn |
 | The assistant calling tools | `role: assistant`, `tool_calls`: `[{id, type: "function", function: {name, arguments}}]` (`arguments` a JSON string or object) |
 | What a tool returned | `role: tool`, `tool_call_id`, `content`, `is_error` |
+| Token usage (optional) | on an assistant message, `model_call`: `{id, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens}` |
 
 Any message can carry a `timestamp` (ISO 8601): when it was said, by your clock. Send it when you
 have it. Without it a turn is stamped when the server receives it, so a tool call sent in the same
 append as its output shows the tool as taking no time. A time later than the server's own is taken
 as the server's.
 
-Up to 500 messages per append. Two more fields of the append:
+Up to 500 messages per append, and up to 100,000 characters of text per message. Two more fields of the append:
 
 - `state`: a snapshot of the work, said by no one: `{"files": [{"path", "added", "removed"}]}`, the
   files a coding agent changed so far with lines added and removed (as `git diff --numstat` prints
@@ -196,8 +185,10 @@ Up to 500 messages per append. Two more fields of the append:
 - `turn_end: true`: the assistant finished its turn. Sent again with nothing new in between, it is
   the same turn end.
 
-Hindsight recognizes tools by what their names say, whichever agent named them: an edit (`Edit`,
-`apply_patch`, `write_file`, `patch`), a command (`Bash`, `shell`, `terminal`), or anything else.
+Hindsight never classifies a tool by its name: every client names its tools as it likes, and a
+command that starts like a read can still write. The saved document writes each call as the tool's
+name and its main target, the first of `file_path`, `path`, `notebook_path`, `command`, `cmd`,
+`pattern`, `query`, `url`, `name` or `id` it finds in the arguments.
 
 ### Session options
 
@@ -288,7 +279,8 @@ at the end of a turn can poll a little longer.
 The rules for thoughts: Hindsight waits for the session to settle before checking (a plan and the
 command right after it are one moment), never sends a thought built only from memories an earlier
 thought of the session used, nor one resting on a memory built only from the session's own saved turns
-(the agent already has those), and judges the same moment once.
+(the agent already has those), and judges the same moment once. [Sessions](../sessions.md#what-gets-through)
+lists every rule.
 
 Ask your agent to tell the user about every thought, in its reply, with one line naming it by its
 `number`: `**Thanks to Hindsight thought #12**, <what changed>` for a thought it used, and
@@ -360,7 +352,9 @@ if _, _, err := client.SessionsAPI.AppendSession(ctx, "my-bank", sessionID).
 What is saved into the document: what the user and the assistant said, and one short line per tool
 call (the tool and its main target, such as `Edit pay/rounding.py`). Tool output and `state`
 snapshots stay out of the document (the turns keep tool output). Each save appends the turns after
-the last saved one, so its memories are extracted from the new turns only.
+the last saved one, as JSON lines, so its memories are extracted from the new turns only; one save
+writes at most 2000 turns and queues the next. The saved document is dated by the conversation's own
+timestamps and gets the session's `metadata` plus its `session_id`.
 
 ## Reading a session
 
@@ -445,6 +439,8 @@ saves are retained) and the counts of the list (`message_count`, `checked_count`
   the thought it repeated (`repeat_of`).
 - `turns_since_save` and `save_every_turns`: how many ended turns are waiting, and how many make a
   save (with `document` on).
+- `turn_open`, `acked_thought` (the `seq` of the last thought your client delivered), `checking`,
+  `created_at`, `last_event_at` and the session's `metadata`.
 
 ### Turns and why a thought came
 
@@ -456,11 +452,12 @@ turn has its `seq`, your message `id`, when the server got it (`at`) and its `co
 | `role` | Also has |
 |---|---|
 | `user` | — |
-| `assistant` | `tool_calls`: `[{id, type, function: {name, arguments}}]` |
+| `assistant` | `tool_calls`: `[{id, type, function: {name, arguments}}]`, and `model_call` when you sent it |
 | `tool` | `tool_call_id`, `is_error`; `content` is the tool's output |
 
 A moment and a thought carry the `turn_seq` of the turn that made the moment: read the turns around
-it to see what was happening. Turns a save deleted (`drop_saved_turns`) are not there.
+it to see what was happening. Turns a save deleted (`drop_saved_turns`) or retention removed are not
+there.
 
 ### Python
 
@@ -570,9 +567,10 @@ for _, thought := range detail.Thoughts {
 first: BM25 on the server's [text-search backend](../configuration.md), the same index code as
 memory recall. Text only, no embeddings. Filters: `session_ids` (repeat it), `start_date` and `end_date` (the
 turn's time), `role` (`user` or `assistant`). Each hit has its `session_id`, `seq`, `role`, `at`, a
-`snippet` (the words around the match) and a `score` (higher is better, within one search); `more`
-says more turns matched than `limit` (default 25, at most 100). Tool outputs are searched too,
-unless the session has `index_tool_output` off.
+`snippet` (the words around the match) and a `score` (higher is better, comparable within one search
+only); `more` says more turns matched than `limit` (default 25, at most 100). Tool outputs are searched
+too, unless the session has `index_tool_output` off. A long turn is indexed by its first and last
+4 KB, and on the default Postgres backend the newest 2000 matching turns are the ones ranked.
 
 ### Python
 
@@ -670,6 +668,12 @@ fmt.Println(updated.Settings.GetDocument(), updated.Settings.GetThoughts(), upda
 
 ## Listing and deleting
 
+`GET .../sessions` lists the bank's sessions, most recently active first, with their counts and the
+bank's totals: `limit` (default 50, at most 500), `offset`, `start_date` and `end_date` (when the
+session was last active), and `q`, a case-insensitive match on the session id, where a thought number
+(`#123` or `123`) finds the session that got that thought. `DELETE .../sessions/{session_id}` deletes
+the session, its turns and its thoughts; the document it saved into memory stays.
+
 ### Python
 
 ```python
@@ -750,6 +754,8 @@ whole bank, so the thoughts could carry memories outside the caller's tags.
 
 | Variable | What it does | Default |
 |---|---|---|
+| `HINDSIGHT_API_ENABLE_SESSIONS` | The sessions endpoints and MCP tools | `true` |
+| `HINDSIGHT_API_SESSION_RETENTION_DAYS` | Days turns, moments and thoughts are kept; `0` keeps them forever. Unsaved turns of a session with `document` on are never removed | `7` |
 | `HINDSIGHT_API_SESSION_CHECK_QUIET_MS` | A moment is checked once the session has been quiet this long | `1000` |
 | `HINDSIGHT_API_SESSION_CHECK_MAX_WAIT_MS` | ...or at the latest this long after the moment appeared | `3000` |
 | `HINDSIGHT_API_SESSION_IDLE_MS` | A session quiet this long is idle: its turns not saved yet are saved | `600000` |
@@ -765,6 +771,8 @@ The checks use reflect's [decision model](../configuration.md#decision-model) wh
 the memories that do not bear on the moment before the answer is written. Without one, the first LLM
 call names the first search itself.
 
-The coding-agents plugin streams every Claude Code and Codex session into a live session (see
-[Coding Agents](../../sdks/integrations/coding-agents.md)). Agents can also read sessions through the
-[MCP server](../mcp-server.md): `list_sessions`, `search_sessions` and `get_session`.
+The [coding-agents plugin](../../sdks/integrations/coding-agents.md) (0.10.1 and later) streams every
+harness's sessions through this API, and [Hermes](../../sdks/integrations/hermes.md) (2.1.0 and later) its
+conversations; both have it on by default and thoughts off. Agents can also read sessions through the
+[MCP server](../mcp-server.md): `list_sessions` (up to 50), `search_sessions` (up to 25 hits) and
+`get_session` (up to 60 turns or 32,768 characters per call), all read-only.

@@ -1,0 +1,126 @@
+{
+ "title": "Raw log vs session search vs learning on AMB",
+ "elements": [
+  {
+   "id": "amb",
+   "type": "group",
+   "x": 0,
+   "y": 0,
+   "label": {
+    "title": "Raw log, Hindsight session search, Hindsight learning",
+    "note": "same Hermes agent, Claude Haiku 5.5"
+   },
+   "children": [
+    "d",
+    "cl",
+    "t"
+   ],
+   "layout": {
+    "direction": "row",
+    "gap": 24,
+    "align": "start"
+   }
+  },
+  {
+   "id": "d",
+   "type": "rectangle",
+   "tone": "bare",
+   "width": 300,
+   "content": [
+    {
+     "type": "title",
+     "text": "Interactive"
+    },
+    {
+     "type": "subtitle",
+     "text": "DolphinBench · recall a user's facts"
+    },
+    {
+     "type": "chart",
+     "kind": "hbar",
+     "unit": "%",
+     "labels": [
+      "Raw log",
+      "Hindsight session search",
+      "Hindsight learning"
+     ],
+     "values": [
+      70.3,
+      71.5,
+      71.3
+     ],
+     "lit": [
+      "Hindsight session search"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "t",
+   "type": "rectangle",
+   "tone": "bare",
+   "width": 300,
+   "content": [
+    {
+     "type": "title",
+     "text": "Background"
+    },
+    {
+     "type": "subtitle",
+     "text": "TriageBench · a help desk, 500 tickets"
+    },
+    {
+     "type": "chart",
+     "kind": "hbar",
+     "unit": "%",
+     "labels": [
+      "Raw log",
+      "Hindsight session search",
+      "Hindsight learning"
+     ],
+     "values": [
+      92.0,
+      94.2,
+      91.8
+     ],
+     "lit": [
+      "Hindsight session search"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cl",
+   "type": "rectangle",
+   "tone": "bare",
+   "width": 300,
+   "content": [
+    {
+     "type": "title",
+     "text": "Deep work"
+    },
+    {
+     "type": "subtitle",
+     "text": "CL Bench · learn from graded attempts"
+    },
+    {
+     "type": "chart",
+     "kind": "hbar",
+     "labels": [
+      "Raw log",
+      "Hindsight session search",
+      "Hindsight learning"
+     ],
+     "values": [
+      0.333,
+      0.364,
+      0.515
+     ],
+     "lit": [
+      "Hindsight learning"
+     ]
+    }
+   ]
+  }
+ ]
+}
