@@ -669,6 +669,8 @@ class _InFlight:
     #: whether the store skipped it as replaced meanwhile.
     staged: int = 0
     replaced: bool = False
+    #: Its extension asked not to keep the upload once the passages are in (``IngestOutput.keep_original``).
+    drop_original: bool = False
 
 
 @dataclass
@@ -1297,6 +1299,28 @@ class KnowledgeService:
         await self._delete_keys([k for d in rows if (k := previous.get(d.document_id)) and k != d.storage_key])
         return saved
 
+    async def _count_passages(self, bank_id: str, expected: dict[str, int]) -> dict[str, int]:
+        """How many of each document's first ``expected`` passages can be read back. Read, not taken from
+        ``passage_count``: a store may record there what the commit announced. A window at a time, as a
+        document staged in pieces is too big to hold whole."""
+        window = 256
+        found = dict.fromkeys(expected, 0)
+        batch: list[tuple[str, int, int]] = []
+        size = 0
+        for document_id, count in expected.items():
+            for first in range(0, count, window):
+                last = min(first + window, count) - 1
+                if batch and size + last - first + 1 > window:
+                    for key, passages in (await self.store.passage_ranges(bank_id, batch)).items():
+                        found[key[0]] += len(passages)
+                    batch, size = [], 0
+                batch.append((document_id, first, last))
+                size += last - first + 1
+        if batch:
+            for key, passages in (await self.store.passage_ranges(bank_id, batch)).items():
+                found[key[0]] += len(passages)
+        return found
+
     async def _delete_keys(self, keys: list[str]) -> None:
         if not keys:
             return
@@ -1576,6 +1600,43 @@ class KnowledgeService:
             if was_split:
                 derived = await self.store.derived_documents(bank_id, was_split)
                 await self._delete_trees(bank_id, [c for children in derived.values() for c in children])
+            await drop_originals([d for d in kept if d.drop_original])
+
+        async def drop_originals(docs_: list[_InFlight]) -> None:
+            """The extension asked not to keep the upload (``IngestOutput.keep_original``): now that its
+            passages are in, the document forgets its file and the file goes. Only while the document still
+            holds this version's file, as every status update, and only when every passage is there: two
+            copies of one task running at once can leave a short document (see ``set_statuses``), and its
+            original is then the only whole copy. A failure here is logged, and at worst leaves a file
+            stored: the passages are committed and the document is ready either way."""
+            if not docs_:
+                return
+            try:
+                present = await self._count_passages(
+                    bank_id, {d.work.document_id: d.staged + len(d.passages) for d in docs_}
+                )
+                whole = []
+                for d in docs_:
+                    if present[d.work.document_id] == d.staged + len(d.passages):
+                        whole.append(d)
+                    else:
+                        logger.warning(
+                            f"Knowledge ingest {bank_id}/{d.work.document_id}: original kept, passages are missing"
+                        )
+                if not whole:
+                    return
+                dropped = set(
+                    await self.store.set_statuses(
+                        bank_id,
+                        [
+                            StatusUpdate(d.work.document_id, "ready", None, d.work.storage_key, drop_file=True)
+                            for d in whole
+                        ],
+                    )
+                )
+                await self._delete_keys([d.work.storage_key for d in whole if d.work.document_id in dropped])
+            except Exception:
+                logger.warning(f"Knowledge ingest {bank_id}: could not drop originals", exc_info=True)
 
         async def commit_when_embedded(group: list[_InFlight]) -> None:
             await asyncio.gather(*{id(t): t for d in group for t in d.rounds}.values())
@@ -1809,6 +1870,7 @@ class KnowledgeService:
             await self._write_derived(bank_id, document, w.storage_key, made.files, w.strategy, caller, depth, settings)
             return None
         # A strategy that returned passages has done the splitting already.
+        doc.drop_original = not made.keep_original
         emitted = _drafts_of(made.passages or [])
         for d in emitted:
             self._check_passage_modality(d.modality, settings)

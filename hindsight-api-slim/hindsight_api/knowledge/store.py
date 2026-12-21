@@ -120,7 +120,8 @@ class StatusUpdate:
     #: the status of the newer one that replaced it meanwhile. None updates whatever is stored.
     storage_key: str | None = None
     #: Forget the document's file (its storage key becomes NULL): a file that failed for good holds nothing
-    #: to search, and kept, it would sit in storage that nothing accounts for. The caller deletes the file
+    #: to search, and kept, it would sit in storage that nothing accounts for. Also set with ``ready``, for a
+    #: document whose ingest extension keeps only its passages. The caller deletes the file
     #: of each document ``set_statuses`` returns.
     drop_file: bool = False
 

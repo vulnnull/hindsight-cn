@@ -35,6 +35,7 @@ const api = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ client: api }));
 
 const { KnowledgeDocumentsView } = await import("@/components/knowledge-documents-view");
+const { KnowledgeDocumentDialog } = await import("@/components/knowledge-document-dialog");
 const { KnowledgeBankHome } = await import("@/components/knowledge-bank-home");
 const { buildKnowledgeGraph } = await import("@/components/knowledge-constellation");
 
@@ -137,6 +138,42 @@ describe("KnowledgeDocumentsView", () => {
         expect.anything()
       )
     );
+  });
+});
+
+describe("a document whose original is not stored", () => {
+  it("has no download in the list", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue({
+      documents: [doc("kept", "ready"), { ...doc("dropped", "ready"), has_original: false }],
+      total: 2,
+    });
+    render(<KnowledgeDocumentsView bankId="docs" onOpenDocument={() => {}} onChanged={() => {}} />);
+    const row = async (name: string) => within((await screen.findByText(name)).closest("tr")!);
+    expect((await row("kept.md")).queryByLabelText("download")).not.toBeNull();
+    expect((await row("dropped.md")).queryByLabelText("download")).toBeNull();
+    expect((await row("dropped.md")).queryByLabelText("delete")).not.toBeNull();
+  });
+
+  it.each([
+    [true, ["tabGeneral", "tabOriginal", "tabPassages"]],
+    [false, ["tabGeneral", "tabPassages"]],
+  ])("shows its Original tab only when stored (has_original %s)", async (has_original, tabs) => {
+    api.getKnowledgeDocument.mockResolvedValue({
+      ...doc("a", "ready"),
+      has_original,
+      passages: [passage(0)],
+    });
+    render(
+      <KnowledgeDocumentDialog
+        bankId="docs"
+        documentId="a"
+        highlightPassage={null}
+        onClose={() => {}}
+        onDeleted={() => {}}
+      />
+    );
+    const shown = await screen.findAllByRole("tab");
+    expect(shown.map((tab) => tab.textContent)).toEqual(tabs);
   });
 });
 

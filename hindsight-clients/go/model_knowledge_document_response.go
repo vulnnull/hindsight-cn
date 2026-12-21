@@ -35,6 +35,8 @@ type KnowledgeDocumentResponse struct {
 	UpdatedAt NullableTime `json:"updated_at"`
 	// API path that streams the original file.
 	DocumentUrl string `json:"document_url"`
+	// Whether the original file is stored (``document_url`` serves it). False for a document whose ingest extension kept only its passages, and for one that failed for good.
+	HasOriginal *bool `json:"has_original,omitempty"`
 	SourceDocumentId NullableString `json:"source_document_id,omitempty"`
 }
 
@@ -58,6 +60,8 @@ func NewKnowledgeDocumentResponse(documentId string, filename NullableString, co
 	this.CreatedAt = createdAt
 	this.UpdatedAt = updatedAt
 	this.DocumentUrl = documentUrl
+	var hasOriginal bool = true
+	this.HasOriginal = &hasOriginal
 	return &this
 }
 
@@ -66,6 +70,8 @@ func NewKnowledgeDocumentResponse(documentId string, filename NullableString, co
 // but it doesn't guarantee that properties required by API are set
 func NewKnowledgeDocumentResponseWithDefaults() *KnowledgeDocumentResponse {
 	this := KnowledgeDocumentResponse{}
+	var hasOriginal bool = true
+	this.HasOriginal = &hasOriginal
 	return &this
 }
 
@@ -365,6 +371,38 @@ func (o *KnowledgeDocumentResponse) SetDocumentUrl(v string) {
 	o.DocumentUrl = v
 }
 
+// GetHasOriginal returns the HasOriginal field value if set, zero value otherwise.
+func (o *KnowledgeDocumentResponse) GetHasOriginal() bool {
+	if o == nil || IsNil(o.HasOriginal) {
+		var ret bool
+		return ret
+	}
+	return *o.HasOriginal
+}
+
+// GetHasOriginalOk returns a tuple with the HasOriginal field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *KnowledgeDocumentResponse) GetHasOriginalOk() (*bool, bool) {
+	if o == nil || IsNil(o.HasOriginal) {
+		return nil, false
+	}
+	return o.HasOriginal, true
+}
+
+// HasHasOriginal returns a boolean if a field has been set.
+func (o *KnowledgeDocumentResponse) HasHasOriginal() bool {
+	if o != nil && !IsNil(o.HasOriginal) {
+		return true
+	}
+
+	return false
+}
+
+// SetHasOriginal gets a reference to the given bool and assigns it to the HasOriginal field.
+func (o *KnowledgeDocumentResponse) SetHasOriginal(v bool) {
+	o.HasOriginal = &v
+}
+
 // GetSourceDocumentId returns the SourceDocumentId field value if set, zero value otherwise (both if not set or set to explicit null).
 func (o *KnowledgeDocumentResponse) GetSourceDocumentId() string {
 	if o == nil || IsNil(o.SourceDocumentId.Get()) {
@@ -429,6 +467,9 @@ func (o KnowledgeDocumentResponse) ToMap() (map[string]interface{}, error) {
 	toSerialize["created_at"] = o.CreatedAt.Get()
 	toSerialize["updated_at"] = o.UpdatedAt.Get()
 	toSerialize["document_url"] = o.DocumentUrl
+	if !IsNil(o.HasOriginal) {
+		toSerialize["has_original"] = o.HasOriginal
+	}
 	if o.SourceDocumentId.IsSet() {
 		toSerialize["source_document_id"] = o.SourceDocumentId.Get()
 	}

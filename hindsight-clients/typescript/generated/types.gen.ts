@@ -3709,6 +3709,12 @@ export type KnowledgeDocumentDetailResponse = {
    */
   document_url: string;
   /**
+   * Has Original
+   *
+   * Whether the original file is stored (``document_url`` serves it). False for a document whose ingest extension kept only its passages, and for one that failed for good.
+   */
+  has_original?: boolean;
+  /**
    * Source Document Id
    *
    * The document a pre-processing strategy split this one out of.
@@ -3788,6 +3794,12 @@ export type KnowledgeDocumentResponse = {
    * API path that streams the original file.
    */
   document_url: string;
+  /**
+   * Has Original
+   *
+   * Whether the original file is stored (``document_url`` serves it). False for a document whose ingest extension kept only its passages, and for one that failed for good.
+   */
+  has_original?: boolean;
   /**
    * Source Document Id
    *

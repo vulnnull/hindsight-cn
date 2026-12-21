@@ -7,11 +7,12 @@ the validator sees and what a strategy's output becomes, not retrieval quality.
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 
 from hindsight_api.config import clear_config_cache
+from hindsight_api.engine.schema import fq_table
 from hindsight_api.extensions import (
     BankListResult,
     BankListScope,
@@ -29,7 +30,17 @@ from hindsight_api.knowledge.ingest_strategy import (
     OutputFile,
     OutputPassage,
 )
-from tests.test_knowledge_banks import KB, _png, _search, _upload, fake_embedder, judge, kb  # noqa: F401  (fixtures)
+from hindsight_api.knowledge.service import get_knowledge_service
+from tests.test_knowledge_banks import (  # noqa: F401  (fixtures)
+    KB,
+    _png,
+    _search,
+    _upload,
+    fake_embedder,
+    judge,
+    kb,
+    memory_budget_mb,
+)
 
 # --- access control (operation validator) ---------------------------------------------------------
 
@@ -387,8 +398,6 @@ async def test_reflect_leaves_out_a_linked_bank_the_caller_cannot_read(
     request_context,
     install_validator,
 ):
-    from dataclasses import replace
-
     from hindsight_api.engine.reflect.tools import tool_recall
 
     secret = f"secret-{uuid.uuid4().hex[:8]}"
@@ -442,6 +451,14 @@ class LinePassages(IngestExtension):
         return IngestOutput(passages=[OutputPassage(modality="text", text=f"{prefix} {x}") for x in lines])
 
 
+class PassagesWithoutOriginal(IngestExtension):
+    """One text passage per line, and the upload is not kept: the passages are all the bank needs."""
+
+    async def ingest(self, file: IngestFile) -> IngestOutput:
+        lines = [line for line in file.data.decode().splitlines() if line.strip()]
+        return IngestOutput(passages=[OutputPassage(modality="text", text=x) for x in lines], keep_original=False)
+
+
 class DrawsViews(IngestExtension):
     """A JSON file {"view_of": name or null, "colors": [[r, g, b], ...]}: one picture per color, each marked as
     a view of ``view_of``, the way a 3D model is drawn from several corners."""
@@ -476,6 +493,7 @@ STRATEGIES = {
     },
     "other-prefix": {".log": _entry(LinePassages, prefix="OTHER")},
     "broken": {".bundle": _entry(EmitsAnUnreadableFile)},
+    "passages-only": {".model": _entry(PassagesWithoutOriginal)},
 }
 
 
@@ -566,6 +584,162 @@ async def test_a_raw_file_we_cannot_chunk_fails_its_source_with_the_reason(api_c
     await _upload(api_client, kb, [("pack.bundle", b"{}", "application/octet-stream")], opts)
     doc = (await api_client.get(f"{KB}/{kb}/documents/pack")).json()
     assert doc["status"] == "failed" and "unsupported file type" in doc["error"]
+
+
+async def test_an_extension_can_keep_its_passages_and_not_the_original(api_client, memory, kb, strategies, monkeypatch):  # noqa: F811
+    deleted: list[str] = []
+    real_delete = memory._file_storage.delete
+
+    async def delete(key: str) -> None:
+        deleted.append(key)
+        await real_delete(key)
+
+    monkeypatch.setattr(memory._file_storage, "delete", delete)
+    model = b"a red chair\na wooden table\n"
+    # A slash in the id, as a document named after where its original lives.
+    doc_id = "s3://assets/props/chair.model"
+    opts = [{"document_id": doc_id, "strategy": "passages-only"}]
+    await _upload(api_client, kb, [("chair.model", model, "application/octet-stream")], opts)
+
+    # Ready and searchable from its passages; the upload itself is gone from storage.
+    detail = (await api_client.get(f"{KB}/{kb}/documents/{doc_id}")).json()
+    assert detail["status"] == "ready", detail
+    assert _passages(detail) == ["a red chair", "a wooden table"]
+    assert detail["has_original"] is False
+    assert (await api_client.get(f"{KB}/{kb}/documents/{doc_id}/file")).status_code == 404
+    assert len(deleted) == 1
+    with pytest.raises(FileNotFoundError):
+        await memory._file_storage.retrieve(deleted[0])
+    assert [r["document_id"] for r in await _search(api_client, kb, query="chair")] == [doc_id]
+
+    # The same file again is recognised as unchanged, though its original is not there to compare.
+    again = await _upload(api_client, kb, [("chair.model", model, "application/octet-stream")], opts)
+    assert again.json()["unchanged_document_ids"] == [doc_id], again.text
+
+    # A changed file is ingested again, and its upload dropped the same way.
+    await _upload(api_client, kb, [("chair.model", b"a blue chair\n", "application/octet-stream")], opts)
+    detail = (await api_client.get(f"{KB}/{kb}/documents/{doc_id}")).json()
+    assert _passages(detail) == ["a blue chair"] and detail["has_original"] is False
+    assert len(deleted) == 2
+
+
+@pytest.fixture
+def after_commit(memory, monkeypatch):
+    """Runs something between the commit of a document's passages and the drop of its original."""
+    store = get_knowledge_service(memory).store
+    real = store.replace_passages
+
+    def configure(change_items=lambda items: items, then=None) -> None:
+        async def commit(bank_id, items):
+            done = await real(bank_id, change_items(items))
+            if then:
+                await then(store, bank_id, items)
+            return done
+
+        monkeypatch.setattr(store, "replace_passages", commit)
+
+    return configure
+
+
+async def _ingest_model(api_client, memory, kb, text: bytes = b"a red chair\na wooden table\n"):  # noqa: F811
+    opts = [{"document_id": "m", "strategy": "passages-only"}]
+    await _upload(api_client, kb, [("chair.model", text, "application/octet-stream")], opts)
+    return (await get_knowledge_service(memory).store.get_documents(kb, ["m"]))["m"]
+
+
+async def test_the_original_stays_when_the_committed_document_is_short(  # noqa: F811
+    api_client, memory, kb, strategies, after_commit
+):
+    # Two copies of one task running at once can lose staged pieces: the original is then the only whole copy.
+    after_commit(change_items=lambda items: [replace(i, passages=i.passages[:-1]) for i in items])
+    doc = await _ingest_model(api_client, memory, kb)
+    assert doc.status == "ready" and doc.passage_count == 1
+    assert doc.storage_key and await memory._file_storage.retrieve(doc.storage_key)
+
+
+async def test_the_original_stays_when_staged_pieces_were_lost_but_the_count_says_otherwise(  # noqa: F811
+    api_client, memory, kb, strategies, after_commit
+):
+    # A store may record the count the commit announced, so the passages themselves are what is checked.
+    async def lose_one(store, bank_id, items):
+        async with (await store._pool()).acquire() as conn:
+            await conn.execute(f"DELETE FROM {fq_table('kb_passages')} WHERE bank_id = $1 AND idx = 0", bank_id)
+
+    after_commit(then=lose_one)
+    doc = await _ingest_model(api_client, memory, kb)
+    assert doc.status == "ready" and doc.passage_count == 2
+    assert await memory._file_storage.retrieve(doc.storage_key)
+
+
+async def test_a_newer_upload_is_not_dropped_for_the_version_before_it(  # noqa: F811
+    api_client, memory, kb, strategies, after_commit
+):
+    newer = "kb/files/newer/chair.model"
+    await memory._file_storage.store(b"newer", newer)
+
+    async def upload_lands(store, bank_id, items):
+        async with (await store._pool()).acquire() as conn:
+            await conn.execute(
+                f"UPDATE {fq_table('kb_documents')} SET storage_key = $1, status = 'pending' "
+                "WHERE bank_id = $2 AND document_id = 'm'",
+                newer,
+                bank_id,
+            )
+
+    after_commit(then=upload_lands)
+    doc = await _ingest_model(api_client, memory, kb)
+    assert (doc.storage_key, doc.status) == (newer, "pending")
+    assert await memory._file_storage.retrieve(newer) == b"newer"
+
+
+async def test_a_document_is_ready_when_its_original_cannot_be_dropped(  # noqa: F811
+    api_client, memory, kb, strategies, monkeypatch
+):
+    store = get_knowledge_service(memory).store
+    real = store.set_statuses
+
+    async def set_statuses(bank_id, updates):
+        if any(u.drop_file for u in updates):
+            raise RuntimeError("database away")
+        return await real(bank_id, updates)
+
+    monkeypatch.setattr(store, "set_statuses", set_statuses)
+    doc = await _ingest_model(api_client, memory, kb)
+    assert doc.status == "ready" and doc.passage_count == 2
+    assert await memory._file_storage.retrieve(doc.storage_key)
+
+
+async def test_a_document_ingested_in_staged_pieces_drops_its_original(  # noqa: F811
+    api_client, memory, kb, strategies, monkeypatch, memory_budget_mb
+):
+    memory_budget_mb(1)
+    store = get_knowledge_service(memory).store
+    pieces: list[int] = []
+    real = store.stage_passages
+
+    async def spy(bank_id, items):
+        pieces.extend(len(i.passages) for i in items)
+        return await real(bank_id, items)
+
+    monkeypatch.setattr(store, "stage_passages", spy)
+    lines = "\n".join(f"part {n} " + "word " * 400 for n in range(1000))  # ~2 MB
+    doc = await _ingest_model(api_client, memory, kb, lines.encode())
+    assert pieces and doc.status == "ready" and doc.passage_count == 1000 > sum(pieces)
+    assert doc.storage_key is None
+
+
+async def test_an_extension_keeps_the_original_unless_it_says_otherwise(api_client, kb, strategies):  # noqa: F811
+    opts = [{"document_id": "log", "strategy": "assets"}]
+    await _upload(api_client, kb, [("app.log", b"boot ok\n", "text/x-log")], opts)
+    detail = (await api_client.get(f"{KB}/{kb}/documents/log")).json()
+    assert detail["status"] == "ready" and detail["has_original"] is True
+    assert (await api_client.get(f"{KB}/{kb}/documents/log/file")).content == b"boot ok\n"
+
+
+def test_only_passages_can_leave_the_original_behind():
+    IngestOutput(passages=[], keep_original=False)
+    with pytest.raises(ValueError, match="keep_original=False applies to passages"):
+        IngestOutput(files=[], keep_original=False)
 
 
 def test_strategies_are_parsed_and_matched_by_extension_or_content_type():

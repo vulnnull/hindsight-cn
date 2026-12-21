@@ -385,15 +385,22 @@ export function KnowledgeDocumentDialog({
           ) : (
             <Tabs defaultValue="passages" className="flex-1 flex flex-col overflow-hidden">
               <div className="flex items-center justify-between gap-2">
-                <TabsList className="grid grid-cols-3 w-full max-w-md">
+                <TabsList
+                  className={cn(
+                    "grid w-full max-w-md",
+                    doc.has_original === false ? "grid-cols-2" : "grid-cols-3"
+                  )}
+                >
                   <TabsTrigger value="general" className="flex items-center gap-1.5">
                     <FEATURE_ICONS.general className="w-3.5 h-3.5" />
                     {t("tabGeneral")}
                   </TabsTrigger>
-                  <TabsTrigger value="original" className="flex items-center gap-1.5">
-                    <Eye className="w-3.5 h-3.5" />
-                    {t("tabOriginal")}
-                  </TabsTrigger>
+                  {doc.has_original !== false && (
+                    <TabsTrigger value="original" className="flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5" />
+                      {t("tabOriginal")}
+                    </TabsTrigger>
+                  )}
                   <TabsTrigger value="passages" className="flex items-center gap-1.5">
                     <FEATURE_ICONS.chunks className="w-3.5 h-3.5" />
                     {t("tabPassages", { count: doc.passage_count })}
@@ -411,16 +418,20 @@ export function KnowledgeDocumentDialog({
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem asChild>
-                      <a
-                        href={proxiedMediaUrl(doc.document_url)}
-                        download={doc.filename ?? undefined}
-                      >
-                        <Download className="h-4 w-4 mr-2" />
-                        {t("download")}
-                      </a>
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
+                    {doc.has_original !== false && (
+                      <>
+                        <DropdownMenuItem asChild>
+                          <a
+                            href={proxiedMediaUrl(doc.document_url)}
+                            download={doc.filename ?? undefined}
+                          >
+                            <Download className="h-4 w-4 mr-2" />
+                            {t("download")}
+                          </a>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                      </>
+                    )}
                     <DropdownMenuItem
                       onClick={() => setConfirmDelete(true)}
                       className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400 focus:bg-red-500/10"
@@ -487,9 +498,11 @@ export function KnowledgeDocumentDialog({
                     </div>
                   </div>
                 </TabsContent>
-                <TabsContent value="original" className="mt-0">
-                  <OriginalPreview doc={doc} />
-                </TabsContent>
+                {doc.has_original !== false && (
+                  <TabsContent value="original" className="mt-0">
+                    <OriginalPreview doc={doc} />
+                  </TabsContent>
+                )}
                 <TabsContent value="passages" className="mt-0">
                   {doc.status === "failed" ? (
                     <Alert variant="destructive">

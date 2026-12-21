@@ -536,15 +536,17 @@ export function KnowledgeDocumentsView({
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-0.5">
-                          <a
-                            href={proxiedMediaUrl(doc.document_url)}
-                            download={doc.filename ?? undefined}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                            title={t("download")}
-                            aria-label={t("download")}
-                          >
-                            <Download className="h-4 w-4" />
-                          </a>
+                          {doc.has_original !== false && (
+                            <a
+                              href={proxiedMediaUrl(doc.document_url)}
+                              download={doc.filename ?? undefined}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                              title={t("download")}
+                              aria-label={t("download")}
+                            >
+                              <Download className="h-4 w-4" />
+                            </a>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"

@@ -18494,6 +18494,12 @@
             "title": "Document Url",
             "description": "API path that streams the original file."
           },
+          "has_original": {
+            "type": "boolean",
+            "title": "Has Original",
+            "description": "Whether the original file is stored (``document_url`` serves it). False for a document whose ingest extension kept only its passages, and for one that failed for good.",
+            "default": true
+          },
           "source_document_id": {
             "anyOf": [
               {
@@ -18649,6 +18655,12 @@
             "type": "string",
             "title": "Document Url",
             "description": "API path that streams the original file."
+          },
+          "has_original": {
+            "type": "boolean",
+            "title": "Has Original",
+            "description": "Whether the original file is stored (``document_url`` serves it). False for a document whose ingest extension kept only its passages, and for one that failed for good.",
+            "default": true
           },
           "source_document_id": {
             "anyOf": [
