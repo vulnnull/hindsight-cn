@@ -29,8 +29,47 @@ def _pg_schema_prefix() -> str:
     return f'"{schema}".' if schema else ""
 
 
+def _ensure_staged_tables(schema: str) -> None:
+    """Create the staged-passage tables where k7b1c2d3e4f5 ran before it made them.
+
+    They were added to k7b1c2d3e4f5 (#6525) after that revision had already shipped, so a schema
+    upgraded past it in between has the other knowledge-bank tables but not these two, and the
+    ALTER below would fail on it. Same DDL as k7b1c2d3e4f5; a no-op where they exist.
+    """
+    op.execute(f"""
+        CREATE TABLE IF NOT EXISTS {schema}kb_staged_passages (
+            bank_id TEXT NOT NULL,
+            document_id TEXT NOT NULL,
+            idx INT NOT NULL,
+            modality TEXT NOT NULL,
+            text TEXT,
+            page INT,
+            start_ms INT,
+            end_ms INT,
+            media_key TEXT,
+            embedding vector NOT NULL,
+            PRIMARY KEY (bank_id, document_id, idx),
+            FOREIGN KEY (bank_id, document_id) REFERENCES {schema}kb_documents(bank_id, document_id) ON DELETE CASCADE
+        )
+    """)
+    op.execute(f"""
+        CREATE TABLE IF NOT EXISTS {schema}kb_staged_passage_vectors (
+            bank_id TEXT NOT NULL,
+            document_id TEXT NOT NULL,
+            idx INT NOT NULL,
+            role TEXT NOT NULL,
+            n INT NOT NULL,
+            embedding vector NOT NULL,
+            PRIMARY KEY (bank_id, document_id, idx, role, n),
+            FOREIGN KEY (bank_id, document_id, idx)
+                REFERENCES {schema}kb_staged_passages(bank_id, document_id, idx) ON DELETE CASCADE
+        )
+    """)
+
+
 def _pg_upgrade() -> None:
     schema = _pg_schema_prefix()
+    _ensure_staged_tables(schema)
     for table in ("kb_passages", "kb_staged_passages"):
         op.execute(f"ALTER TABLE {schema}{table} ADD COLUMN IF NOT EXISTS view_of TEXT")
 
