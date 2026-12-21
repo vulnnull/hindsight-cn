@@ -369,6 +369,11 @@ whole bank, so the thoughts could carry memories outside the caller's tags.
 | `HINDSIGHT_API_SESSION_IDLE_MS` | A session quiet this long is idle: its turns not saved yet are saved | `600000` |
 | `HINDSIGHT_API_SESSION_SAVE_EVERY_TURNS` | With `document` on, the conversation is saved once this many turns have ended since the last save | `10` |
 | `HINDSIGHT_API_SESSION_DOCUMENT`, `_THOUGHTS`, `_DROP_SAVED_TURNS`, `_INDEX_TOOL_OUTPUT` | A new session's flags when its first append does not set them; per bank as `session_document`, ... | `true`, `false`, `false`, `true` |
+| `HINDSIGHT_API_SESSION_RETENTION_DAYS` | How many days the sessions' turns, moments and thoughts are kept; `0` keeps them forever. A turn not saved into the session's document yet is never removed, and the session itself stays, with its counts. Per bank as `session_retention_days` | `7` |
+
+A bank's own values, the four flags and its retention, are set in the bank config
+(`PATCH /v1/default/banks/{bank_id}/config`), or in the Control Plane under **Bank Configuration →
+Sessions**, where **Keep turns for (days)** is the retention.
 
 The checks use reflect's [decision model](../configuration#decision-model) when one is set: it drops
 the memories that do not bear on the moment before the answer is written. Without one, the first LLM

@@ -224,6 +224,10 @@ class ReflectContext:
     request_context: "RequestContext"
     budget: "Budget | None" = None
     context: str | None = None
+    #: What the reflect is for: ``"reflect"`` for a caller's reflect, ``"session_check"`` for the
+    #: check a session runs on its own (an internal context, so a validator that skips internal work
+    #: can still tell it apart and gate or meter it as its own operation).
+    operation: str = "reflect"
 
 
 # =============================================================================
@@ -361,6 +365,8 @@ class ReflectResultContext:
     result: "ReflectResult | None" = None
     success: bool = True
     error: str | None = None
+    #: As ``ReflectContext.operation``.
+    operation: str = "reflect"
 
 
 # =============================================================================
@@ -804,6 +810,39 @@ class MemoryUpdateResult:
 # Knowledge banks (banks of files, searched by meaning and exact text) have hooks of their own:
 # none of the memory-bank hooks above runs for them, so a validator written for memory banks
 # never applies to a knowledge bank by accident. Each hook below allows everything by default.
+
+
+@dataclass
+class SessionTurnsAppended:
+    """Fired after an append to a session commits turns to the turn store.
+
+    ``tokens`` counts what the turns keep (each turn's text and its tool calls' names and
+    arguments), so an extension can meter the stored conversation the way it meters any other
+    stored content. A retried append that brings no new turn does not fire. ``from_seq`` and
+    ``to_seq`` are the new turns' range in the session.
+    """
+
+    bank_id: str
+    session_id: str
+    request_context: "RequestContext"
+    turns: int
+    tokens: int
+    from_seq: int
+    to_seq: int
+
+
+@dataclass
+class SessionSearchResult:
+    """Fired after a search over a bank's session turns returns (``search_sessions``).
+
+    The read gate (``validate_bank_read`` with ``SEARCH_SESSIONS``) runs before the search; this
+    fires after, with how many hits came back, so an extension can meter searches that ran.
+    """
+
+    bank_id: str
+    query: str
+    request_context: "RequestContext"
+    result_count: int
 
 
 class KnowledgeBankReadOperation(StrEnum):
@@ -1625,6 +1664,16 @@ class OperationValidatorExtension(Extension, ABC):
     async def filter_knowledge_bank_list(self, ctx: KnowledgeBankListContext) -> BankListResult:
         """Filter the knowledge bank list; runs only when knowledge_bank_list_scope returns None."""
         return BankListResult(banks=ctx.banks)
+
+    async def on_session_turns_appended(self, result: SessionTurnsAppended) -> None:
+        """Called after an append commits new turns to a session, with what they weigh in tokens.
+        Default: do nothing."""
+        return None
+
+    async def on_session_search_complete(self, result: SessionSearchResult) -> None:
+        """Called after a search over a bank's session turns returns, with its hit count.
+        Default: do nothing."""
+        return None
 
     async def on_knowledge_bank_search_complete(self, result: KnowledgeBankSearchResult) -> None:
         """Called after a knowledge-bank search returns, with what its results weigh.

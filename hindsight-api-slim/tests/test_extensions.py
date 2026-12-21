@@ -627,6 +627,25 @@ class TestOperationHooksParameters:
         assert pre_ctx.budget == Budget.MID
         assert pre_ctx.context == "additional context"
         assert pre_ctx.request_context == ctx
+        assert pre_ctx.operation == "reflect"
+
+    @pytest.mark.asyncio
+    async def test_reflect_hooks_see_the_operation_a_caller_names(self, memory_with_tracking_validator):
+        """An internal caller (a session's check) names its operation for the validator: both hooks
+        see it, so a deployment can gate and meter it apart from a caller's reflect."""
+        memory, validator = memory_with_tracking_validator
+        bank_id = "test-reflect-operation"
+        ctx = RequestContext(api_key="test-key")
+        await memory.retain_batch_async(
+            bank_id=bank_id, contents=[{"content": "Alice is a software engineer."}], request_context=ctx
+        )
+
+        await memory.reflect_async(
+            bank_id=bank_id, query="What does Alice do?", request_context=ctx, _validator_operation="session_check"
+        )
+
+        assert [c.operation for c in validator.pre_reflect_calls] == ["session_check"]
+        assert [r.operation for r in validator.post_reflect_calls] == ["session_check"]
 
     @pytest.mark.asyncio
     async def test_reflect_post_hook_receives_all_parameters_and_result(self, memory_with_tracking_validator):

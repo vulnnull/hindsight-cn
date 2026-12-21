@@ -9498,6 +9498,10 @@ components:
         session_index_tool_output:
           nullable: true
           type: boolean
+        session_retention_days:
+          minimum: 0.0
+          nullable: true
+          type: integer
         store_document_text:
           nullable: true
           type: boolean

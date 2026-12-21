@@ -971,6 +971,12 @@ export type BankTemplateConfig = {
    */
   session_index_tool_output?: boolean | null;
   /**
+   * Session Retention Days
+   *
+   * Days the bank's session turns and moments are kept (0 = forever)
+   */
+  session_retention_days?: number | null;
+  /**
    * Store Document Text
    *
    * Persist raw source text (documents.original_text / chunks.chunk_text). Set false to keep only derived facts.

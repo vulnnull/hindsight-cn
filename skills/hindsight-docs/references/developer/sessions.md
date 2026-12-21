@@ -152,6 +152,10 @@ the session goes quiet, and its last turns are saved either way.
 
 ## The log: every turn kept, and searchable
 
+Turns are kept for 7 days by default (`HINDSIGHT_API_SESSION_RETENTION_DAYS`, or a bank's own
+`session_retention_days`, which the Control Plane sets as **Keep turns for (days)**; `0` keeps them
+forever). A turn not saved into the document yet is never removed.
+
 The turns live in a **turn store** of their own, behind a small interface (append, read a range,
 search, delete up to a turn, delete a session), so another engine can hold them. The default is one
 Postgres table, `session_turns`, one row per message:

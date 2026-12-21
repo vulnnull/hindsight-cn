@@ -685,7 +685,9 @@
     "sessionDropSavedTurnsLabel": "Supprimer les tours une fois enregistrés",
     "sessionDropSavedTurnsDescription": "Les tours sont supprimés de la session une fois dans le document, pour ne pas être conservés deux fois.",
     "sessionIndexToolOutputLabel": "Rechercher dans les sorties d'outils",
-    "sessionIndexToolOutputDescription": "Les sorties d'outils sont trouvables par la recherche de sessions. Désactivé : elles sont conservées, mais la recherche les ignore."
+    "sessionIndexToolOutputDescription": "Les sorties d'outils sont trouvables par la recherche de sessions. Désactivé : elles sont conservées, mais la recherche les ignore.",
+    "sessionRetentionDaysLabel": "Conserver les tours (jours)",
+    "sessionRetentionDaysDescription": "Durée de conservation des tours, vérifications et pensées des sessions. 0 les conserve indéfiniment. Un tour pas encore enregistré en mémoire n'est jamais supprimé. Vide : la valeur par défaut du serveur."
   },
   "bankOperations": {
     "title": "Opérations en arrière-plan",

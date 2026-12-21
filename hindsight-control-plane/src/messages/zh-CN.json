@@ -685,7 +685,9 @@
     "sessionDropSavedTurnsLabel": "保存后删除轮次",
     "sessionDropSavedTurnsDescription": "轮次写入文档后即从会话中删除，不会重复保存。",
     "sessionIndexToolOutputLabel": "搜索工具输出",
-    "sessionIndexToolOutputDescription": "工具输出可以通过会话搜索找到。关闭时：仍会保存，但搜索会跳过。"
+    "sessionIndexToolOutputDescription": "工具输出可以通过会话搜索找到。关闭时：仍会保存，但搜索会跳过。",
+    "sessionRetentionDaysLabel": "轮次保留天数",
+    "sessionRetentionDaysDescription": "会话轮次、检查和想法的保留时长。0 表示永久保留。尚未保存到记忆中的轮次不会被删除。留空则使用服务器默认值。"
   },
   "bankOperations": {
     "title": "后台操作",

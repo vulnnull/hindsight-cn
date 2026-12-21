@@ -685,7 +685,9 @@
     "sessionDropSavedTurnsLabel": "Apagar turnos depois de salvos",
     "sessionDropSavedTurnsDescription": "Os turnos são apagados da sessão quando já estão no documento, para não ficarem duplicados.",
     "sessionIndexToolOutputLabel": "Pesquisar na saída das ferramentas",
-    "sessionIndexToolOutputDescription": "A saída das ferramentas aparece na pesquisa de sessões. Desativado: ela continua guardada, mas a pesquisa a ignora."
+    "sessionIndexToolOutputDescription": "A saída das ferramentas aparece na pesquisa de sessões. Desativado: ela continua guardada, mas a pesquisa a ignora.",
+    "sessionRetentionDaysLabel": "Manter turnos por (dias)",
+    "sessionRetentionDaysDescription": "Por quanto tempo os turnos, verificações e pensamentos das sessões são mantidos. 0 os mantém para sempre. Um turno ainda não salvo na memória nunca é removido. Vazio: o padrão do servidor."
   },
   "bankOperations": {
     "title": "Operações em Segundo Plano",

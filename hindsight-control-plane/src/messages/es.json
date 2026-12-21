@@ -685,7 +685,9 @@
     "sessionDropSavedTurnsLabel": "Borrar turnos una vez guardados",
     "sessionDropSavedTurnsDescription": "Los turnos se borran de la sesión cuando ya están en el documento, para no guardarlos dos veces.",
     "sessionIndexToolOutputLabel": "Buscar en la salida de herramientas",
-    "sessionIndexToolOutputDescription": "La salida de las herramientas aparece en la búsqueda de sesiones. Desactivado: se guarda, pero la búsqueda la omite."
+    "sessionIndexToolOutputDescription": "La salida de las herramientas aparece en la búsqueda de sesiones. Desactivado: se guarda, pero la búsqueda la omite.",
+    "sessionRetentionDaysLabel": "Conservar turnos (días)",
+    "sessionRetentionDaysDescription": "Cuánto tiempo se conservan los turnos, comprobaciones y pensamientos de las sesiones. 0 los conserva para siempre. Un turno que aún no se ha guardado en la memoria nunca se elimina. Vacío: el valor predeterminado del servidor."
   },
   "bankOperations": {
     "title": "Operaciones en segundo plano",

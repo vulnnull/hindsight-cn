@@ -685,7 +685,9 @@
     "sessionDropSavedTurnsLabel": "保存済みのターンを削除",
     "sessionDropSavedTurnsDescription": "ドキュメントに入ったターンはセッションから削除され、二重に残りません。",
     "sessionIndexToolOutputLabel": "ツール出力を検索",
-    "sessionIndexToolOutputDescription": "ツールの出力をセッション検索で見つけられます。オフ：保存はされますが、検索の対象外になります。"
+    "sessionIndexToolOutputDescription": "ツールの出力をセッション検索で見つけられます。オフ：保存はされますが、検索の対象外になります。",
+    "sessionRetentionDaysLabel": "ターンの保持期間（日）",
+    "sessionRetentionDaysDescription": "セッションのターン、チェック、ソートを保持する期間です。0 にすると無期限に保持します。まだメモリに保存されていないターンは削除されません。空欄ならサーバーの既定値を使います。"
   },
   "bankOperations": {
     "title": "バックグラウンド操作",

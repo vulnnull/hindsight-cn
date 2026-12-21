@@ -76,6 +76,7 @@ type BankTemplateConfig struct {
 	SessionThoughts NullableBool `json:"session_thoughts,omitempty"`
 	SessionDropSavedTurns NullableBool `json:"session_drop_saved_turns,omitempty"`
 	SessionIndexToolOutput NullableBool `json:"session_index_tool_output,omitempty"`
+	SessionRetentionDays NullableInt32 `json:"session_retention_days,omitempty"`
 	StoreDocumentText NullableBool `json:"store_document_text,omitempty"`
 	DefaultTimezone NullableString `json:"default_timezone,omitempty"`
 	EnableAutoConsolidation NullableBool `json:"enable_auto_consolidation,omitempty"`
@@ -2403,6 +2404,48 @@ func (o *BankTemplateConfig) UnsetSessionIndexToolOutput() {
 	o.SessionIndexToolOutput.Unset()
 }
 
+// GetSessionRetentionDays returns the SessionRetentionDays field value if set, zero value otherwise (both if not set or set to explicit null).
+func (o *BankTemplateConfig) GetSessionRetentionDays() int32 {
+	if o == nil || IsNil(o.SessionRetentionDays.Get()) {
+		var ret int32
+		return ret
+	}
+	return *o.SessionRetentionDays.Get()
+}
+
+// GetSessionRetentionDaysOk returns a tuple with the SessionRetentionDays field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+// NOTE: If the value is an explicit nil, `nil, true` will be returned
+func (o *BankTemplateConfig) GetSessionRetentionDaysOk() (*int32, bool) {
+	if o == nil {
+		return nil, false
+	}
+	return o.SessionRetentionDays.Get(), o.SessionRetentionDays.IsSet()
+}
+
+// HasSessionRetentionDays returns a boolean if a field has been set.
+func (o *BankTemplateConfig) HasSessionRetentionDays() bool {
+	if o != nil && o.SessionRetentionDays.IsSet() {
+		return true
+	}
+
+	return false
+}
+
+// SetSessionRetentionDays gets a reference to the given NullableInt32 and assigns it to the SessionRetentionDays field.
+func (o *BankTemplateConfig) SetSessionRetentionDays(v int32) {
+	o.SessionRetentionDays.Set(&v)
+}
+// SetSessionRetentionDaysNil sets the value for SessionRetentionDays to be an explicit nil
+func (o *BankTemplateConfig) SetSessionRetentionDaysNil() {
+	o.SessionRetentionDays.Set(nil)
+}
+
+// UnsetSessionRetentionDays ensures that no value is present for SessionRetentionDays, not even an explicit nil
+func (o *BankTemplateConfig) UnsetSessionRetentionDays() {
+	o.SessionRetentionDays.Unset()
+}
+
 // GetStoreDocumentText returns the StoreDocumentText field value if set, zero value otherwise (both if not set or set to explicit null).
 func (o *BankTemplateConfig) GetStoreDocumentText() bool {
 	if o == nil || IsNil(o.StoreDocumentText.Get()) {
@@ -3120,6 +3163,9 @@ func (o BankTemplateConfig) ToMap() (map[string]interface{}, error) {
 	}
 	if o.SessionIndexToolOutput.IsSet() {
 		toSerialize["session_index_tool_output"] = o.SessionIndexToolOutput.Get()
+	}
+	if o.SessionRetentionDays.IsSet() {
+		toSerialize["session_retention_days"] = o.SessionRetentionDays.Get()
 	}
 	if o.StoreDocumentText.IsSet() {
 		toSerialize["store_document_text"] = o.StoreDocumentText.Get()

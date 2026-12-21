@@ -13,6 +13,7 @@ import {
   momentContext,
   pipelineCounts,
   reachedStart,
+  parseRetentionDays,
   relativeTime,
   sessionConfigSlice,
   sessionFlow,
@@ -262,7 +263,22 @@ describe("bank session defaults", () => {
       session_thoughts: true,
       session_drop_saved_turns: null,
       session_index_tool_output: null,
+      session_retention_days: null,
     });
+  });
+
+  it("keeps the bank's retention only as a whole number of days, 0 meaning forever", () => {
+    expect(sessionConfigSlice({ session_retention_days: 45 }).session_retention_days).toBe(45);
+    expect(sessionConfigSlice({ session_retention_days: 0 }).session_retention_days).toBe(0);
+    for (const bad of [-1, 2.5, "30", null]) {
+      expect(sessionConfigSlice({ session_retention_days: bad }).session_retention_days).toBeNull();
+    }
+  });
+
+  it("reads the retention input as whole days, anything else as inherit", () => {
+    expect(parseRetentionDays("30")).toBe(30);
+    expect(parseRetentionDays(" 0 ")).toBe(0);
+    for (const bad of ["", "-1", "2.5", "abc", "1e3"]) expect(parseRetentionDays(bad)).toBeNull();
   });
 });
 

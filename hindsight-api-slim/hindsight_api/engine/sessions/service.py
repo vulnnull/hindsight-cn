@@ -50,15 +50,23 @@ from typing import TYPE_CHECKING, Any, get_args
 from pydantic import BaseModel, TypeAdapter
 
 from ...config import get_config
-from ...extensions import BankReadOperation, BankWriteOperation
+from ...extensions import (
+    BankReadOperation,
+    BankWriteOperation,
+    OperationValidationError,
+    SessionSearchResult,
+    SessionTurnsAppended,
+)
 from ...worker.exceptions import DeferOperation
 from ..db_utils import acquire_with_retry, escape_like
 from ..llm_trace import new_trace_context, reset_trace_context, set_trace_context
 from ..llm_wrapper import sanitize_value
 from ..schema import fq_table
+from ..token_encoding import count_tokens
 from . import watch as W
 from .models import (
     MAX_EVENT_TEXT,
+    AssistantTurn,
     ContentPart,
     FileChange,
     MomentRecord,
@@ -118,6 +126,8 @@ CHECK_MAX_LLM_CALLS = 3
 # four ran the full 300 s. 60 s until 2026-12-17: once a check ran the full reflect loop, 4 of 50
 # checks of a seven-task sde-bench round hit it, each a thought lost.
 CHECK_TIMEOUT_S = 120
+# The operation a check is to the validator hooks (ReflectContext.operation): its own, not "reflect".
+SESSION_CHECK_OPERATION = "session_check"
 # A source sentence backing a note this weakly (W.quote_score) is not quoted: see _source_of.
 MIN_QUOTE_SCORE = 3
 # A turn that leaves this many turns unsaved without ending is saved anyway: in beta an agent working
@@ -368,6 +378,16 @@ def _turn_of(m: SessionMessage, seq: int, at: datetime) -> SessionTurn | None:
         raw["tool_call_id"] = m.tool_call_id or ""
         raw["is_error"] = m.is_error
     return _TURN.validate_python(sanitize_value(raw))
+
+
+def _stored_tokens(t: SessionTurn) -> int:
+    """What a turn keeps, in tokens: its text, and each tool call's name and arguments (the
+    ``on_session_turns_appended`` figure)."""
+    n = count_tokens(t.content) if t.content else 0
+    for c in t.tool_calls if isinstance(t, AssistantTurn) else []:
+        args = c.function.arguments
+        n += count_tokens(c.function.name + (args if isinstance(args, str) else json.dumps(args)))
+    return n
 
 
 def _saved_lines(t: SessionTurn) -> list[SavedTurn]:
@@ -807,6 +827,8 @@ class SessionService:
         # is retried whole when the new bank's index DDL loses a deadlock (#5830).
         done = await engine._write_in_bank(bank_id, request_context, _write)
         fresh, turns, settings, state = done.fresh, done.turns, done.settings, done.state
+        if turns:
+            await self._turns_appended(bank_id, session_id, turns, request_context)
         last_seq, turns_since_save, out, checking = done.last_seq, done.turns_since_save, done.out, done.checking
         # Only when this append brought something: a new moment to check, or turns to save. Either one
         # that cannot wait (a moment, a save due by turns) wakes a sync parked until the idle save.
@@ -816,6 +838,28 @@ class SessionService:
         if moment or (settings.document and unsaved and (turns or due)):
             await self._queue_sync(bank_id, session_id, request_context, now=moment or (settings.document and due))
         return SessionAppendResponse(thoughts=out, checking=checking)
+
+    async def _turns_appended(
+        self, bank_id: str, session_id: str, turns: list[SessionTurn], request_context: RequestContext
+    ) -> None:
+        """Tell the validator what the committed turns weigh (``on_session_turns_appended``)."""
+        validator = self._engine._operation_validator
+        if validator is None:
+            return
+        try:
+            await validator.on_session_turns_appended(
+                SessionTurnsAppended(
+                    bank_id=bank_id,
+                    session_id=session_id,
+                    request_context=request_context,
+                    turns=len(turns),
+                    tokens=sum(_stored_tokens(t) for t in turns),
+                    from_seq=turns[0].seq,
+                    to_seq=turns[-1].seq,
+                )
+            )
+        except Exception as e:  # the turns are committed: a hook that fails must not fail the append
+            logger.warning(f"Post-append session hook error (non-fatal): {e}")
 
     @staticmethod
     def _apply_feedback(
@@ -1096,6 +1140,7 @@ class SessionService:
         context = W.situation(goal, m, list(state.sent), aside, state.request_file, list(state.earlier_goals))
         asked = W.question(state)
         text, error = "", None
+        refused: str | None = None
         memories: list[TraceMemory] = []
         steps: list[TraceStep] = []
         # The check's own trace, bound around reflect: reflect joins a bound run of its own operation
@@ -1123,6 +1168,9 @@ class SessionService:
                     exclude_mental_models=True,
                     evidence_text_only=True,
                     _max_llm_calls=CHECK_MAX_LLM_CALLS,
+                    # Its own operation to the validator: a deployment can gate or meter checks apart
+                    # from the reflects callers ask for, though the check runs with an internal context.
+                    _validator_operation=SESSION_CHECK_OPERATION,
                     # Reflect's own bar for every check: a stricter one for requests (0.5, from beta's
                     # rule-only heads-ups) was dropped with the open question, which should lean to speaking.
                     request_context=rc,
@@ -1140,6 +1188,9 @@ class SessionService:
         except TimeoutError:
             logger.warning(f"session check timed out for {bank_id}/{session_id} after {CHECK_TIMEOUT_S}s")
             error = "timeout"
+        except OperationValidationError as e:  # the validator refused the check: not a failure
+            logger.info(f"session check refused for {bank_id}/{session_id}: {e.reason}")
+            refused = e.reason or "not allowed"
         except Exception as e:  # a failed check is counted and the session goes on: notes are best-effort
             logger.warning(f"session check failed for {bank_id}/{session_id}: {e}")
             error = "failed"
@@ -1152,7 +1203,8 @@ class SessionService:
         # it was told what the agent already had: what it writes goes out. A second decision call on
         # the written note ("worth interrupting for?") was dropped as too costly (2026-12-08), and so
         # was the credential filter: memory defense keeps secrets out of the bank in the first place.
-        outcome = "error" if error else "silent"
+        # A refused check was taken but not checked: `skipped`, which no count of checks includes.
+        outcome = f"skipped: {refused}" if refused else "error" if error else "silent"
         source: SourcePick | None = None
         repeat: RepeatReason | None = None
         if text and not error:
@@ -1631,6 +1683,19 @@ class SessionService:
         await self._authorize(bank_id, request_context, read=BankReadOperation.SEARCH_SESSIONS)
         await self._engine._require_bank_exists(bank_id)
         found = await self.turns.search(bank_id, search)
+        validator = self._engine._operation_validator
+        if validator is not None:
+            try:
+                await validator.on_session_search_complete(
+                    SessionSearchResult(
+                        bank_id=bank_id,
+                        query=search.query,
+                        request_context=request_context,
+                        result_count=len(found.hits),
+                    )
+                )
+            except Exception as e:  # metering is the extension's concern: the search already ran
+                logger.warning(f"Post-session-search hook error (non-fatal): {e}")
         return SessionSearchResponse(hits=found.hits, more=found.more)
 
     async def update(

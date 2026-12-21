@@ -99,6 +99,8 @@ from hindsight_api.extensions.operation_validator import (
     RetainSource,
     ReviewedConsolidationAction,
     ReviewedFact,
+    SessionSearchResult,
+    SessionTurnsAppended,
     TagScopeContext,
     ValidationResult,
 )
@@ -146,6 +148,8 @@ __all__ = [
     "RetainContext",
     "RetainResult",
     "RetainSource",
+    "SessionSearchResult",
+    "SessionTurnsAppended",
     "ImportArchiveDocument",
     "ImportContext",
     "ValidationResult",

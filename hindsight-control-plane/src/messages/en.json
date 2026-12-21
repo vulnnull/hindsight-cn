@@ -685,7 +685,9 @@
     "sessionDropSavedTurnsLabel": "Drop turns once saved",
     "sessionDropSavedTurnsDescription": "Turns are deleted from the session once they are in the document, so they are not kept twice.",
     "sessionIndexToolOutputLabel": "Search tool output",
-    "sessionIndexToolOutputDescription": "Tool outputs can be found by session search. Off: they are kept, but search skips them."
+    "sessionIndexToolOutputDescription": "Tool outputs can be found by session search. Off: they are kept, but search skips them.",
+    "sessionRetentionDaysLabel": "Keep turns for (days)",
+    "sessionRetentionDaysDescription": "How long the session turns, checks and thoughts are kept. 0 keeps them forever. A turn not saved into memory yet is never removed. Empty uses the server default."
   },
   "bankOperations": {
     "title": "Background Operations",

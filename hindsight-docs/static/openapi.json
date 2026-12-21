@@ -14097,6 +14097,19 @@
             "title": "Session Index Tool Output",
             "description": "New sessions make tool outputs searchable"
           },
+          "session_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Retention Days",
+            "description": "Days the bank's session turns and moments are kept (0 = forever)"
+          },
           "store_document_text": {
             "anyOf": [
               {

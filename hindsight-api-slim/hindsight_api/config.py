@@ -4813,6 +4813,9 @@ class HindsightConfig:
         "session_thoughts",
         "session_drop_saved_turns",
         "session_index_tool_output",
+        # How long the bank's session turns and moments are kept (0 = forever), so a bank can keep
+        # its sessions longer or shorter than the server. Read by the maintenance sweep.
+        "session_retention_days",
         # Audit logging on/off, per bank. The actions allowlist and retention
         # window remain server-level and are deliberately not configurable.
         "audit_log_enabled",

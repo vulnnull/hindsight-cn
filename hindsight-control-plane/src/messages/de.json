@@ -685,7 +685,9 @@
     "sessionDropSavedTurnsLabel": "Runden nach dem Speichern löschen",
     "sessionDropSavedTurnsDescription": "Runden werden aus der Sitzung gelöscht, sobald sie im Dokument stehen, damit sie nicht doppelt gespeichert sind.",
     "sessionIndexToolOutputLabel": "Tool-Ausgaben durchsuchen",
-    "sessionIndexToolOutputDescription": "Tool-Ausgaben sind über die Sitzungssuche auffindbar. Aus: Sie bleiben gespeichert, aber die Suche überspringt sie."
+    "sessionIndexToolOutputDescription": "Tool-Ausgaben sind über die Sitzungssuche auffindbar. Aus: Sie bleiben gespeichert, aber die Suche überspringt sie.",
+    "sessionRetentionDaysLabel": "Runden aufbewahren (Tage)",
+    "sessionRetentionDaysDescription": "Wie lange Sitzungsrunden, Prüfungen und Gedanken aufbewahrt werden. 0 bewahrt sie für immer auf. Eine noch nicht im Gedächtnis gespeicherte Runde wird nie entfernt. Leer: der Server-Standard."
   },
   "bankOperations": {
     "title": "Hintergrundoperationen",

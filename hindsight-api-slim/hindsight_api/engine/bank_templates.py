@@ -267,6 +267,9 @@ class BankTemplateConfig(BaseModel):
     session_index_tool_output: bool | None = Field(
         default=None, description="New sessions make tool outputs searchable"
     )
+    session_retention_days: int | None = Field(
+        default=None, ge=0, description="Days the bank's session turns and moments are kept (0 = forever)"
+    )
     store_document_text: bool | None = Field(
         default=None,
         description="Persist raw source text (documents.original_text / chunks.chunk_text). "
