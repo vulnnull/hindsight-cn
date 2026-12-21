@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import hashlib
 import io
 import itertools
@@ -1428,7 +1429,7 @@ class KnowledgeService:
                     data=draft.data,
                     mime=draft.mime,
                     title=title,
-                    tags=tuple(document.tags) if draft.modality != "text" else (),
+                    tags=_embedded_tags(document.tags) if draft.modality != "text" else (),
                     image_tokens=image_tokens if draft.modality == "image" else None,
                 ),
             )
@@ -2820,6 +2821,21 @@ def _is_hash(token: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-fA-F]{8,}", token)) and bool(
         re.search(r"\d[a-fA-F]+\d|[a-fA-F]\d+[a-fA-F]", token)
     )
+
+
+@functools.lru_cache(maxsize=8)
+def _compiled(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern)
+
+
+def _embedded_tags(tags: list[str]) -> tuple[str, ...]:
+    """The tags a media passage is embedded with: all of the document's, but those the server keeps
+    out of embeddings (``HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS``, matched against the whole tag)."""
+    pattern = get_config().kb_embed_exclude_tags
+    if not pattern:
+        return tuple(tags)
+    excluded = _compiled(pattern)
+    return tuple(t for t in tags if not excluded.fullmatch(t))
 
 
 def _title_hint(document: KnowledgeDocument) -> str | None:
