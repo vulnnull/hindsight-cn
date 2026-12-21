@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -254,3 +255,13 @@ def test_core_release_has_no_commits_link() -> None:
 
     assert "/commits/" not in markdown
     assert "https://github.com/vectorize-io/hindsight/releases/tag/v1.1.0" in markdown
+
+
+def test_only_core_release_carries_its_date() -> None:
+    """The core changelog's timeline reads each release's day from a <Released> line; integration
+    pages have no timeline and do not import the component."""
+    core = build_changelog_markdown("1.1.0", "v1.1.0", entries=[])
+    integration = build_changelog_markdown("1.1.0", "integrations/hermes/v1.1.0", entries=[], integration="hermes")
+
+    assert f'<Released date="{date.today().isoformat()}" />' in core
+    assert "<Released" not in integration

@@ -8,6 +8,7 @@ import {
   Ban,
   Check,
   CheckCheck,
+  ChevronRight,
   CircleStop,
   Sparkle,
   Minus,
@@ -72,8 +73,11 @@ import { useRouter } from "next/navigation";
 import { bankRoute } from "@/lib/bank-url";
 import { cn } from "@/lib/utils";
 import { HitRow, SessionStatusDot, sessionHarness } from "./sessions-view";
+import { SessionsRidgeline } from "./sessions-ridgeline";
+import { ThoughtsOff } from "./session-thoughts-off";
 import { SessionTrace, type TraceMark } from "./session-trace";
 import { Input } from "@/components/ui/input";
+import { CompactMarkdown } from "@/components/compact-markdown";
 
 // The detail is one GET (summary, notes, the latest checks); turns are read by seq, and a
 // re-read only asks for the turns that arrived since. It replaced a page that downloaded the
@@ -105,6 +109,8 @@ const STEP_KINDS = new Set([
   "closing_done",
   "round_query",
   "decision_rank",
+  "decision_pick",
+  "abstain_answer",
 ]);
 type StepKind =
   | "decision_prune"
@@ -115,7 +121,9 @@ type StepKind =
   | "final_rewrite"
   | "closing_done"
   | "round_query"
-  | "decision_rank";
+  | "decision_rank"
+  | "decision_pick"
+  | "abstain_answer";
 
 function triggerLabel(t: Translate, trigger: string) {
   return TRIGGERS.has(trigger) ? t(`trigger.${trigger as "request" | "work"}`) : trigger;
@@ -132,7 +140,9 @@ function stepLabel(t: Translate, kind: string, detail: string) {
   if (STEP_KINDS.has(kind)) return t(`stepKind.${kind as StepKind}`);
   // The server writes a search's detail as "<query> -> <n> found" (sessions/service.py).
   if (/ -> \d+ found$/.test(detail)) return t("traceSearched");
-  return kind;
+  // A kind with no name yet reads as words, never as "some_step".
+  const words = kind.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -370,19 +380,6 @@ export function SessionDetail({
             <h1 className="min-w-0 break-all font-mono text-lg font-semibold text-foreground">
               {session.session_id}
             </h1>
-            <span
-              className={cn(
-                "rounded-full px-2.5 py-0.5 text-xs",
-                session.thoughts
-                  ? "bg-emerald-500/15 font-medium text-emerald-700 dark:text-emerald-400"
-                  : "border border-border text-muted-foreground"
-              )}
-            >
-              {session.settings.thoughts ? t("thoughtsOn") : t("thoughtsOff")}
-            </span>
-            <span className="rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground">
-              {session.settings.document ? t("documentOn") : t("documentOff")}
-            </span>
             {session.checking && (
               <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium text-primary">
                 {t("checking")}
@@ -423,10 +420,18 @@ export function SessionDetail({
         </div>
       )}
 
+      {currentBank && (
+        <SessionsRidgeline
+          bankId={currentBank}
+          sessionId={sessionId}
+          refreshKey={session.turn_count}
+        />
+      )}
+
       <UnderlineTabs
         tabs={[
           { id: "trace" as const, label: t("tabTrace") },
-          { id: "thoughts" as const, label: t("tabThoughts"), off: !session.thoughts },
+          { id: "thoughts" as const, label: t("tabThoughts"), off: !session.settings.thoughts },
           { id: "settings" as const, label: t("tabSettings") },
         ]}
         value={tab}
@@ -462,16 +467,14 @@ export function SessionDetail({
       )}
 
       {tab === "thoughts" &&
-        (!session.thoughts ? (
-          <div className="rounded-xl border border-dashed border-border px-4 py-12 text-center">
-            <div className="text-sm font-medium">{t("thoughtsOffTitle")}</div>
-            <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
-              {t("thoughtsOffHint")}
-            </p>
-            <Button variant="outline" size="sm" className="mt-3" onClick={() => setTab("settings")}>
-              {t("tabSettings")}
-            </Button>
-          </div>
+        // Off with nothing sent yet: what it would add. Off after some were sent: those stay readable.
+        (!session.settings.thoughts && session.thoughts.length === 0 && currentBank ? (
+          <ThoughtsOff
+            bankId={currentBank}
+            sessionId={session.session_id}
+            onEnabled={(summary) => setSession((s) => (s ? { ...s, ...summary } : s))}
+            onSettings={() => setTab("settings")}
+          />
         ) : (
           <div className="space-y-4">
             <Pipeline
@@ -1503,7 +1506,7 @@ function Cycles({
 
 type Opened =
   | { kind: "turn"; turn: SessionTurn }
-  | { kind: "moment"; check: SessionMomentRecord; tab?: MomentTab }
+  | { kind: "moment"; check: SessionMomentRecord }
   | { kind: "thought"; note: SessionThoughtLog };
 
 function timeOf(iso: string, locale: string) {
@@ -1623,9 +1626,7 @@ function VerdictBadge({ note, t }: { note: SessionThoughtLog; t: Translate }) {
     <span
       className={cn(
         "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
-        verdict
-          ? VERDICT_STYLE[verdict]
-          : "border border-dashed border-border text-muted-foreground"
+        verdict ? VERDICT_STYLE[verdict] : "bg-muted text-muted-foreground"
       )}
     >
       {verdict === "used" && <CheckCheck className="h-3 w-3" />}
@@ -1633,6 +1634,14 @@ function VerdictBadge({ note, t }: { note: SessionThoughtLog; t: Translate }) {
     </span>
   );
 }
+
+// The agent's answer as a dot colour, in the dialog.
+const VERDICT_DOT: Record<string, string> = {
+  used: "bg-emerald-500",
+  known: "bg-sky-500",
+  all_clear: "bg-muted-foreground/50",
+  outdated: "bg-amber-500",
+};
 
 function NoteRow({
   note,
@@ -1739,7 +1748,7 @@ function HeldRow({
   return (
     <button
       type="button"
-      onClick={() => onOpen({ kind: "moment", check, tab: "thought" })}
+      onClick={() => onOpen({ kind: "moment", check })}
       className={cn(
         ROW_BUTTON,
         "rounded-lg border border-dashed border-border px-3 py-2 hover:bg-muted/40"
@@ -1830,19 +1839,17 @@ function ItemDialog({
         ? opened.check
         : (moments.find((c) => c.thought_number === opened.note.number) ??
           momentOfThought(opened.note));
-    const tab: MomentTab = opened.kind === "thought" ? "thought" : (opened.tab ?? "moment");
     const thought =
       check.thought_number != null
         ? notes.find((n) => n.number === check.thought_number)
         : undefined;
     body = (
       <MomentView
-        key={`${checkKey(check)}:${tab}`}
+        key={checkKey(check)}
         sessionId={sessionId}
         check={check}
         thought={thought}
         notes={notes}
-        initialTab={tab}
         t={t}
         locale={locale}
         onOpen={onOpen}
@@ -2044,8 +2051,6 @@ function ConversationTab({
   );
 }
 
-type MomentTab = "moment" | "thought" | "tracing";
-
 function momentSentence(t: Translate, kind: string, text: string | null) {
   return t(`sumMoment.${kind as "request"}`, { text: text ?? "none" });
 }
@@ -2063,18 +2068,60 @@ function momentOfThought(note: SessionThoughtLog): SessionMomentRecord {
   };
 }
 
+/** Everything the server kept about how the thought was made, as it kept it: the question reflect
+ *  was asked, the context it was given, each step with its raw detail, and the answer it wrote. */
+function FullTrace({ trace, t }: { trace: NonNullable<SessionThoughtLog["trace"]>; t: Translate }) {
+  const block = (label: string, text: string) => (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/50 px-3 py-2 font-mono text-xs">
+        {text}
+      </pre>
+    </div>
+  );
+  return (
+    <details className="group pt-1">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground hover:text-foreground">
+        <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+        {t("dialogFullTrace")}
+        <span className="text-xs tabular-nums">· {seconds(trace.reflect_ms)}</span>
+      </summary>
+      <div className="mt-3 space-y-3">
+        {trace.question && block(t("dialogTraceQuestion"), trace.question)}
+        {trace.context && block(t("dialogTraceContext"), trace.context)}
+        {trace.steps.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">{t("dialogTraceSteps")}</p>
+            <ol className="space-y-1 rounded-lg bg-muted/50 px-3 py-2 font-mono text-xs">
+              {trace.steps.map((st, i) => (
+                <li key={i} className="flex gap-3">
+                  <span className="shrink-0 text-muted-foreground">{st.kind}</span>
+                  <span className="min-w-0 flex-1 break-words">{st.detail}</span>
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    {seconds(st.ms)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+        {trace.answer && block(t("dialogTraceAnswer"), trace.answer)}
+      </div>
+    </details>
+  );
+}
+
 /**
- * One moment and everything about it, in one dialog: what the agent did and what Hindsight did
- * (Moment), the thought it wrote, sent or held back (Thought), the conversation around it, and the
- * server's steps (Under the hood). A thought and its moment were two dialogs, and opening one from
- * the chart did not lead to the other (2026-12-09).
+ * One moment and everything about it, read top to bottom on one page: what Hindsight said (or would
+ * have said), what the agent did with it, why it spoke up, how it got there, and the conversation
+ * around it. It was three tabs that opened on the conversation, with the thought itself on the second
+ * (2026-12-21); before that, a thought and its moment were two dialogs (2026-12-09).
  */
 function MomentView({
   sessionId,
   check,
   thought,
   notes,
-  initialTab,
   t,
   locale,
   onOpen,
@@ -2084,17 +2131,12 @@ function MomentView({
   check: SessionMomentRecord;
   thought: SessionThoughtLog | undefined;
   notes: SessionThoughtLog[];
-  initialTab: MomentTab;
   t: Translate;
   locale: string;
   onOpen: (item: Opened) => void;
   onOpenDocument: (id: string) => void;
 }) {
-  const wrote = !!thought || !!check.thought;
   const tr = thought?.trace ?? null;
-  const [tab, setTab] = useState<MomentTab>(
-    initialTab === "thought" && !wrote ? "moment" : initialTab
-  );
   const win = useMomentTurns(sessionId, check.turn_seq, check.from_seq);
   const ctx = momentContext(win?.turns ?? [], check.turn_seq, thought?.delivered_at);
   const sum = checkSummary(check);
@@ -2102,123 +2144,155 @@ function MomentView({
   const repeated =
     check.repeat_of != null ? notes.find((n) => n.number === check.repeat_of) : undefined;
   const verdict = thought ? thoughtSummary(thought, ctx.moment?.content ?? null) : null;
-
+  const did = check.repeat_reason
+    ? t(`repeatWhy.${check.repeat_reason}`, { number: check.repeat_of ?? "?" })
+    : t(`sumCheck.${sum.result}`, { reason: sum.reason ?? "none" });
+  const moment = readableMoment(check.moment);
   const turns =
     check.from_seq != null && check.turn_seq != null && check.from_seq < check.turn_seq
       ? t("momentTurns", { from: check.from_seq, to: check.turn_seq })
       : check.turn_seq != null
         ? `#${check.turn_seq}`
         : null;
-  const tabs: Array<{ id: MomentTab; label: string }> = [
-    { id: "moment", label: t("tabMoment") },
-    ...(wrote ? [{ id: "thought" as const, label: t("tabThought") }] : []),
-    { id: "tracing", label: t("tabTracing") },
-  ];
   const src = thought?.source;
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle className="flex flex-wrap items-center gap-2 pr-8">
-          {t(check.trigger === "request" ? "momentRequest" : "momentWork")}
-          {head && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs font-medium">
-              <OutcomeIcon outcome={check.outcome} />
-              {t(`outcome.${head}`)}
-            </span>
-          )}
-          {thought && (
-            <>
-              <span className="text-sm font-normal text-muted-foreground">
-                {t("thoughtTitle", { number: thought.number })}
+      <DialogHeader className="space-y-1">
+        <DialogTitle className="flex flex-wrap items-center gap-2 pr-8 text-base">
+          {thought
+            ? t("thoughtTitle", { number: thought.number })
+            : check.thought
+              ? t("heldBack")
+              : t(check.trigger === "request" ? "momentRequest" : "momentWork")}
+          {thought ? (
+            <VerdictBadge note={thought} t={t} />
+          ) : (
+            head && (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                {t(`outcome.${head}`)}
               </span>
-              <VerdictBadge note={thought} t={t} />
-            </>
+            )
           )}
         </DialogTitle>
         <DialogDescription>
-          {[new Date(check.at).toLocaleString(locale), turns].filter(Boolean).join(" · ")}
+          {[new Date(check.at).toLocaleString(locale), triggerLabel(t, check.trigger), turns]
+            .filter(Boolean)
+            .join(" · ")}
         </DialogDescription>
       </DialogHeader>
-      <UnderlineTabs tabs={tabs} value={tab} onChange={setTab} className="mb-1" />
 
-      {tab === "moment" && (
-        <div className="min-w-0 space-y-3">
-          {/* What Hindsight did, in one line; the conversation around the moment below it, with the
-              moment's turns marked. It was a list of bubbles plus a separate Conversation tab. */}
-          <p className="text-sm">
-            {check.repeat_reason
-              ? t(`repeatWhy.${check.repeat_reason}`, { number: check.repeat_of ?? "?" })
-              : t(`sumCheck.${sum.result}`, { reason: sum.reason ?? "none" })}
-          </p>
-          <ConversationTab
-            win={win}
-            moment={ctx.moment}
-            fromSeq={check.from_seq}
-            arrives={ctx.arrives}
-            t={t}
-            locale={locale}
-          />
-        </div>
-      )}
-
-      {tab === "thought" && thought && verdict && (
-        <div className="space-y-5">
+      <div className="min-w-0 space-y-6 pt-2">
+        {/* 1. The words: what reached the agent, what was held back, or what Hindsight did. */}
+        {thought ? (
           <DialogSection title={t("sectionTold")}>
-            <p className="whitespace-pre-wrap break-words">{thought.text}</p>
+            <div className="rounded-lg bg-muted/50 px-4 py-3">
+              <CompactMarkdown>{thought.text}</CompactMarkdown>
+            </div>
           </DialogSection>
-          <DialogSection title={t("sectionRemembered")}>
-            {tr?.memories[0] && <p className="line-clamp-3">{tr.memories[0].text}</p>}
-            {src?.quote && <blockquote className="italic">“{src.quote}”</blockquote>}
-            {src?.document_id && (
-              <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                <button
-                  type="button"
-                  className="inline-flex min-w-0 max-w-full items-center gap-1 text-primary hover:underline"
-                  onClick={() => onOpenDocument(src.document_id)}
-                >
-                  <FEATURE_ICONS.documents className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{src.document_id}</span>
-                </button>
-                {src.mentioned_at && (
-                  <span>{new Date(src.mentioned_at).toLocaleDateString(locale)}</span>
-                )}
-              </div>
-            )}
-            {!tr?.memories[0] && !src?.quote && (
-              <p className="text-muted-foreground">{t("notRecorded")}</p>
-            )}
-          </DialogSection>
-          <DialogSection title={t("sectionAnswer")}>
-            <p>{t(`sumVerdict.${verdict.verdict}`, { reason: verdict.reason ?? "none" })}</p>
-            {ctx.agentAfter.map((turn) => (
-              <Bubble key={turn.seq} turn={turn} t={t} locale={locale} />
-            ))}
-          </DialogSection>
-        </div>
-      )}
-
-      {tab === "thought" && !thought && check.thought && (
-        <div className="space-y-5">
+        ) : check.thought ? (
           <DialogSection title={t("sectionHeld")}>
-            <p className="whitespace-pre-wrap break-words">{check.thought}</p>
+            <div className="rounded-lg bg-muted/50 px-4 py-3 text-muted-foreground">
+              <CompactMarkdown>{check.thought}</CompactMarkdown>
+            </div>
+            <p className="text-muted-foreground">{did}</p>
+            {repeated && <NoteRow note={repeated} t={t} onOpen={onOpen} />}
           </DialogSection>
+        ) : (
           <DialogSection title={t("sectionHindsight")}>
-            <p>
-              {check.repeat_reason
-                ? t(`repeatWhy.${check.repeat_reason}`, { number: check.repeat_of ?? "?" })
-                : t(`sumCheck.${sum.result}`, { reason: sum.reason ?? "none" })}
+            <p>{did}</p>
+          </DialogSection>
+        )}
+
+        {/* 2. What the agent made of it. */}
+        {thought && verdict && (
+          <DialogSection title={t("sectionAnswer")}>
+            <p className="flex items-start gap-2">
+              <span
+                className={cn(
+                  "mt-1.5 h-2 w-2 shrink-0 rounded-full",
+                  VERDICT_DOT[thought.feedback?.verdict ?? ""] ?? "bg-muted-foreground/30"
+                )}
+              />
+              {t(`sumVerdict.${verdict.verdict}`, { reason: verdict.reason ?? "none" })}
             </p>
           </DialogSection>
-          {repeated && (
-            <DialogSection title={t("sectionRepeated")}>
-              <NoteRow note={repeated} t={t} onOpen={onOpen} />
-            </DialogSection>
-          )}
-        </div>
-      )}
+        )}
 
-      {tab === "tracing" && <Tracing check={check} thought={thought} t={t} locale={locale} />}
+        {/* 3. Why it spoke up: what the agent was doing, and what Hindsight remembered. */}
+        <DialogSection title={t("feed.why")}>
+          <p className="text-muted-foreground">
+            {t(check.trigger === "request" ? "feed.whyRequest" : "feed.whyWork")}
+          </p>
+          <p className="break-words rounded-lg bg-muted/50 px-4 py-2.5">
+            {moment.tool && <span className="mr-1.5 font-mono text-xs">{moment.tool}</span>}
+            {moment.text || check.moment || t("contextUnavailable")}
+          </p>
+          {(tr?.memories.length || src?.quote) && (
+            <div className="space-y-2 pt-1">
+              <p className="text-muted-foreground">{t("sectionRemembered")}</p>
+              {/* Every memory the check read, in full: what the thought rests on. */}
+              {tr?.memories.length ? (
+                <ol className="space-y-1.5">
+                  {tr.memories.map((m, i) => (
+                    <li key={m.id} className="flex gap-2.5 rounded-lg bg-muted/50 px-3 py-2">
+                      <span className="shrink-0 tabular-nums text-muted-foreground">{i + 1}.</span>
+                      <span className="min-w-0 break-words">{m.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+              {src?.quote && (
+                <div className="space-y-1">
+                  <p className="text-xs text-muted-foreground">{t("dialogQuoted")}</p>
+                  <blockquote className="border-l-2 border-border pl-3">
+                    <CompactMarkdown className="text-muted-foreground">{src.quote}</CompactMarkdown>
+                  </blockquote>
+                  {src.document_id && (
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                      <button
+                        type="button"
+                        className="inline-flex min-w-0 max-w-full items-center gap-1 text-primary hover:underline"
+                        onClick={() => onOpenDocument(src.document_id)}
+                      >
+                        <FEATURE_ICONS.documents className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{src.document_id}</span>
+                      </button>
+                      {src.mentioned_at && (
+                        <span>{new Date(src.mentioned_at).toLocaleDateString(locale)}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              {tr && <FullTrace trace={tr} t={t} />}
+            </div>
+          )}
+        </DialogSection>
+
+        {/* 4. Step by step, with timings. */}
+        <DialogSection title={t("feed.how")}>
+          <Tracing check={check} thought={thought} t={t} locale={locale} />
+        </DialogSection>
+
+        {/* 5. The conversation around it, for whoever wants to go back to it. */}
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-bold uppercase text-muted-foreground hover:text-foreground">
+            <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+            {t("feed.conversation")}
+          </summary>
+          <div className="mt-3">
+            <ConversationTab
+              win={win}
+              moment={ctx.moment}
+              fromSeq={check.from_seq}
+              arrives={ctx.arrives}
+              t={t}
+              locale={locale}
+            />
+          </div>
+        </details>
+      </div>
     </>
   );
 }
@@ -2281,14 +2355,6 @@ function Tracing({
           time: seconds(st.ms),
           detail: stepDetail(t, st.detail) || undefined,
         })),
-        ...(tr?.memories.length
-          ? [
-              {
-                label: t("traceMemories", { count: tr.memories.length }),
-                detail: tr.memories.map((m) => m.text).join(" · "),
-              },
-            ]
-          : []),
       ],
     });
     if (head === "repeat")
@@ -2376,14 +2442,6 @@ function Tracing({
           </li>
         ))}
       </ol>
-      {tr?.context && (
-        <details className="rounded-lg border border-border/60 p-3">
-          <summary className="cursor-pointer text-muted-foreground">{t("traceAsked")}</summary>
-          <p className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-muted-foreground">
-            {tr.context}
-          </p>
-        </details>
-      )}
     </div>
   );
 }

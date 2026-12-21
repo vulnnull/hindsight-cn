@@ -726,7 +726,9 @@
     "chunkingLabel": "分块方式",
     "chunkingDescription": "提取前如何切分文档（实验性）。固定按分块大小的字符数切分。扫描会先阅读整段对话的提纲，在一个任务或话题结束处切分，并整体提取每一段；其他文本按固定方式切分。 Chunks 提取模式和批量提取始终按固定方式切分。",
     "chunkingFixed": "固定（按大小）",
-    "chunkingScan": "扫描（对话按话题）"
+    "chunkingScan": "扫描（对话按话题）",
+    "sessionRetentionDaysLabel": "轮次保留天数",
+    "sessionRetentionDaysDescription": "会话轮次、检查和想法的保留时长。0 表示永久保留。尚未保存到记忆中的轮次不会被删除。留空则使用服务器默认值。"
   },
   "bankOperations": {
     "title": "后台操作",
@@ -3166,7 +3168,9 @@
       "final_rewrite": "模型调用：改写回答",
       "closing_done": "模型调用：完成",
       "round_query": "把时刻转成一次搜索",
-      "decision_rank": "决策模型：给记忆排序"
+      "decision_rank": "决策模型：给记忆排序",
+      "decision_pick": "挑出了重要的记忆",
+      "abstain_answer": "决定是否开口"
     },
     "flow": {
       "messages": "收到的消息",
@@ -3385,6 +3389,64 @@
       "known": "已知道 {count}",
       "all_clear": "不需要 {count}",
       "outdated": "错误 {count}"
-    }
+    },
+    "ridgeline": {
+      "title": "你的每一天",
+      "loading": "正在加载活动…",
+      "height": "高度：你发送的提示词",
+      "fill": {
+        "used": "已采用的想法",
+        "known": "已经知道的想法",
+        "outdated": "错误的想法",
+        "other": "想法，不需要或尚无回复"
+      },
+      "sessionTitle": "这个会话的时间变化",
+      "prompts": "已发送的提示词",
+      "sessionHeight": "高度：轮次（提示词、回复、工具调用）",
+      "turns": "轮次",
+      "weekOf": "{day} 那一周",
+      "per": {
+        "week": "每周一行",
+        "month": "每月一行"
+      },
+      "error": "无法加载活动图表。"
+    },
+    "traceTimeline": "时间线",
+    "traceTokens": "令牌",
+    "thoughtsPitch": {
+      "badge": "这个会话的想法已关闭",
+      "title": "让 Hindsight 和你的代理一起思考",
+      "lead": "开启想法后，Hindsight 会在代理工作时跟着阅读，当你的记忆已经知道某件重要的事时就会开口。",
+      "followsTitle": "实时跟进工作",
+      "followsBody": "每个请求和每批修改都会和这个记忆库记住的内容比对。",
+      "knowsTitle": "找回已经做出的决定",
+      "knowsBody": "过去的决定、已修复的 bug、约定及其原因：在代理重复犯错之前。",
+      "answersTitle": "代理会回复每个想法",
+      "answersBody": "已采用、已经知道、不需要或错误，让你清楚看到哪些有帮助。",
+      "turnOn": "开启想法",
+      "settings": "会话设置",
+      "note": "从下一轮开始。开启想法后，每次检查都会使用你的 LLM。",
+      "exampleLabel": "想法长这样",
+      "exampleFrom": "Hindsight 想法 #128",
+      "exampleThought": "在修改 client.py 里的重试循环之前：退避上限是故意设为 30 秒的。等待更久会让 worker 错过租约，把任务执行两次。",
+      "exampleSource": "来自从先前会话中召回的一个决定",
+      "exampleAgent": "代理的回复",
+      "exampleAnswer": "多亏 Hindsight 想法 #128，我保留了 30 秒上限，只修复了抖动。",
+      "bankProof": "的想法在这个记忆库的其他会话中有帮助（已采用或已经知道），共 {count} 个经代理回复"
+    },
+    "feed": {
+      "why": "为什么开口",
+      "whyRequest": "你刚刚问了：",
+      "whyWork": "代理正在做：",
+      "how": "它是怎么得出的",
+      "conversation": "前后的对话"
+    },
+    "dialogQuoted": "想法引用的原话，来自：",
+    "dialogFullTrace": "完整追踪",
+    "dialogTraceQuestion": "Hindsight 向记忆提出的问题",
+    "dialogTraceContext": "它得知的工作情况",
+    "dialogTraceSteps": "记录下的每一步",
+    "dialogTraceAnswer": "变成想法之前写出的回答",
+    "traceTokCount": "{count} 令牌"
   }
 }

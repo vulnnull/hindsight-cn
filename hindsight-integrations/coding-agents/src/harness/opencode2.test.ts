@@ -331,7 +331,12 @@ describe("opencode2 teardown waits for the last write-back (#7671)", () => {
           })
       ),
     };
-    const core = new RuntimeCore(client as never, "bank-1", resolveConfig({}), "opencode2");
+    const core = new RuntimeCore(
+      client as never,
+      "bank-1",
+      resolveConfig({ sessionsApi: false }),
+      "opencode2"
+    );
     const fake = fakeContext();
     // The host is still answering the transcript read when the run starts to exit.
     let answer: ((m: unknown[]) => void) | undefined;
@@ -379,7 +384,12 @@ describe("opencode2 write-back across a compaction (#6314)", () => {
         sent.push({ mode: (rest[4] as { updateMode?: string }).updateMode ?? "replace", content });
       }),
     };
-    const core = new RuntimeCore(client as never, "bank-1", resolveConfig({}), "opencode2");
+    const core = new RuntimeCore(
+      client as never,
+      "bank-1",
+      resolveConfig({ sessionsApi: false }),
+      "opencode2"
+    );
 
     const user = (text: string) => ({ type: "user", text });
     const assistant = (text: string) => ({ type: "assistant", content: [{ type: "text", text }] });

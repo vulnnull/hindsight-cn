@@ -10,6 +10,7 @@ they read back by ``seq``, typed by role, and a search of the bank's sessions fi
 Two flag stories follow: a session that drops its turns once saved, and one that has thoughts
 but no document. Another replays an old conversation: its memories keep the conversation's date.
 The last story runs one request as two sessions: nothing carries over, and each check links to its model calls.
+The first story also reads the session back as the days chart does: prompts and thoughts per time bucket.
 """
 
 from __future__ import annotations
@@ -136,6 +137,18 @@ async def test_a_watched_session_hears_the_decision_once_and_its_turn_is_saved(c
     assert logged.feedback.verdict == "used" and logged.feedback.reason == "I read K as binary."
     # The files the work changed, by name and size only.
     assert [(f.path, f.added, f.removed) for f in s.files] == [("pkg/quantity.py", 3, 1)]
+
+    # The days chart reads the same story back in one call, counted per time bucket: the one prompt
+    # (its retry stored once), and the thought by what the agent said of it.
+    activity = await client.sessions.get_session_activity(decided_bank)
+    assert activity.bucket_minutes == 5
+    assert sum(b.count for b in activity.turns) == 1
+    assert [(b.verdict, b.count) for b in activity.thoughts] == [("used", 1)]
+    # One session by the minute, every turn: the prompt and the agent's reply.
+    one = await client.sessions.get_session_activity(decided_bank, session_id=session, role="any", bucket_minutes=1)
+    assert one.bucket_minutes == 1 and sum(b.count for b in one.turns) == 2
+    with pytest.raises(NotFoundException):
+        await client.sessions.get_session_activity(decided_bank, session_id="no-such-session")
 
     # The turns read back in order, typed by who said them, the agent's reply as it was sent.
     turns = await client.sessions.list_session_turns(decided_bank, session)

@@ -50,19 +50,28 @@ from typing import TYPE_CHECKING, Any, get_args
 from pydantic import BaseModel, TypeAdapter
 
 from ...config import get_config
-from ...extensions import BankReadOperation, BankWriteOperation
+from ...extensions import (
+    BankReadOperation,
+    BankWriteOperation,
+    OperationValidationError,
+    SessionSearchResult,
+    SessionTurnsAppended,
+)
 from ...worker.exceptions import DeferOperation
 from ..db_utils import acquire_with_retry, escape_like
 from ..llm_trace import new_trace_context, reset_trace_context, set_trace_context
 from ..llm_wrapper import sanitize_value
 from ..schema import fq_table
+from ..token_encoding import count_tokens
 from . import watch as W
 from .models import (
     MAX_EVENT_TEXT,
+    AssistantTurn,
     ContentPart,
     FileChange,
     MomentRecord,
     SavedTurn,
+    SessionActivity,
     SessionAppendRequest,
     SessionAppendResponse,
     SessionDetail,
@@ -78,6 +87,7 @@ from .models import (
     SessionTurn,
     SessionTurnsResponse,
     SessionUpdateRequest,
+    ThoughtCount,
     ThoughtFeedback,
     ThoughtLog,
     ThoughtTrace,
@@ -85,7 +95,7 @@ from .models import (
     TraceStep,
     Verdict,
 )
-from .turns import PostgresTurnStore, RoutedTurnStore, TurnSearch, TurnStore
+from .turns import PostgresTurnStore, RoutedTurnStore, TurnSearch, TurnStore, epoch_bucket_sql
 from .watch import RepeatReason
 
 if TYPE_CHECKING:
@@ -118,6 +128,8 @@ CHECK_MAX_LLM_CALLS = 3
 # four ran the full 300 s. 60 s until 2026-12-17: once a check ran the full reflect loop, 4 of 50
 # checks of a seven-task sde-bench round hit it, each a thought lost.
 CHECK_TIMEOUT_S = 120
+# The operation a check is to the validator hooks (ReflectContext.operation): its own, not "reflect".
+SESSION_CHECK_OPERATION = "session_check"
 # A source sentence backing a note this weakly (W.quote_score) is not quoted: see _source_of.
 MIN_QUOTE_SCORE = 3
 # A turn that leaves this many turns unsaved without ending is saved anyway: in beta an agent working
@@ -322,7 +334,12 @@ def _now() -> datetime:
 def _checking(pending: bool, checking_since: datetime | None) -> bool:
     if pending:
         return True
-    return checking_since is not None and (_now() - checking_since).total_seconds() < CHECKING_STALE_S
+    if checking_since is None:
+        return False
+    # Oracle returns its TIMESTAMP WITH TIME ZONE columns naive, in UTC.
+    if checking_since.tzinfo is None:
+        checking_since = checking_since.replace(tzinfo=timezone.utc)
+    return (_now() - checking_since).total_seconds() < CHECKING_STALE_S
 
 
 def _action_line(tool: str, data: dict[str, Any]) -> str:
@@ -363,6 +380,16 @@ def _turn_of(m: SessionMessage, seq: int, at: datetime) -> SessionTurn | None:
         raw["tool_call_id"] = m.tool_call_id or ""
         raw["is_error"] = m.is_error
     return _TURN.validate_python(sanitize_value(raw))
+
+
+def _stored_tokens(t: SessionTurn) -> int:
+    """What a turn keeps, in tokens: its text, and each tool call's name and arguments (the
+    ``on_session_turns_appended`` figure)."""
+    n = count_tokens(t.content) if t.content else 0
+    for c in t.tool_calls if isinstance(t, AssistantTurn) else []:
+        args = c.function.arguments
+        n += count_tokens(c.function.name + (args if isinstance(args, str) else json.dumps(args)))
+    return n
 
 
 def _saved_lines(t: SessionTurn) -> list[SavedTurn]:
@@ -731,11 +758,10 @@ class SessionService:
                 UPDATE {fq_table("sessions")}
                 SET watch_state = CASE WHEN $7 = 1 THEN $3::jsonb ELSE watch_state END,
                     settings = $4::jsonb, metadata = $5::jsonb, last_seq = $6,
-                    request_file = CASE WHEN $8 = 1 THEN $15 ELSE request_file END,
-                    message_count = message_count + $9, acked_thought = $10,
-                    verdicts = $11::jsonb, turns_since_save = $12, last_turn_end = $13,
-                    last_event_at = CASE WHEN $9 > 0 THEN now() ELSE last_event_at END,
-                    pending_since = CASE WHEN $14 = 1 THEN COALESCE(pending_since, now()) ELSE NULL END,
+                    message_count = message_count + $8, acked_thought = $9,
+                    verdicts = $10::jsonb, turns_since_save = $11, last_turn_end = $12,
+                    last_event_at = CASE WHEN $8 > 0 THEN now() ELSE last_event_at END,
+                    pending_since = CASE WHEN $13 = 1 THEN COALESCE(pending_since, now()) ELSE NULL END,
                     updated_at = now()
                 WHERE bank_id = $1 AND session_id = $2
                 """,
@@ -750,7 +776,6 @@ class SessionService:
                 # ids of the latest 2000 messages used to be rewritten here too (~80 KB an append);
                 # the turn store now finds a resent message by its id.
                 1 if state.model_dump_json() != loaded_state else 0,
-                1 if state.request_file != request_file else 0,
                 len(fresh),
                 acked,
                 json.dumps(verdicts),
@@ -758,8 +783,16 @@ class SessionService:
                 last_turn_end,
                 # An int compared to 1, not a bare bool bind: Oracle's CASE WHEN takes a condition.
                 1 if state.pending is not None else 0,
-                state.request_file or None,
             )
+            if state.request_file != request_file:
+                # Its own statement, not a CASE in the one above: Oracle types a CASE from a text
+                # bind and then refuses the CLOB column in the other branch (ORA-00932, #7718).
+                await conn.execute(
+                    f"UPDATE {fq_table('sessions')} SET request_file = $3 WHERE bank_id = $1 AND session_id = $2",
+                    bank_id,
+                    session_id,
+                    state.request_file or None,
+                )
             if passed:
                 await self._record(
                     conn,
@@ -796,6 +829,8 @@ class SessionService:
         # is retried whole when the new bank's index DDL loses a deadlock (#5830).
         done = await engine._write_in_bank(bank_id, request_context, _write)
         fresh, turns, settings, state = done.fresh, done.turns, done.settings, done.state
+        if turns:
+            await self._turns_appended(bank_id, session_id, turns, request_context)
         last_seq, turns_since_save, out, checking = done.last_seq, done.turns_since_save, done.out, done.checking
         # Only when this append brought something: a new moment to check, or turns to save. Either one
         # that cannot wait (a moment, a save due by turns) wakes a sync parked until the idle save.
@@ -805,6 +840,28 @@ class SessionService:
         if moment or (settings.document and unsaved and (turns or due)):
             await self._queue_sync(bank_id, session_id, request_context, now=moment or (settings.document and due))
         return SessionAppendResponse(thoughts=out, checking=checking)
+
+    async def _turns_appended(
+        self, bank_id: str, session_id: str, turns: list[SessionTurn], request_context: RequestContext
+    ) -> None:
+        """Tell the validator what the committed turns weigh (``on_session_turns_appended``)."""
+        validator = self._engine._operation_validator
+        if validator is None:
+            return
+        try:
+            await validator.on_session_turns_appended(
+                SessionTurnsAppended(
+                    bank_id=bank_id,
+                    session_id=session_id,
+                    request_context=request_context,
+                    turns=len(turns),
+                    tokens=sum(_stored_tokens(t) for t in turns),
+                    from_seq=turns[0].seq,
+                    to_seq=turns[-1].seq,
+                )
+            )
+        except Exception as e:  # the turns are committed: a hook that fails must not fail the append
+            logger.warning(f"Post-append session hook error (non-fatal): {e}")
 
     @staticmethod
     def _apply_feedback(
@@ -1085,6 +1142,7 @@ class SessionService:
         context = W.situation(goal, m, list(state.sent), aside, state.request_file, list(state.earlier_goals))
         asked = W.question(state)
         text, error = "", None
+        refused: str | None = None
         memories: list[TraceMemory] = []
         steps: list[TraceStep] = []
         # The check's own trace, bound around reflect: reflect joins a bound run of its own operation
@@ -1112,6 +1170,9 @@ class SessionService:
                     exclude_mental_models=True,
                     evidence_text_only=True,
                     _max_llm_calls=CHECK_MAX_LLM_CALLS,
+                    # Its own operation to the validator: a deployment can gate or meter checks apart
+                    # from the reflects callers ask for, though the check runs with an internal context.
+                    _validator_operation=SESSION_CHECK_OPERATION,
                     # Reflect's own bar for every check: a stricter one for requests (0.5, from beta's
                     # rule-only heads-ups) was dropped with the open question, which should lean to speaking.
                     request_context=rc,
@@ -1129,6 +1190,9 @@ class SessionService:
         except TimeoutError:
             logger.warning(f"session check timed out for {bank_id}/{session_id} after {CHECK_TIMEOUT_S}s")
             error = "timeout"
+        except OperationValidationError as e:  # the validator refused the check: not a failure
+            logger.info(f"session check refused for {bank_id}/{session_id}: {e.reason}")
+            refused = e.reason or "not allowed"
         except Exception as e:  # a failed check is counted and the session goes on: notes are best-effort
             logger.warning(f"session check failed for {bank_id}/{session_id}: {e}")
             error = "failed"
@@ -1141,7 +1205,8 @@ class SessionService:
         # it was told what the agent already had: what it writes goes out. A second decision call on
         # the written note ("worth interrupting for?") was dropped as too costly (2026-12-08), and so
         # was the credential filter: memory defense keeps secrets out of the bank in the first place.
-        outcome = "error" if error else "silent"
+        # A refused check was taken but not checked: `skipped`, which no count of checks includes.
+        outcome = f"skipped: {refused}" if refused else "error" if error else "silent"
         source: SourcePick | None = None
         repeat: RepeatReason | None = None
         if text and not error:
@@ -1620,7 +1685,89 @@ class SessionService:
         await self._authorize(bank_id, request_context, read=BankReadOperation.SEARCH_SESSIONS)
         await self._engine._require_bank_exists(bank_id)
         found = await self.turns.search(bank_id, search)
+        validator = self._engine._operation_validator
+        if validator is not None:
+            try:
+                await validator.on_session_search_complete(
+                    SessionSearchResult(
+                        bank_id=bank_id,
+                        query=search.query,
+                        request_context=request_context,
+                        result_count=len(found.hits),
+                    )
+                )
+            except Exception as e:  # metering is the extension's concern: the search already ran
+                logger.warning(f"Post-session-search hook error (non-fatal): {e}")
         return SessionSearchResponse(hits=found.hits, more=found.more)
+
+    async def activity(
+        self,
+        bank_id: str,
+        *,
+        session_id: str | None = None,
+        role: str | None = "user",
+        start: datetime | None = None,
+        end: datetime | None = None,
+        bucket_minutes: int = 5,
+        request_context: RequestContext,
+    ) -> SessionActivity:
+        """The bank's (or one session's) turns, only ``role``'s when set (the prompts, by default), and
+        thoughts by verdict, counted per ``bucket_minutes`` bucket in ``[start, end)``: what a chart of
+        the days needs, in one read instead of every turn. A thought's time is its moment's (``at``):
+        when the check ended and the thought was written."""
+        await self._authorize(bank_id, request_context, read=BankReadOperation.LIST_SESSIONS)
+        await self._engine._require_bank_exists(bank_id)
+        if session_id is not None:
+            await self._require(bank_id, session_id)
+        backend = await self._engine._get_backend()
+
+        async def all_sessions() -> list[str]:
+            # Only a turn store that reads session by session asks for the list.
+            async with acquire_with_retry(backend) as conn:
+                rows = await conn.fetch(f"SELECT session_id FROM {fq_table('sessions')} WHERE bank_id = $1", bank_id)
+            return [r["session_id"] for r in rows]
+
+        async with acquire_with_retry(backend) as conn:
+            verdict = (
+                "JSON_VALUE(thought, '$.feedback.verdict')" if _oracle(conn) else "thought->'feedback'->>'verdict'"
+            )
+            bucket = epoch_bucket_sql(conn, "at", bucket_minutes * 60)
+            where = "bank_id = $1 AND thought_seq IS NOT NULL"
+            args: list[Any] = [bank_id]
+            for column, op, value in (("session_id", "=", session_id), ("at", ">=", start), ("at", "<", end)):
+                if value is not None:
+                    args.append(value)
+                    where += f" AND {column} {op} ${len(args)}"
+            rows = await conn.fetch(
+                f"""
+                SELECT {bucket} AS bucket, {verdict} AS verdict, COUNT(*) AS n FROM {fq_table("session_moments")}
+                WHERE {where} GROUP BY {bucket}, {verdict} ORDER BY {bucket}
+                """,
+                *args,
+            )
+        turns = await self.turns.turn_counts(
+            bank_id,
+            session_id,
+            all_sessions=all_sessions,
+            role=role,
+            start=start,
+            end=end,
+            bucket_minutes=bucket_minutes,
+        )
+        size = timedelta(minutes=bucket_minutes)
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return SessionActivity(
+            bucket_minutes=bucket_minutes,
+            turns=turns,
+            thoughts=[
+                ThoughtCount(
+                    at=epoch + size * int(r["bucket"]),
+                    verdict=r["verdict"] if r["verdict"] in VERDICTS else None,
+                    count=int(r["n"]),
+                )
+                for r in rows
+            ],
+        )
 
     async def update(
         self, bank_id: str, session_id: str, request: SessionUpdateRequest, *, request_context: RequestContext

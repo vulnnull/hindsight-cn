@@ -381,14 +381,20 @@ interface ListedSession {
 
 /**
  * What the run retained, read back from the server: the `conversation:<id>` document, or, for a
- * harness that streams into a session (core/session-sync.ts — codex and claude-code by default),
+ * harness that saves through a session (every harness by default: core/session-sync.ts for codex
+ * and claude-code, core/session-turns.ts for the rest),
  * that session's turns. A session saves its turns into the same document only every
  * `save_every_turns` turns or after minutes idle, so a one-prompt run leaves the document unwritten
  * while the turns already sit on the server (#7677). Both are read from the server, so the caller's
  * marker check proves the prompt reached the bank either way; the session only counts when it
  * saves into a conversation document (`settings.document`), the same document the old path checks.
  */
-export async function getRetainedConversation(run: E2eRun): Promise<unknown> {
+export async function getRetainedConversation(
+  run: E2eRun,
+  /** Only a session counts: every harness goes through the sessions API by default
+   *  (`sessionsApi`), so a document written by the per-turn write-back means it fell back. */
+  opts: { sessionOnly?: boolean } = {}
+): Promise<unknown> {
   const headers: Record<string, string> = {};
   if (run.apiToken) headers.Authorization = `Bearer ${run.apiToken}`;
   const bankUrl = `${run.apiUrl.replace(/\/$/, "")}/v1/default/banks/${encodeURIComponent(run.bankId)}`;
@@ -413,7 +419,7 @@ export async function getRetainedConversation(run: E2eRun): Promise<unknown> {
         `/documents?tags=${encodeURIComponent(harnessTag)}&tags_match=all`
       )) as { items?: Array<{ id?: string }> };
       const id = listed.items?.find((item) => item.id?.startsWith("conversation:"))?.id;
-      if (id) return await getJson(`/documents/${encodeURIComponent(id)}`);
+      if (id && !opts.sessionOnly) return await getJson(`/documents/${encodeURIComponent(id)}`);
 
       // The run's bank is new, so its sessions are this run's. A server without sessions answers
       // 404 here, and only the document above can count.

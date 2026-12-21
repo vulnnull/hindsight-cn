@@ -279,6 +279,16 @@ export interface SessionDetail extends SessionSummary {
   save_every_turns?: number;
 }
 
+/** When each turn was said and each thought written: what the days chart draws. */
+export interface SessionActivity {
+  /** Each bucket's length; a bucket's `at` is its start. Only buckets with something in them. */
+  bucket_minutes: number;
+  /** Turns per bucket: the prompts, or every turn with `role: "any"`. Oldest first. */
+  turns: Array<{ at: string; count: number }>;
+  /** Thoughts per bucket and verdict. Oldest first. */
+  thoughts: Array<{ at: string; verdict: SessionVerdict | null; count: number }>;
+}
+
 /** What every session a list matches adds up to, not only the page. */
 export interface SessionTotals {
   thought_count: number;
@@ -1558,6 +1568,30 @@ export class ControlPlaneClient {
       bankApi(bankId, `/sessions${query ? `?${query}` : ""}`),
       undefined,
       // Polled every few seconds: a blip must not stack up toasts.
+      { suppressErrorToast: true }
+    );
+  }
+
+  /** Every prompt and thought of the bank's sessions (or one session), by time. */
+  async getSessionActivity(
+    bankId: string,
+    options: {
+      sessionId?: string;
+      role?: "user" | "any";
+      bucketMinutes?: number;
+      start_date?: string;
+      end_date?: string;
+    } = {}
+  ) {
+    const params = new URLSearchParams();
+    if (options.sessionId) params.set("session_id", options.sessionId);
+    if (options.role) params.set("role", options.role);
+    if (options.bucketMinutes) params.set("bucket_minutes", String(options.bucketMinutes));
+    if (options.start_date) params.set("start_date", options.start_date);
+    if (options.end_date) params.set("end_date", options.end_date);
+    return this.fetchApi<SessionActivity>(
+      bankApi(bankId, `/sessions/activity?${params}`),
+      undefined,
       { suppressErrorToast: true }
     );
   }

@@ -1,0 +1,89 @@
+---
+sidebar_position: 1
+---
+
+import CodeSnippet from '@site/src/components/CodeSnippet';
+import pythonSdkPy from '!!raw-loader!@site/examples/api/python-sdk.py';
+
+# Python Client
+
+Official HTTP client for the Hindsight API. Use this when you have a Hindsight server already running — locally, in Docker, or as a managed service — and you want a typed Python client to talk to it.
+
+If you want to **embed and run a Hindsight server in your Python process** (no external server required), see [Embedded Python (hindsight-all)](./hindsight-all.md) instead.
+
+## Installation
+
+```bash
+pip install hindsight-client
+```
+
+## Quick Start
+
+<CodeSnippet code={pythonSdkPy} section="quickstart" language="python" />
+
+## Client Initialization
+
+<CodeSnippet code={pythonSdkPy} section="client-init" language="python" />
+
+For operations the helper methods don't cover, the client also exposes the full generated API as async namespaces (`client.banks`, `client.memory`, `client.documents`, `client.mental_models`, `client.directives`, ...). Their methods must be awaited.
+
+## Core Operations
+
+### Version and Feature Checks
+
+<CodeSnippet code={pythonSdkPy} section="get-version" language="python" />
+
+The async client method is available as `await client.aget_version()`.
+
+### Retain (Store Memory)
+
+<CodeSnippet code={pythonSdkPy} section="retain" language="python" />
+
+### Retain Batch
+
+<CodeSnippet code={pythonSdkPy} section="retain-batch" language="python" />
+
+### Recall (Search)
+
+<CodeSnippet code={pythonSdkPy} section="recall" language="python" />
+
+### Recall with Chunks
+
+<CodeSnippet code={pythonSdkPy} section="recall-chunks" language="python" />
+
+### Reflect (Generate Response)
+
+<CodeSnippet code={pythonSdkPy} section="reflect" language="python" />
+
+## Bank Management
+
+### Create Bank
+
+<CodeSnippet code={pythonSdkPy} section="create-bank" language="python" />
+
+### List Memories
+
+<CodeSnippet code={pythonSdkPy} section="list-memories" language="python" />
+
+## Async Support
+
+All methods have async versions prefixed with `a`:
+
+<CodeSnippet code={pythonSdkPy} section="async" language="python" />
+
+## Context Manager
+
+<CodeSnippet code={pythonSdkPy} section="context-manager" language="python" />
+
+## Bring Your Own HTTP Client
+
+By default the client sends requests with its own aiohttp session. If your code runs on event loops it does not own (`asyncio.run` per call, short-lived worker threads), you may want it on the same HTTP stack as the rest of your app instead. Pass `rest_client=` to `ApiClient` (or to `Hindsight`):
+
+<CodeSnippet code={pythonSdkPy} section="custom-http-client" language="python" />
+
+The object you pass must provide:
+
+- `async request(method, url, headers=None, body=None, post_params=None, _request_timeout=None)`, returning a response with `status`, `reason`, `data`, `async read()`, `getheader(name, default=None)` and `getheaders()` (the same shape as `hindsight_client_api.rest.RESTResponse`).
+- `async close()`.
+
+A client you pass in is yours: `close()`, `aclose()` and `async with` leave it open. When you don't pass one, the library creates its own and closes it as before.

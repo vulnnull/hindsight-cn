@@ -242,6 +242,9 @@ import type {
   GetPageTreeResponses,
   GetReadinessData,
   GetReadinessResponses,
+  GetSessionActivityData,
+  GetSessionActivityErrors,
+  GetSessionActivityResponses,
   GetSessionData,
   GetSessionErrors,
   GetSessionResponses,
@@ -1775,6 +1778,20 @@ export const searchSessions = <ThrowOnError extends boolean = false>(
     url: "/v1/default/banks/{bank_id}/sessions/search",
     ...options,
   });
+
+/**
+ * Session activity over time
+ *
+ * How many turns were said (the user's prompts by default, `role=any` for every turn) and how many thoughts were written, by the agent's verdict, per time bucket, across the bank's sessions or one of them: what a chart of the days needs, in one call. Only buckets with something in them are listed.
+ */
+export const getSessionActivity = <ThrowOnError extends boolean = false>(
+  options: Options<GetSessionActivityData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    GetSessionActivityResponses,
+    GetSessionActivityErrors,
+    ThrowOnError
+  >({ url: "/v1/default/banks/{bank_id}/sessions/activity", ...options });
 
 /**
  * Read a session's turns

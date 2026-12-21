@@ -1030,6 +1030,10 @@ class HindsightMemoryProvider(MemoryProvider):
         self._sessions_api, self._thoughts = False, False
         self._session_link: SessionLink | None = None
         self._session_turn = 0
+        # In every message id: the server keeps the first message with an id, and a resumed chat or a
+        # rebuilt agent counts turns from 1 again, so without it the new turns reuse the old ids and
+        # are dropped.
+        self._session_run = uuid.uuid4().hex[:8]
         self._turn_started = False
         self._sent_calls: set[str] = set()  # tool calls this turn already sent live
         self._retain_source = _DEFAULT_RETAIN_SOURCE
@@ -2766,11 +2770,15 @@ class HindsightMemoryProvider(MemoryProvider):
         self._session_turn += 1
         self._turn_started = True
         # Cleaned like the turn's end sends it: the server keeps the first copy of an id.
-        prompt = _clean_messages([{"id": f"t{self._session_turn}:0", "role": "user", "content": message}])
+        prompt = _clean_messages([{"id": f"t{self._turn_label()}:0", "role": "user", "content": message}])
         try:
             link.append(_stamped(prompt))
         except Exception as exc:
             logger.warning("Hindsight session: prompt not sent: %s", exc)
+
+    def _turn_label(self) -> str:
+        """The current turn in message ids: this provider's run, then its turn number."""
+        return f"{self._session_run}.{self._session_turn}"
 
     def _session_thoughts(self) -> str:
         link = self._session() if self._thoughts else None
@@ -2793,7 +2801,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._turn_started = False
         # Ids first, then the shared cleanup (as the per-turn retain does): a dropped row must not
         # shift the ids of the rows after it.
-        turn = _clean_turn(turn_messages(transcript, self._session_turn, self._sent_calls), bot_label)
+        turn = _clean_turn(turn_messages(transcript, self._turn_label(), self._sent_calls), bot_label)
         self._sent_calls = set()
         if turn.skipped:
             logger.debug("sync_turn: nothing of the turn sent to the session (%s)", turn.skipped)
@@ -2828,7 +2836,7 @@ class HindsightMemoryProvider(MemoryProvider):
             # still reaches the session with the turn's end.
             link.append(
                 _stamped(
-                    _clean_messages(tool_call_messages(self._session_turn, tool_call_id, tool_name, args, result))
+                    _clean_messages(tool_call_messages(self._turn_label(), tool_call_id, tool_name, args, result))
                 ),
                 timeout=_TOOL_RESULT_SEND_TIMEOUT_S,
             )
@@ -3434,6 +3442,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._session_context_block = None
         # The new Hermes session is a new Hindsight session; the old one goes idle and saves itself.
         self._session_link, self._session_turn, self._turn_started = None, 0, False
+        self._session_run = uuid.uuid4().hex[:8]  # switching back to an earlier session must not reuse its ids
         self._sent_calls = set()
         logger.debug(
             "Hindsight on_session_switch: new_session=%s parent=%s reset=%s doc=%s",

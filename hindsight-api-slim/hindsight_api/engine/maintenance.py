@@ -70,7 +70,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from ..config import ConfigLike, get_config
+from ..config import ConfigLike, get_config, normalize_config_dict
 from ..models import RequestContext
 from ..schema_context import _current_schema
 from .db_utils import acquire_with_retry
@@ -109,6 +109,20 @@ _STOP_CANCEL_GRACE_SECONDS = 5.0
 _RETENTION_BATCH_SIZE = 2000
 # Retention tables keyed by (bank_id, session_id, seq) instead of an id.
 _SESSION_TABLES = ("session_moments", "session_turns")
+# Session retention is per bank (``session_retention_days`` in a bank's config), so discovery cannot
+# use one server window: it asks for session rows at least this old, and each schema found is then
+# purged by its banks' own windows. A day, so a bank set to 1 is still found.
+_SESSION_MIN_DISCOVERY_DAYS = 1
+
+
+@dataclass(frozen=True)
+class _BankFilter:
+    """Which banks' rows one session purge pass may delete: ``only`` these, or all but ``exclude``."""
+
+    only: list[str] | None = None
+    exclude: list[str] | None = None
+
+
 # The seq bound that reaches every turn of a session (a store's seq is a uint64).
 _EVERY_TURN = 2**63 - 1
 
@@ -225,7 +239,9 @@ class MaintenanceLoop:
         sweep_on = cfg.retention_sweep_interval_seconds > 0
         audit_on = sweep_on and cfg.audit_log_retention_days > 0
         llm_on = sweep_on and cfg.llm_trace_enabled and cfg.llm_trace_retention_days > 0
-        sessions_on = sweep_on and cfg.enable_sessions and cfg.session_retention_days > 0
+        # Not gated on the server's session_retention_days: a bank can set its own (per-bank config),
+        # so a bank may keep its sessions for a while on a server that keeps them forever.
+        sessions_on = sweep_on and cfg.enable_sessions
         mm_refresh_on = cfg.mental_model_refresh_tick_seconds > 0
         op_cleanup_on = cfg.operation_cleanup_interval_seconds > 0 and cfg.operation_retention_days > 0
         attachment_sweep_on = cfg.attachment_sweep_interval_seconds > 0
@@ -324,9 +340,9 @@ class MaintenanceLoop:
         if cfg.llm_trace_enabled and cfg.llm_trace_retention_days > 0:
             await self._purge_expired("llm_requests", "started_at", cfg.llm_trace_retention_days)
         # Only while sessions are on: with them off the tables are empty, and the sweep stays as it was.
-        if cfg.enable_sessions and cfg.session_retention_days > 0:
-            await self._purge_expired("session_moments", "at", cfg.session_retention_days)
-            await self._purge_expired("session_turns", "created_at", cfg.session_retention_days)
+        if cfg.enable_sessions:
+            await self._purge_expired_sessions("session_moments", "at", cfg.session_retention_days)
+            await self._purge_expired_sessions("session_turns", "created_at", cfg.session_retention_days)
             await self._expire_store_turns(cfg.session_retention_days)
 
     async def _purge_expired(self, table: str, ts_col: str, days: int) -> int:
@@ -365,6 +381,84 @@ class MaintenanceLoop:
                 logger.info(f"Retention sweep {schema}.{table}: DELETE {deleted}")
         return total
 
+    async def _purge_expired_sessions(self, table: str, ts_col: str, default_days: int) -> int:
+        """``_purge_expired`` for a session table, by each bank's ``session_retention_days``.
+
+        A bank's own value (per-bank config) wins over the server's ``default_days``; 0 keeps forever.
+        Discovery asks for rows older than ``_SESSION_MIN_DISCOVERY_DAYS`` rather than the server's
+        window, so a schema whose banks keep sessions shorter than the server is still found. Per
+        schema found: one read of the banks that set a value, then one bounded purge per distinct
+        window (the banks on the server's value, then each group of banks sharing a value of their own).
+        Returns the number of rows deleted by *this* process.
+        """
+        backend = self._engine._backend
+        try:
+            async with acquire_with_retry(backend, max_retries=1) as conn:
+                rows = await conn.fetch(
+                    f"SELECT * FROM {fq_routine('schemas_with_expired_rows')}($1, $2, $3)",
+                    table,
+                    ts_col,
+                    _SESSION_MIN_DISCOVERY_DAYS,
+                )
+        except Exception as e:
+            logger.warning(f"Retention sweep discovery failed for {table}: {e}")
+            return 0
+
+        now = datetime.now(timezone.utc)
+        total = 0
+        for row in rows:
+            schema = row[0]
+            qschema = '"' + schema.replace('"', '""') + '"'
+            try:
+                own = await self._bank_session_retention(schema)
+                windows: list[tuple[int, _BankFilter]] = []
+                if default_days > 0:
+                    windows.append((default_days, _BankFilter(exclude=sorted(own))))
+                by_days: dict[int, list[str]] = {}
+                for bank_id, days in own.items():
+                    if days > 0:
+                        by_days.setdefault(days, []).append(bank_id)
+                windows += [(days, _BankFilter(only=sorted(banks))) for days, banks in sorted(by_days.items())]
+                deleted = 0
+                for days, banks in windows:
+                    deleted += await self._purge_table_in_batches(
+                        f"{qschema}.{table}", ts_col, now - timedelta(days=days), banks=banks
+                    )
+            except Exception as e:
+                logger.warning(f"Retention sweep failed for {schema}.{table}: {e}")
+                continue
+            if deleted:
+                total += deleted
+                logger.info(f"Retention sweep {schema}.{table}: DELETE {deleted}")
+        return total
+
+    async def _bank_session_retention(self, schema: str) -> dict[str, int]:
+        """The banks of ``schema`` that set ``session_retention_days`` in their config, with the value.
+
+        Read straight off ``banks.config`` (either key form: the field name or its env var name), so
+        the sweep needs no request context per bank. The text match only narrows the rows read; the
+        value comes from the parsed config, and one that is not a non-negative integer is ignored
+        (the bank falls back to the server's value, as config resolution does).
+        """
+        out: dict[str, int] = {}
+        async with acquire_with_retry(self._engine._backend, max_retries=1) as conn:
+            rows = await conn.fetch(
+                f"SELECT bank_id, config FROM {fq_table_explicit('banks', schema)} "
+                "WHERE config IS NOT NULL AND config::text ILIKE '%session_retention_days%'"
+            )
+            for r in rows:
+                raw = conn.parse_json(r["config"]) if isinstance(r["config"], str) else r["config"]
+                value = normalize_config_dict(raw or {}).get("session_retention_days")
+                if isinstance(value, bool) or value is None:
+                    continue
+                try:
+                    days = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if days >= 0:
+                    out[r["bank_id"]] = days
+        return out
+
     async def _expire_store_turns(self, days: int) -> None:
         """The same retention for the turns a bank's memories store keeps (``store_turn_store``),
         which the SQL above never sees: per bank, one ``TurnStore.expire`` naming each session and
@@ -389,7 +483,7 @@ class MaintenanceLoop:
         except Exception as e:
             logger.warning(f"Store turn retention tenant discovery failed: {e}")
             return
-        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        now = datetime.now(timezone.utc)
         for schema in sorted({t.schema for t in tenants} | {get_config().database_schema}):
             # The store derives where a bank's turns live from the schema, as a request sets it.
             token = _current_schema.set(schema)
@@ -406,13 +500,17 @@ class MaintenanceLoop:
                         bound = _EVERY_TURN if settings.get("document") in (False, "false") else r["saved_seq"]
                         if bound > 0:
                             by_bank.setdefault(r["bank_id"], {})[r["session_id"]] = int(bound)
+                own = await self._bank_session_retention(schema) if by_bank else {}
                 expired = 0
                 for bank_id, sessions in by_bank.items():
                     store = store_turn_store(bank_id)
                     if store is None:
                         continue
+                    bank_days = own.get(bank_id, days)
+                    if bank_days <= 0:  # this bank (or the server, for a bank on its value) keeps forever
+                        continue
                     try:
-                        await store.expire(bank_id, cutoff, sessions)
+                        await store.expire(bank_id, now - timedelta(days=bank_days), sessions)
                         expired += 1
                     except Exception as e:
                         logger.warning(f"Store turn retention failed for bank {bank_id} in {schema}: {e}")
@@ -423,7 +521,9 @@ class MaintenanceLoop:
             finally:
                 _current_schema.reset(token)
 
-    async def _purge_table_in_batches(self, table: str, ts_col: str, cutoff: datetime) -> int:
+    async def _purge_table_in_batches(
+        self, table: str, ts_col: str, cutoff: datetime, banks: _BankFilter | None = None
+    ) -> int:
         """Delete expired rows from one qualified table in bounded chunks.
 
         Rows are claimed oldest-first off the ``(started_at)`` index with FOR UPDATE
@@ -449,6 +549,12 @@ class MaintenanceLoop:
                 if name == "session_turns"
                 else ""
             )
+            # One bank window at a time (see _purge_expired_sessions): its banks, or all but the
+            # banks with a window of their own.
+            if banks is not None and banks.only is not None:
+                unsaved += " AND x.bank_id = ANY($3::text[])"
+            elif banks is not None and banks.exclude:
+                unsaved += " AND NOT (x.bank_id = ANY($3::text[]))"
             expired_sql = (
                 f"SELECT x.bank_id, x.session_id, x.seq FROM {table} x WHERE x.{ts_col} < $1{unsaved} "
                 f"ORDER BY x.{ts_col} LIMIT $2 FOR UPDATE SKIP LOCKED"
@@ -462,6 +568,11 @@ class MaintenanceLoop:
                 f"SELECT id FROM {table} WHERE {ts_col} < $1 ORDER BY {ts_col} LIMIT $2 FOR UPDATE SKIP LOCKED"
             )
             delete_sql = f"DELETE FROM {table} t USING expired e WHERE t.id = e.id RETURNING 1"
+        bank_args: list[Any] = [cutoff, _RETENTION_BATCH_SIZE]
+        if banks is not None and banks.only is not None:
+            bank_args.append(banks.only)
+        elif banks is not None and banks.exclude:
+            bank_args.append(banks.exclude)
         for batch in range(_RETENTION_MAX_BATCHES):
             if self._stop.is_set():
                 break
@@ -473,8 +584,7 @@ class MaintenanceLoop:
                     WITH expired AS ({expired_sql}), removed AS ({delete_sql})
                     SELECT count(*) FROM removed
                     """,
-                    cutoff,
-                    _RETENTION_BATCH_SIZE,
+                    *bank_args,
                 )
             deleted += removed
             # A short chunk means the expired range is drained — or that another

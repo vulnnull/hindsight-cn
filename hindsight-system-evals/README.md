@@ -1111,6 +1111,43 @@ Two things change on a remote target, and neither is worked around:
   purpose, for the control plane. In a shared tenant they would accumulate every
   run. `--keep-banks` opts out, for inspecting a failure.
 
+## Per-turn appends (`append-turns`)
+
+A chat agent appends every reply to one session document (the Hermes plugin with
+`retain_every_n_turns=1`). A one-shot retain of the same text hides what that costs, so
+`append-turns` replays a LoCoMo conversation one reply pair per append, with nothing batched,
+and prints per append: the document's size, wall time, LLM calls and tokens by scope (read back
+from the server's trace of the document). At the end it recalls every LoCoMo question whose
+evidence was retained and the judge checks the memories hold the gold answer. That shows how
+much of the answer recall can reach, not AMB's answer score. The conversation is read from AMB's
+checkout, never copied here.
+
+```bash
+uv run append-turns --arms fixed scan fixed-oneshot scan-oneshot --sessions 3
+uv run append-turns --arms scan --sessions 8 --turns-per-append 10 --output /tmp/append.json
+uv run append-turns --threads --arms fixed scan scan-oneshot --repeat 3   # topics that come back unnamed
+uv run append-turns --clbench path/to/session.jsonl --arms fixed-oneshot sessions-scan   # a long agent session
+```
+
+`sessions-<chunking>` posts every reply to the Sessions API instead, which saves into the session's
+document every 10 turn ends and when idle; set `HINDSIGHT_EVAL_SET_SESSION_IDLE_MS=15000` so the
+last save lands soon after the last turn. The harness waits for each save before sending more turns,
+as the gaps of a real chat would: posted back to back, queued saves fold into one and the arm turns
+into a one-shot retain. `--clbench` replays a CL-Bench agent session (JSONL `role`/`content` turns)
+and scores it with the scan launch's strict text checks: *outcome* (a memory holds the agent's answer
+and the correct value) and *joined* (that memory also names a table or column of the final query).
+Cost is priced from `--price-in` / `--price-out`, USD per million tokens.
+
+`--threads` replays the conversations in `fixtures/append-threads/` instead: two topics take turns,
+and one comes back 15-20 turns later without being named ("the earlier thing", "the one with the
+vinegar"). Each has judged checks on the stored facts, traps included. They measure whether an
+appended turn's facts still say what they refer to, which LoCoMo's chit-chat rarely tests.
+
+An arm is a bank's `retain_chunking`; `-oneshot` retains each session in one call, as the
+ceiling to compare against. The column to watch is *in/append 1st->last q*: the mean input
+tokens per append in the first and last quarter. It stays flat when an append reads only its
+new turns, and climbs when it re-reads the document (#7736).
+
 ## Benchmarks (AMB)
 
 LoComo, LongMemEval, BEAM, PersonaMem and the coding-agent suite (sde-bench) live

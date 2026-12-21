@@ -158,6 +158,8 @@ With `scan`, one LLM call reads a one-line-per-turn outline of the conversation 
 
 A conversation is JSON lines, or one JSON array, of `{"content", "role"?, "timestamp"?}` turns. Prose, markdown and a single JSON object are cut as `fixed`. The `chunks` extraction mode and batch extraction always cut as `fixed`.
 
+Appending to a conversation (`update_mode: "append"`, or a [session](../sessions.md) saving its turns) does not read the stored conversation again. New turns join the conversation's last chunk while it is under 4,000 characters, then start a chunk of their own, and only that chunk is extracted. New turns often go back to an earlier topic without naming it ("the earlier thing"), so one more LLM call reads the outline of the last 80 earlier turns and picks the ones they refer to, wherever they are; extraction sees those turns as context only and stores nothing from them.
+
 Set it per bank here, per [retain strategy](../configuration.md#retain), or server-wide with [`HINDSIGHT_API_RETAIN_CHUNKING`](../configuration.md#retain). In the control plane it is the **Chunking** selector in the bank's retain settings.
 
 Default: `fixed`

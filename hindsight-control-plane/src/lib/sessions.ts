@@ -20,7 +20,18 @@ export const SESSION_CONFIG_FIELDS = [
   ["session_index_tool_output", "sessionIndexToolOutput"],
 ] as const;
 
-export type SessionConfigEdits = Record<(typeof SESSION_CONFIG_FIELDS)[number][0], boolean | null>;
+/**
+ * How many days the bank's session turns, checks and thoughts are kept (0 = forever). Not a
+ * session flag: it is the bank's own, read by the retention sweep.
+ */
+export const SESSION_RETENTION_FIELD = "session_retention_days";
+
+export type SessionConfigEdits = Record<
+  (typeof SESSION_CONFIG_FIELDS)[number][0],
+  boolean | null
+> & {
+  session_retention_days: number | null;
+};
 
 /** The bank's own session overrides; a field it does not override is null (inherit). */
 export function sessionConfigSlice(overrides: Record<string, unknown>): SessionConfigEdits {
@@ -29,7 +40,16 @@ export function sessionConfigSlice(overrides: Record<string, unknown>): SessionC
     const value = overrides[field];
     edits[field] = typeof value === "boolean" ? value : null;
   }
+  const days = overrides[SESSION_RETENTION_FIELD];
+  edits.session_retention_days =
+    typeof days === "number" && Number.isInteger(days) && days >= 0 ? days : null;
   return edits;
+}
+
+/** The retention input's text as the value to save: a whole number of days >= 0, else null. */
+export function parseRetentionDays(text: string): number | null {
+  if (!/^\d+$/.test(text.trim())) return null;
+  return parseInt(text.trim(), 10);
 }
 
 /**
@@ -240,8 +260,8 @@ export const MOMENT_AFTER = 6;
 
 /**
  * A thought's or check's moment among the turns read around it (oldest first): the turn that
- * made it (`turn_seq`), where the thought reached the agent (the first turn after it was
- * handed over), and what the agent said next. No moment for records from before `turn_seq`
+ * made it (`turn_seq`), and where the thought reached the agent (the first turn after it was
+ * handed over). No moment for records from before `turn_seq`
  * was kept: the dialog then shows the moment's text alone.
  */
 export function momentContext(
@@ -256,19 +276,7 @@ export function momentContext(
       ? null
       : (turns.find((t) => Date.parse(t.at) > delivered && (!moment || t.seq > moment.seq))?.seq ??
         null);
-  const agentAfter =
-    delivered === null
-      ? []
-      : turns
-          .filter(
-            (t) =>
-              t.role === "assistant" &&
-              t.content.trim() !== "" &&
-              Date.parse(t.at) > delivered &&
-              (!moment || t.seq > moment.seq)
-          )
-          .slice(0, 2);
-  return { moment, arrives, agentAfter };
+  return { moment, arrives };
 }
 
 // The argument that says what a tool call acts on, most telling first.

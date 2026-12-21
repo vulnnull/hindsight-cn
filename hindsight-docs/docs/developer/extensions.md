@@ -419,6 +419,25 @@ edit, invalidate, or revert) has its own pair of hooks, in addition to the
   re-embeds the memory and re-consolidates the bank, so this is the figure to
   meter if curation should cost the same as ingesting that text.
 
+#### Session metering hooks
+
+A session's own work reaches the validator so it can be gated and metered like
+any other operation. The post-operation hooks default to doing nothing and are
+best-effort: if one raises, the error is logged and the operation still succeeds.
+
+- A session's check is a reflect run with an internal context. `validate_reflect`
+  and `on_reflect_complete` see it with `ctx.operation == "session_check"` (a
+  caller's reflect is `"reflect"`), so a validator can refuse or meter checks
+  apart from the reflects callers ask for. A refused check is not a failure: the
+  moment is recorded as `skipped: <reason>` and the session goes on.
+- `on_session_turns_appended(result: SessionTurnsAppended)` runs after an append
+  commits new turns, with `result.turns`, their `from_seq`..`to_seq` range, and
+  `result.tokens`: what the turns keep (their text, and each tool call's name and
+  arguments). A retried append that adds nothing does not fire.
+- `on_session_search_complete(result: SessionSearchResult)` runs after a search
+  over a bank's session turns returns, with `result.result_count`. The read gate
+  (`validate_bank_read` with `SEARCH_SESSIONS`) runs before it.
+
 #### Knowledge bank metering hooks
 
 Knowledge banks have their own post-operation hooks, so an extension can meter

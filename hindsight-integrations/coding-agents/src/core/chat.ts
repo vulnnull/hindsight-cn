@@ -17,6 +17,8 @@ import {
   type RetainCursorStore,
 } from "./retain-cursor";
 import type { RetainStamp } from "./retain-stamp";
+import type { SessionOptions } from "./session-events";
+import { syncTurnSession } from "./session-turns";
 import { sendable } from "./transcript-util";
 import type { ChatSession } from "./types";
 import { uuidV5 } from "./uuid";
@@ -335,9 +337,49 @@ export async function retainLiveSession(
     retryUntil?: number;
     /** The transcript file the turns came from, when there is one — see RetainCursor.paths. */
     transcriptPath?: string;
+    /** Set when this session may go through the sessions API (`sessionsApi`): how it is set up.
+     *  See core/session-turns.ts. */
+    session?: SessionOptions;
+    /** Whether the agent has finished the last turn: the session's turn ends with this write. */
+    turnEnd?: boolean;
   } = {}
 ): Promise<void> {
   const cursors = opts.cursors;
+  if (opts.session) {
+    const session = opts.session;
+    const viaSession = async (): Promise<boolean> => {
+      const cursor = cursors?.read(sessionId);
+      // A session that started on the per-turn write-back (a server without sessions, or a plugin
+      // from before them) stays there: the session would save its turns into the same document
+      // a second time.
+      if (cursor && cursor.turns > 0 && !cursor.session) return false;
+      const r = await syncTurnSession({
+        client,
+        sessionId,
+        turns,
+        options: session,
+        cursors,
+        stamp: opts.stamp,
+        turnEnd: opts.turnEnd !== false,
+      });
+      return r === "sent";
+    };
+    const write = async () => {
+      if (await viaSession()) return;
+      await writeSession(
+        client,
+        sessionId,
+        turns,
+        startTs,
+        harness,
+        opts.stamp,
+        cursors,
+        opts.retryUntil,
+        opts.transcriptPath
+      );
+    };
+    return cursors ? serialize(cursors, sessionId, write) : write();
+  }
   if (!cursors)
     return writeSession(
       client,

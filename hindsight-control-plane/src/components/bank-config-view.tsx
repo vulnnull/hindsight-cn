@@ -62,7 +62,13 @@ import {
   textToScopes,
 } from "@/lib/observations-config";
 import { RECALL_FIELDS, recallSlice, type RecallEdits } from "@/lib/recall-config";
-import { SESSION_CONFIG_FIELDS, sessionConfigSlice, type SessionConfigEdits } from "@/lib/sessions";
+import {
+  SESSION_CONFIG_FIELDS,
+  SESSION_RETENTION_FIELD,
+  parseRetentionDays,
+  sessionConfigSlice,
+  type SessionConfigEdits,
+} from "@/lib/sessions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -850,7 +856,10 @@ export function BankConfigView() {
       await client.updateBankConfig(bankId, { ...sessionEdits });
       setBaseOverrides((prev) => {
         const next = { ...prev };
-        for (const [key] of SESSION_CONFIG_FIELDS) {
+        for (const key of [
+          ...SESSION_CONFIG_FIELDS.map(([k]) => k),
+          SESSION_RETENTION_FIELD,
+        ] as const) {
           if (sessionEdits[key] === null) delete next[key];
           else next[key] = sessionEdits[key];
         }
@@ -1621,6 +1630,29 @@ export function BankConfigView() {
                 inherited={field in baseOverrides ? null : !!baseConfig[field]}
               />
             ))}
+            {/* How long the bank keeps its session turns (session_retention_days, 0 = forever);
+                empty inherits HINDSIGHT_API_SESSION_RETENTION_DAYS. */}
+            <FieldRow
+              label={t("sessionRetentionDaysLabel")}
+              description={t("sessionRetentionDaysDescription")}
+            >
+              <Input
+                type="number"
+                min={0}
+                step={1}
+                inputMode="numeric"
+                aria-label={t("sessionRetentionDaysLabel")}
+                data-testid="session-retention-days"
+                value={sessionEdits.session_retention_days ?? ""}
+                onChange={(e) =>
+                  setSessionEdits((prev) => ({
+                    ...prev,
+                    session_retention_days: parseRetentionDays(e.target.value),
+                  }))
+                }
+                placeholder={t("serverDefault")}
+              />
+            </FieldRow>
           </ConfigSection>
         )}
 

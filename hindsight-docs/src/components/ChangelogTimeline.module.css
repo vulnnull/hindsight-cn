@@ -1,0 +1,175 @@
+.timeline {
+  position: sticky;
+  top: var(--ifm-navbar-height);
+  z-index: 10;
+  margin: 2rem 0 2.5rem;
+  padding: 0.9rem 0 1.6rem;
+  background: var(--ifm-navbar-background-color);
+  border-bottom: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.caption {
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--ifm-color-emphasis-600);
+  margin-bottom: 0.9rem;
+}
+
+.caption strong {
+  color: var(--ifm-color-emphasis-900);
+  margin-left: 0.25em;
+}
+
+.version {
+  margin-left: 0.6em;
+  padding: 0.05em 0.5em;
+  border-radius: 999px;
+  font-family: var(--ifm-font-family-monospace);
+  font-size: 0.8em;
+  color: var(--ifm-color-primary);
+  background: var(--ifm-color-emphasis-100);
+}
+
+.ruler {
+  position: relative;
+  height: 40px; /* taller than the ticks: a bigger area to grab */
+  margin: 0 0.75rem;
+  cursor: grab;
+  touch-action: none; /* a drag on touch screens scrubs instead of scrolling */
+  user-select: none;
+}
+
+.ruler:active {
+  cursor: grabbing;
+}
+
+/* The bubble over the release under the pointer. */
+.tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 0.45em;
+  align-items: baseline;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--ifm-color-emphasis-600);
+  background: var(--ifm-navbar-background-color);
+  border: 1px solid var(--ifm-color-emphasis-300);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 12%);
+  z-index: 2;
+}
+
+.tip strong {
+  font-family: var(--ifm-font-family-monospace);
+  color: var(--ifm-color-primary);
+}
+
+.week,
+.month,
+.release {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+}
+
+.week {
+  width: 1px;
+  height: 7px;
+  background: var(--ifm-color-emphasis-300);
+}
+
+.month {
+  width: 1px;
+  height: 16px;
+  background: var(--ifm-color-emphasis-500);
+}
+
+.monthLabel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.72rem;
+  color: var(--ifm-color-emphasis-600);
+  white-space: nowrap;
+}
+
+/* A release: a coloured tick with a wider invisible hit area. */
+.release {
+  width: 9px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: linear-gradient(var(--ifm-color-primary), var(--ifm-color-primary)) center / 2px 100% no-repeat;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 0.15s, height 0.15s;
+}
+
+.release:hover {
+  opacity: 1;
+  height: 22px;
+}
+
+.release.active {
+  opacity: 1;
+  height: 28px;
+  z-index: 1;
+}
+
+/* The handle: sits on the release being read; drag it to scrub. */
+.handle {
+  position: absolute;
+  top: 2px;
+  bottom: -4px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--ifm-color-primary);
+  pointer-events: none;
+  z-index: 1;
+  transition: left 0.2s ease-out;
+}
+
+.handle::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: var(--ifm-color-primary);
+  border: 2px solid var(--ifm-navbar-background-color);
+  box-shadow: 0 0 0 1px var(--ifm-color-primary), 0 2px 6px rgb(0 0 0 / 25%);
+  transition: transform 0.15s;
+}
+
+.ruler:hover .handle::before {
+  transform: translateX(-50%) scale(1.15);
+}
+
+/* While dragged it follows the pointer exactly, with no easing lag. */
+.handle.dragging {
+  transition: none;
+}
+
+.handle.dragging::before {
+  transform: translateX(-50%) scale(1.3);
+}
+
+.released {
+  margin: -0.6rem 0 1.25rem;
+  font-size: 0.85rem;
+  color: var(--ifm-color-emphasis-600);
+}
+
+@media (max-width: 640px) {
+  .monthLabel {
+    font-size: 0.6rem;
+  }
+}

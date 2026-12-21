@@ -14,6 +14,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from hindsight_api.engine.token_encoding import count_tokens
@@ -870,6 +871,9 @@ def build_changelog_markdown(
 
     # Build markdown
     lines = [f"## [{version}]({tag_url})", ""]
+    # The core changelog's timeline reads each release's day from this line.
+    if not integration:
+        lines += [f'<Released date="{date.today().isoformat()}" />', ""]
 
     # Integrations that install from git are pinned by commit, not by version: the Hermes catalog
     # pins a sha, and `hermes plugins install --ref` takes a full 40-character sha and rejects tag

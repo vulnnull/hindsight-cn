@@ -631,6 +631,9 @@ class ConfigResolver:
 
         # Validate recall budget fields
         _validate_recall_budget_updates(normalized_updates)
+        days = normalized_updates.get("session_retention_days")
+        if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 0):
+            raise ValueError(f"session_retention_days ({days!r}) must be an integer >= 0 (0 keeps sessions forever)")
 
         # Clients put these instructions in the model's context on every connection.
         instructions = normalized_updates.get("mcp_server_instructions")

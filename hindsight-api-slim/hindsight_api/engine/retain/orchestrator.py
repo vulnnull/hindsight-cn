@@ -626,7 +626,7 @@ from . import timing as _timing
 from .embedding_coalescer import CoalescingEmbedder
 from .entity_labels import label_tag_keys
 from .memory_budget import PRODUCER_WAITING, RetainMemoryBudget, estimate_chunk_bytes
-from .scan import reads_whole_document
+from .scan import APPEND_CHUNK_CHARS, reads_whole_document
 from .types import (
     CausalRelation,
     ChunkMetadata,
@@ -4510,8 +4510,14 @@ async def _try_delta_retain(
         )
 
     # Build content items for only the changed/new chunks
+    # On a scan bank an append shows extraction the earlier turns its new ones continue, picked from the stored body.
+    earlier_text = (
+        append_split.stored_body
+        if append_split is not None and reads_whole_document(config, append_split.stored_body)
+        else ""
+    )
     delta_contents, delta_chunk_map = _build_delta_contents(
-        contents, new_chunks_with_contents, chunks_to_process, recut_dates
+        contents, new_chunks_with_contents, chunks_to_process, recut_dates, earlier_text
     )
 
     # Only bail out to the metadata-only path when there is genuinely nothing to WRITE — not
@@ -4630,7 +4636,7 @@ async def _try_delta_retain(
         group_set = set(group)
         if len(groups) > 1:
             delta_contents, delta_chunk_map = _build_delta_contents(
-                contents, new_chunks_with_contents, group, recut_dates
+                contents, new_chunks_with_contents, group, recut_dates, earlier_text
             )
             log_buffer.append(f"[delta] Batch {group_no + 1}/{len(groups)}: {len(group)} chunks")
         # Extract facts and generate embeddings (shared pipeline). Attribute these
@@ -5293,12 +5299,21 @@ async def _frozen_append_chunks(
             hashes={c.chunk_index: c.content_hash or "" for c in existing_chunks}, texts=texts, old_text_indices=[]
         )
 
-    recut = list(
-        _chunk_contents_for_delta(
-            [RetainContent(content=join_document_parts([texts[last], append.tail]))], config
-        ).values()
-    )
-    old_pieces = min(len(_chunk_contents_for_delta([RetainContent(content=texts[last])], config)), len(recut))
+    if reads_whole_document(config, append.stored_body):
+        # Scan keeps a conversation whole, so its last chunk is the whole conversation: re-cutting it with the
+        # new turns re-extracted everything on every append (#7736). The new turns join the last chunk while it
+        # is small, then start their own, so an append re-reads at most APPEND_CHUNK_CHARS.
+        if len(texts[last]) + len(append.tail) <= APPEND_CHUNK_CHARS:
+            recut, old_pieces = [join_document_parts([texts[last], append.tail])], 1
+        else:
+            recut, old_pieces = [texts[last], append.tail], 1
+    else:
+        recut = list(
+            _chunk_contents_for_delta(
+                [RetainContent(content=join_document_parts([texts[last], append.tail]))], config
+            ).values()
+        )
+        old_pieces = min(len(_chunk_contents_for_delta([RetainContent(content=texts[last])], config)), len(recut))
     hashes = {c.chunk_index: c.content_hash or "" for c in existing_chunks[:last]}
     del texts[last]
     for offset, piece in enumerate(recut):
@@ -5362,6 +5377,7 @@ def _build_delta_contents(
     new_chunks_with_contents: dict[int, str],
     chunks_to_process: list[int],
     event_dates: dict[int, datetime] | None = None,
+    earlier_text: str = "",
 ) -> tuple[list[RetainContent], dict[int, int]]:
     """
     Build RetainContent items containing only the chunks that need processing.
@@ -5393,6 +5409,7 @@ def _build_delta_contents(
             # Unchanged neighbours too: an appended reply must see the turn it answers (#6645).
             context_before=new_chunks_with_contents.get(original_chunk_idx - 1, ""),
             context_after=new_chunks_with_contents.get(original_chunk_idx + 1, ""),
+            earlier_text=earlier_text,
             document_chunk_index=original_chunk_idx,
             # The highest index, not the map's size: a frozen append reads only the document's last
             # stored chunks, so the map can hold fewer entries than the document has chunks.

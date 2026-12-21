@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { MessagesSquare, Search, CheckCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { SessionDetail } from "./session-detail";
+import { SessionsRidgeline } from "./sessions-ridgeline";
 
 const PAGE_SIZE = 50;
 // The list is cheap (one indexed query) and a session's counts move every few
@@ -111,8 +112,9 @@ function ThoughtTotals({ totals }: { totals: SessionTotals }) {
   const noAnswer = Math.max(0, totals.thought_count - answeredCount);
   const helped = count("used") + count("known");
   const pct = (n: number) => (totals.thought_count ? (100 * n) / totals.thought_count : 0);
+  // Drawn inside the days chart's card, under the chart.
   return (
-    <div className="mb-4 rounded-xl border border-border bg-card p-4">
+    <div>
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <div className="text-sm font-medium">
           {t("totalsTitle", { count: totals.thought_count })}
@@ -251,6 +253,10 @@ function SessionsList({ onOpenSession }: { onOpenSession: (id: string, seq?: num
     search.query !== "" || search.range !== "all" || search.role !== ANY || search.session !== ANY;
   // A narrower window can leave the list's page past its end: start it over.
   useEffect(() => setPage(1), [debounced.range, debounced.customFrom, debounced.customTo]);
+
+  // Built once per filter change: a preset's start is "now minus N", and a new one on every 5 s
+  // refresh would make the chart read everything again.
+  const chartWindow = useMemo(() => windowOf(debounced), [debounced]);
 
   const load = useCallback(async () => {
     if (!currentBank) return;
@@ -420,8 +426,12 @@ function SessionsList({ onOpenSession }: { onOpenSession: (id: string, seq?: num
           {t("sessionCount", { count: total })}
         </div>
       )}
-      {loaded && !searching && totals && totals.thought_count > 0 && (
-        <ThoughtTotals totals={totals} />
+      {loaded && !searching && currentBank && total > 0 && (
+        <SessionsRidgeline
+          bankId={currentBank}
+          window={chartWindow}
+          footer={totals && totals.thought_count > 0 && <ThoughtTotals totals={totals} />}
+        />
       )}
 
       {searching ? (

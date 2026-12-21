@@ -45,7 +45,7 @@ describe("RuntimeCore", () => {
       listPages: vi.fn(async () => ({ items: [] })),
       reflect: vi.fn(async () => "shared reflect"),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
     forceDefer.on = true;
     try {
@@ -69,7 +69,7 @@ describe("RuntimeCore", () => {
       listPages: vi.fn(async () => ({ items: [] })),
       reflect: vi.fn(async () => "a memory"),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
     // Fresh ids: the once-per-session cache lives in the OS tempdir and outlives a test run.
     const a = `session-a-${randomUUID()}`;
@@ -87,7 +87,7 @@ describe("RuntimeCore", () => {
       listPages: vi.fn(async () => ({ items: [] })),
       reflect: vi.fn(async () => "a memory"),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     const id = `session-compact-${randomUUID()}`;
 
     await runtime.onPrompt(id, "first prompt");
@@ -110,13 +110,13 @@ describe("RuntimeCore", () => {
     } as unknown as HindsightClient;
     const id = `session-restart-${randomUUID()}`;
 
-    const before = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const before = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     await before.onPrompt(id, "first prompt");
     expect(before.getInjection(id)).toContain("<hindsight_pages>");
 
     // A new process resumes the same session; the bank is new, so its SessionStart also hands
     // over a reflect deferral, which must not wipe the session's turn count.
-    const after = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const after = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     forceDefer.on = true;
     try {
       await after.seedIfCold("/definitely-not-a-git-repository");
@@ -138,7 +138,7 @@ describe("RuntimeCore", () => {
       listPages: vi.fn(async () => ({ items: [] })),
       reflect: vi.fn(async () => "a memory"),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     const id = `session-guide-${randomUUID()}`;
 
     await runtime.onPrompt(id, "first prompt");
@@ -159,7 +159,7 @@ describe("RuntimeCore", () => {
     const runtime = new RuntimeCore(
       client,
       "bank-1",
-      resolveConfig({ sessionContext: ["mm-rules"] })
+      resolveConfig({ sessionsApi: false, sessionContext: ["mm-rules"] })
     );
     const id = `session-ctx-${randomUUID()}`;
 
@@ -176,7 +176,7 @@ describe("RuntimeCore", () => {
       listPages: vi.fn(async () => ({ items: [] })),
       reflect: vi.fn(async () => "a memory"),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     const reflect = vi.mocked(client.reflect);
 
     const a = `session-a-${randomUUID()}`;
@@ -202,7 +202,7 @@ describe("RuntimeCore", () => {
     const runtime = new RuntimeCore(
       client,
       "bank-1",
-      resolveConfig({ injectQueryStrip: ["^\\[Payload:.*$"] })
+      resolveConfig({ sessionsApi: false, injectQueryStrip: ["^\\[Payload:.*$"] })
     );
     await runtime.onPrompt(
       `session-7063-${randomUUID()}`,
@@ -219,7 +219,7 @@ describe("RuntimeCore", () => {
       listPages: vi.fn(async () => ({ items: [] })),
       reflect: vi.fn(async () => "a memory"),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     const notify = vi.fn();
     runtime.setNotifier(notify);
 
@@ -243,7 +243,7 @@ describe("RuntimeCore", () => {
     const runtime = new RuntimeCore(
       client,
       "bank-1",
-      resolveConfig({ apiUrl: "http://10.255.255.1:9077", autoSeed: false })
+      resolveConfig({ sessionsApi: false, apiUrl: "http://10.255.255.1:9077", autoSeed: false })
     );
     const notify = vi.fn();
     runtime.setNotifier(notify);
@@ -266,7 +266,7 @@ describe("RuntimeCore", () => {
       listPages: vi.fn(async () => ({ items: pages })),
       reflect: vi.fn(async () => ""),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
     await runtime.seedIfCold("/definitely-not-a-git-repository"); // cold: zero pages
     await runtime.onPrompt("session-cold", "first prompt");
@@ -304,7 +304,7 @@ describe("RuntimeCore session-idle write-back", () => {
 
   it("retains the completed exchange on idle — the reply the turn-driven path never sees", async () => {
     const { client, retained } = makeClient();
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
     // The turn-driven path sees only what existed BEFORE the reply.
     await runtime.onTranscript("s1", [turn("user", "how do we round?")], false);
@@ -331,7 +331,7 @@ describe("RuntimeCore session-idle write-back", () => {
     // for one document), so every turn is submitted immediately and nothing is held in a process
     // the host can close without warning.
     const { client, retained } = makeClient();
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
     await runtime.onTranscript("s2", [turn("user", "only turn")], false);
     await new Promise((r) => setTimeout(r, 0));
@@ -345,7 +345,7 @@ describe("RuntimeCore session-idle write-back", () => {
 
   it("does not re-retain when idle fires again with no new turns", async () => {
     const { client, retained } = makeClient();
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     runtime.setTranscriptSource(async () => [turn("user", "hi"), turn("assistant", "hello")]);
 
     await runtime.onSessionIdle("s3");
@@ -359,7 +359,12 @@ describe("RuntimeCore session-idle write-back", () => {
     vi.stubEnv("HINDSIGHT_USAGE_FILE", usageFile);
     try {
       const { client } = makeClient();
-      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}), "kilo");
+      const runtime = new RuntimeCore(
+        client,
+        "bank-1",
+        resolveConfig({ sessionsApi: false }),
+        "kilo"
+      );
 
       // Built before the reply: recording turn 1 now would log it with no calls, for good.
       await runtime.onTranscript("s6", [turn("user", "how do we round?")], false);
@@ -395,7 +400,11 @@ describe("RuntimeCore session-idle write-back", () => {
     vi.stubEnv("HINDSIGHT_USAGE_FILE", usageFile);
     try {
       const { client, retained } = makeClient();
-      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ retainSessions: false }));
+      const runtime = new RuntimeCore(
+        client,
+        "bank-1",
+        resolveConfig({ sessionsApi: false, retainSessions: false })
+      );
       const turns = [turn("user", "how do we round?"), turn("assistant", "half up")];
       await runtime.onTranscript("s7", turns, true);
       runtime.setTranscriptSource(async () => [
@@ -415,7 +424,7 @@ describe("RuntimeCore session-idle write-back", () => {
 
   it("no-ops when the host cannot refetch, rather than retaining a stale transcript", async () => {
     const { client, retained } = makeClient();
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     await runtime.onSessionIdle("s4"); // no transcript source wired
     await new Promise((r) => setTimeout(r, 0));
     expect(retained).toHaveLength(0);
@@ -423,7 +432,7 @@ describe("RuntimeCore session-idle write-back", () => {
 
   it("survives a failing refetch without throwing into the host", async () => {
     const { client, retained } = makeClient();
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     runtime.setTranscriptSource(async () => {
       throw new Error("session gone");
     });
@@ -466,7 +475,7 @@ describe("RuntimeCore session-idle write-back", () => {
 
     it("keeps writing after a compaction: replaces once, then appends again", async () => {
       const { client, sent } = appendClient();
-      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
       await idleWith(runtime, "c1", turns(6));
       await idleWith(runtime, "c1", turns(8));
@@ -500,7 +509,7 @@ describe("RuntimeCore session-idle write-back", () => {
 
     it("replaces when a resume restores an earlier, shorter snapshot", async () => {
       const { client, sent } = appendClient();
-      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
       await idleWith(runtime, "c2", turns(10));
       await idleWith(runtime, "c2", turns(4)); // a strict prefix of what was written
@@ -514,7 +523,7 @@ describe("RuntimeCore session-idle write-back", () => {
     it("replaces a rewrite that lands on the same turn count", async () => {
       // A count-based guard misses this one even without the shrink: same length, new content.
       const { client, sent } = appendClient();
-      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
       await idleWith(runtime, "c3", turns(4));
       await idleWith(runtime, "c3", turns(4, "rewritten"));
@@ -524,7 +533,7 @@ describe("RuntimeCore session-idle write-back", () => {
 
     it("tracks each session on its own: one session's compaction does not gate another", async () => {
       const { client, sent } = appendClient();
-      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+      const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
 
       await idleWith(runtime, "big", turns(20));
       await idleWith(runtime, "small", turns(2));
@@ -546,7 +555,7 @@ describe("RuntimeCore session-idle write-back", () => {
  * (opencode, Kilo, Cline, Prime Agent, dsh) share, so the two ensure points live here.
  */
 describe("RuntimeCore daemon lifecycle", () => {
-  const daemonCfg = resolveConfig({ serverMode: "daemon" });
+  const daemonCfg = resolveConfig({ sessionsApi: false, serverMode: "daemon" });
   const client = {
     listDocumentIds: vi.fn(async () => new Set<string>()),
     listPages: vi.fn(async () => ({ items: [] })),
@@ -596,7 +605,7 @@ describe("RuntimeCore reflect tool settings", () => {
     const core = new RuntimeCore(
       client,
       "bank-1",
-      resolveConfig({ reflectToolTimeoutMs: 660_000, reflectBudget: "mid" })
+      resolveConfig({ sessionsApi: false, reflectToolTimeoutMs: 660_000, reflectBudget: "mid" })
     );
 
     const tool = core.toolSpecs().find((spec) => spec.name === "hindsight_reflect")!;
@@ -629,13 +638,19 @@ describe("RuntimeCore tool workspace binding", () => {
   };
 
   it("binds the tools to the workspace the host opened, not the process cwd", async () => {
-    const core = new RuntimeCore(client, "bank-1", resolveConfig({}), "dsh", "/repos/session-one");
+    const core = new RuntimeCore(
+      client,
+      "bank-1",
+      resolveConfig({ sessionsApi: false }),
+      "dsh",
+      "/repos/session-one"
+    );
     expect(await workspaceOf(core)).toBe("/repos/session-one");
     expect(await workspaceOf(core)).not.toBe(process.cwd());
   });
 
   it("falls back to the process cwd for hosts whose process IS the project", async () => {
-    const core = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const core = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     expect(await workspaceOf(core)).toBe(process.cwd());
   });
 });
@@ -647,7 +662,7 @@ describe("RuntimeCore.flush", () => {
     const client = {
       retain: vi.fn(() => new Promise<void>((r) => (release = r))),
     } as unknown as HindsightClient;
-    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({}));
+    const runtime = new RuntimeCore(client, "bank-1", resolveConfig({ sessionsApi: false }));
     await runtime.onTranscript("s-flush", [{ role: "user", content: "hi" }], true);
 
     const t0 = Date.now();
@@ -696,7 +711,7 @@ describe("RuntimeCore replay of a failed session after a restart (#6559)", () =>
     const core = new RuntimeCore(
       client(retain),
       "bank-1",
-      resolveConfig({}),
+      resolveConfig({ sessionsApi: false }),
       harness,
       "/repos/one"
     );

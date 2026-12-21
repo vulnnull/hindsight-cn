@@ -105,6 +105,22 @@ describe("apiHeaders (#6651)", () => {
   });
 });
 
+describe("reflectIncludeSources and recallTagGroups", () => {
+  it("are off when unset", () => {
+    expect(resolveConfig({})).toMatchObject({ reflectIncludeSources: false, recallTagGroups: [] });
+  });
+
+  it("keep only string tags and non-empty groups; reflectIncludeSources reads from the env", () => {
+    expect(
+      resolveConfig({ recallTagGroups: [["a", 3, ""], "x", [], ["b"]] } as never).recallTagGroups
+    ).toEqual([["a"], ["b"]]);
+    expect(resolveConfig({ reflectIncludeSources: true }).reflectIncludeSources).toBe(true);
+    expect(readEnvConfig({ HINDSIGHT_REFLECT_INCLUDE_SOURCES: "true" })).toMatchObject({
+      reflectIncludeSources: true,
+    });
+  });
+});
+
 describe("recallTags (#4226)", () => {
   it("defaults to reading the whole bank, matching loosely once set", () => {
     expect(resolveConfig({})).toMatchObject({ recallTags: [], recallTagsMatch: "any" });
@@ -792,9 +808,11 @@ describe("sessionsApi", () => {
     expect(usesSessionsApi(resolveConfig({ sessionsApi: false }), "claude-code")).toBe(false);
   });
 
-  it("is not used where nothing streams one, or nothing would be saved", () => {
-    expect(usesSessionsApi(resolveConfig({}), "cursor-cli")).toBe(false);
+  it("is used on every harness, and not where nothing would be saved", () => {
+    expect(usesSessionsApi(resolveConfig({}), "cursor-cli")).toBe(true);
+    expect(usesSessionsApi(resolveConfig({}), "opencode")).toBe(true);
     expect(usesSessionsApi(resolveConfig({ retainSessions: false }), "claude-code")).toBe(false);
+    expect(usesSessionsApi(resolveConfig({ retainSessions: false }), "cursor-cli")).toBe(false);
   });
 
   it("is always used by the live session, whatever sessionsApi says", () => {

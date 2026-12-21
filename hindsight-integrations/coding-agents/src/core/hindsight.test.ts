@@ -12,6 +12,7 @@ import {
   HindsightClient,
   isNoAnswerError,
   localIsoTimestamp,
+  REFLECT_SOURCE_MAX_CHARS,
   ReflectError,
   retryAfterMs,
 } from "./hindsight";
@@ -1380,5 +1381,64 @@ describe("HindsightClient redirects", () => {
     } finally {
       close();
     }
+  });
+});
+
+describe("caller-named entities and reflect sources (#7271, #7270)", () => {
+  function captureFetch(body: unknown) {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      jsonResponse(200, body)
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    return () => JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  }
+
+  it("sends entities on the retain item only when some are given", async () => {
+    const client = new HindsightClient({ apiUrl: "http://x", bank: "b" });
+    let sent = captureFetch({ operation_id: "op" });
+    await client.retain("c", "ctx", "doc", [], "document", {
+      entities: [{ text: "build-server", type: "HOST" }],
+    });
+    expect(sent().items[0].entities).toEqual([{ text: "build-server", type: "HOST" }]);
+
+    for (const opts of [{}, { entities: [] }]) {
+      sent = captureFetch({ operation_id: "op" });
+      await client.retain("c", "ctx", "doc", [], "document", opts);
+      expect(sent().items[0]).not.toHaveProperty("entities");
+    }
+  });
+
+  it("reflectWithSources asks for the facts and returns each source's ids and capped text", async () => {
+    const long = "x".repeat(REFLECT_SOURCE_MAX_CHARS + 50);
+    const sent = captureFetch({
+      text: " the answer ",
+      based_on: {
+        memories: [
+          { id: "m1", text: "short", type: "world", document_id: "notes", context: "c" },
+          { id: "m2", text: long, type: "observation", document_id: null },
+        ],
+      },
+    });
+    const client = new HindsightClient({ apiUrl: "http://x", bank: "b" });
+    const out = await client.reflectWithSources("why?", { timeoutMs: 5_000 });
+    expect(sent()).toEqual({ query: "why?", budget: "high", include: { facts: {} } });
+    expect(out.answer).toBe("the answer");
+    expect(out.sources[0]).toEqual({
+      id: "m1",
+      document_id: "notes",
+      type: "world",
+      text: "short",
+    });
+    expect(out.sources[1].document_id).toBeNull();
+    expect(out.sources[1].text).toBe(`${"x".repeat(REFLECT_SOURCE_MAX_CHARS)}…`);
+  });
+
+  it("reflectWithSources returns no sources when the server sends none", async () => {
+    captureFetch({ text: "a", based_on: null });
+    const client = new HindsightClient({ apiUrl: "http://x", bank: "b" });
+    expect(await client.reflectWithSources("q", { timeoutMs: 5_000 })).toEqual({
+      answer: "a",
+      sources: [],
+    });
   });
 });

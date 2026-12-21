@@ -254,6 +254,7 @@ hindsight_client_api/models/retain_request.py
 hindsight_client_api/models/retain_response.py
 hindsight_client_api/models/retry_operation_response.py
 hindsight_client_api/models/run_setting_model.py
+hindsight_client_api/models/session_activity.py
 hindsight_client_api/models/session_append_request.py
 hindsight_client_api/models/session_append_response.py
 hindsight_client_api/models/session_detail.py
@@ -289,6 +290,7 @@ hindsight_client_api/models/tag_group_or_output.py
 hindsight_client_api/models/tag_item.py
 hindsight_client_api/models/temporal_window.py
 hindsight_client_api/models/text_content_block.py
+hindsight_client_api/models/thought_count.py
 hindsight_client_api/models/thought_feedback.py
 hindsight_client_api/models/thought_log.py
 hindsight_client_api/models/thought_trace.py
@@ -300,6 +302,7 @@ hindsight_client_api/models/tool_calls_include_options.py
 hindsight_client_api/models/tool_turn.py
 hindsight_client_api/models/trace_memory.py
 hindsight_client_api/models/trace_step.py
+hindsight_client_api/models/turn_count.py
 hindsight_client_api/models/update_directive_request.py
 hindsight_client_api/models/update_disposition_request.py
 hindsight_client_api/models/update_document_observation_scopes.py

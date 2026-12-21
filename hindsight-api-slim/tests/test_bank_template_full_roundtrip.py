@@ -136,6 +136,7 @@ _SAMPLE_VALUES: dict[str, Any] = {
     "session_thoughts": True,
     "session_drop_saved_turns": True,
     "session_index_tool_output": False,
+    "session_retention_days": 45,
     "store_document_text": False,
     "default_timezone": "Asia/Shanghai",
     "enable_auto_consolidation": False,

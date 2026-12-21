@@ -16,9 +16,9 @@ from __future__ import annotations
 import itertools
 import json
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import TypeAdapter
@@ -32,17 +32,34 @@ from ..schema import fq_table
 from ..search.retrieval import tokenize_query
 from ..sql import create_sql_dialect
 from ..sql.postgresql import page_bm25_arm
-from .models import SessionSearchHit, SessionSettings, SessionTurn
+from .models import SessionSearchHit, SessionSettings, SessionTurn, TurnCount
 
 _TURN = TypeAdapter(SessionTurn)
-# Words around a hit, as Hatchery's search_sessions shows them (~32 tokens).
 # The role of a turn whose content was dropped once saved; only its message_id is left (see drop_up_to).
 DROPPED_ROLE = "dropped"
 
+# Words around a hit, as Hatchery's search_sessions shows them (~32 tokens).
 _SNIPPET_WORDS = 32
 _SNIPPET_CHARS = 240
 # The most matches native search ranks, newest first (see PostgresTurnStore.search).
 RANK_POOL = 2000
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def epoch_bucket_sql(conn: Any, column: str, seconds: int) -> str:
+    """SQL for which bucket of ``seconds`` seconds since 1970 (UTC) a timestamp column falls in, as a
+    number, on Postgres and Oracle 23ai alike (the Oracle rewriter knows no ``extract(epoch ...)``).
+    A bucket's start is ``_EPOCH + bucket * seconds``.
+
+    The size is written into the SQL, not bound: the same text then appears in SELECT, GROUP BY and
+    ORDER BY, and Oracle takes two bind occurrences as two expressions (ORA-00979). ``int()`` keeps it
+    a number. Oracle's seconds go through a fraction of a day, so they are rounded back to whole
+    seconds first: a turn on a bucket's first second would otherwise fall one bucket early."""
+    size = int(seconds)
+    if getattr(conn, "backend_type", "postgresql") == "oracle":
+        return f"FLOOR(ROUND((CAST(SYS_EXTRACT_UTC({column}) AS DATE) - DATE '1970-01-01') * 86400) / {size})"
+    return f"floor(extract(epoch from {column}) / {size})"
 
 
 @dataclass
@@ -90,6 +107,39 @@ class TurnStore(ABC):
     @abstractmethod
     async def search(self, bank_id: str, search: TurnSearch) -> TurnSearchResult:
         """Turns whose text matches, best (BM25) first."""
+
+    async def turn_counts(
+        self,
+        bank_id: str,
+        session_id: str | None,
+        *,
+        all_sessions: Callable[[], Awaitable[list[str]]],
+        role: str | None,
+        start: datetime | None,
+        end: datetime | None,
+        bucket_minutes: int,
+    ) -> list[TurnCount]:
+        """Turns of one session, or of the whole bank when ``session_id`` is None (only ``role``'s, when
+        set) in ``[start, end)``, counted per ``bucket_minutes`` bucket, oldest first. ``all_sessions``
+        lists the bank's sessions, for a store that can only read session by session.
+
+        ponytail: the default reads every turn of every session, one session after another; a store that
+        can count by role and time in one query (Postgres below) should override it."""
+        size = timedelta(minutes=bucket_minutes)
+        counts: dict[datetime, int] = {}
+        for sid in [session_id] if session_id is not None else await all_sessions():
+            from_seq = 1
+            while page := await self.read(bank_id, sid, from_seq=from_seq, to_seq=None, limit=1000):
+                for t in page:
+                    if (
+                        (role is None or t.role == role)
+                        and (start is None or t.at >= start)
+                        and (end is None or t.at < end)
+                    ):
+                        key = _EPOCH + size * ((t.at - _EPOCH) // size)
+                        counts[key] = counts.get(key, 0) + 1
+                from_seq = page[-1].seq + 1
+        return [TurnCount(at=k, count=n) for k, n in sorted(counts.items())]
 
     @abstractmethod
     async def drop_up_to(self, bank_id: str, session_id: str, seq: int, *, ids_kept: int) -> None:
@@ -238,6 +288,41 @@ class PostgresTurnStore(TurnStore):
                 *args,
             )
             return [_from_row(conn, r) for r in rows]
+
+    async def turn_counts(
+        self,
+        bank_id: str,
+        session_id: str | None,
+        *,
+        all_sessions: Callable[[], Awaitable[list[str]]],
+        role: str | None,
+        start: datetime | None,
+        end: datetime | None,
+        bucket_minutes: int,
+    ) -> list[TurnCount]:
+        # Counted in SQL: the work and the rows returned follow the buckets, not the bank's turns.
+        args: list[Any] = [bank_id]
+        where = f" AND role <> '{DROPPED_ROLE}'"
+        for column, op, value in (("session_id", "=", session_id), ("role", "=", role)):
+            if value is not None:
+                args.append(value)
+                where += f" AND {column} {op} ${len(args)}"
+        for op, value in ((">=", start), ("<", end)):
+            if value is not None:
+                args.append(value)
+                where += f" AND created_at {op} ${len(args)}"
+        backend = await self._backend()
+        async with acquire_with_retry(backend) as conn:
+            bucket = epoch_bucket_sql(conn, "created_at", bucket_minutes * 60)
+            rows = await conn.fetch(
+                f"""
+                SELECT {bucket} AS bucket, COUNT(*) AS n FROM {fq_table("session_turns")}
+                WHERE bank_id = $1{where} GROUP BY {bucket} ORDER BY {bucket}
+                """,
+                *args,
+            )
+        size = timedelta(minutes=bucket_minutes)
+        return [TurnCount(at=_EPOCH + size * int(r["bucket"]), count=int(r["n"])) for r in rows]
 
     async def search(self, bank_id: str, search: TurnSearch) -> TurnSearchResult:
         tokens = tokenize_query(search.query)
@@ -466,6 +551,27 @@ class RoutedTurnStore(TurnStore):
 
     async def search(self, bank_id: str, search: TurnSearch) -> TurnSearchResult:
         return await self._for(bank_id).search(bank_id, search)
+
+    async def turn_counts(
+        self,
+        bank_id: str,
+        session_id: str | None,
+        *,
+        all_sessions: Callable[[], Awaitable[list[str]]],
+        role: str | None,
+        start: datetime | None,
+        end: datetime | None,
+        bucket_minutes: int,
+    ) -> list[TurnCount]:
+        return await self._for(bank_id).turn_counts(
+            bank_id,
+            session_id,
+            all_sessions=all_sessions,
+            role=role,
+            start=start,
+            end=end,
+            bucket_minutes=bucket_minutes,
+        )
 
     async def stored_ids(self, conn: Any, bank_id: str, session_id: str, message_ids: list[str]) -> set[str]:
         return await self._for(bank_id).stored_ids(conn, bank_id, session_id, message_ids)

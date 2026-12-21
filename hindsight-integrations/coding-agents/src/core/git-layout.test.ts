@@ -50,7 +50,11 @@ describe("git layout resolution", () => {
   it("answers the same from a nested subdirectory", () => {
     const nested = join(worktree, "a", "b");
     mkdirSync(nested, { recursive: true });
-    expect(resolveProjectRoot(nested)).toEqual({ status: "resolved", root: realpathSync(repo) });
+    expect(resolveProjectRoot(nested)).toEqual({
+      status: "resolved",
+      root: realpathSync(repo),
+      commonDir: join(realpathSync(repo), ".git"),
+    });
   });
 
   it("reports absence — not failure — outside any repository", () => {
