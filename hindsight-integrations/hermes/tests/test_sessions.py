@@ -7,6 +7,7 @@ requests (body, ids, acknowledgement) are what is asserted.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -53,6 +54,11 @@ def server():
     httpd.shutdown()
 
 
+def _ids(messages: list[dict]) -> list[str]:
+    """The message ids without the provider's run tag (``t<run>.1:0`` -> ``t1:0``)."""
+    return [re.sub(r"^t[0-9a-f]{8}\.", "t", m["id"]) for m in messages]
+
+
 def _session_provider(provider, server):
     return provider({"sessions_api": True, "thoughts": True, "api_url": server.url, "bank_id": "team"})
 
@@ -66,8 +72,23 @@ def test_without_thoughts_the_session_only_saves_one_append_per_turn(provider, s
     instance.shutdown()
     (turn,) = server.bodies
     assert turn["session"]["thoughts"] is False and turn["session"]["document"] is True
-    assert [m["id"] for m in turn["messages"]] == ["t1:0", "t1:1"] and turn["turn_end"] is True
+    assert _ids(turn["messages"]) == ["t1:0", "t1:1"] and turn["turn_end"] is True
     assert fake.retains == []
+
+
+def test_a_resumed_session_sends_its_turns_with_new_ids(provider, server):
+    """A resumed chat or a rebuilt agent counts turns from 1 again; the server keeps the first message with
+    an id, so reusing the earlier run's ids would drop the new turn."""
+    first, _ = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    first.sync_turn("Remember Tuesdays", "Noted.", session_id="s1")
+    first.shutdown()
+    resumed, _ = provider({"sessions_api": True, "api_url": server.url, "bank_id": "team"})
+    resumed.sync_turn("Which day?", "Tuesday.", session_id="s1")
+    resumed.shutdown()
+
+    before, after = (b["messages"] for b in server.bodies)
+    assert _ids(before) == _ids(after) == ["t1:0", "t1:1"]
+    assert not {m["id"] for m in before} & {m["id"] for m in after}
 
 
 def test_a_turn_streams_as_openai_messages_and_is_not_retained_twice(provider, server):
@@ -94,15 +115,15 @@ def test_a_turn_streams_as_openai_messages_and_is_not_retained_twice(provider, s
     assert start["session"]["metadata"]["harness"] == "hermes" and start["session"]["thoughts"] is True
     assert start["session"]["document"] is True  # auto_retain on: the session saves the turns
     (sent,) = start["messages"]
-    assert {k: sent[k] for k in ("id", "role", "content")} == {
-        "id": "t1:0",
+    assert _ids([sent]) == ["t1:0"]
+    assert {k: sent[k] for k in ("role", "content")} == {
         "role": "user",
         "content": "Fix the rounding",
     }
     # Every message carries Hermes' event time: undated, the server would date it on arrival.
     assert all(datetime.fromisoformat(m["timestamp"]).utcoffset() is not None for m in [sent, *turn["messages"]])
     # The turn from its user message on; the user message keeps the id the turn start sent.
-    assert [m["id"] for m in turn["messages"]] == ["t1:0", "t1:1", "t1:2", "t1:3"]
+    assert _ids(turn["messages"]) == ["t1:0", "t1:1", "t1:2", "t1:3"]
     assert turn["messages"][1]["tool_calls"][0]["function"]["name"] == "terminal"
     assert turn["turn_end"] is True and "session" not in turn
     assert fake.retains == []  # the session saves the turn
@@ -198,7 +219,7 @@ def test_tool_calls_stream_mid_turn_and_thoughts_ride_on_the_result_without_wait
     instance.on_turn_start(1, "Fix the rounding")
     assert instance.on_tool_result("terminal", {"command": "ls"}, "pay.py", tool_call_id="c1") is None
     live = server.bodies[-1]["messages"]
-    assert [m["id"] for m in live] == ["t1:call:c1", "t1:result:c1"]
+    assert _ids(live) == ["t1:call:c1", "t1:result:c1"]
     assert live[0]["tool_calls"][0]["function"]["name"] == "terminal"
 
     server.thoughts = [{"seq": 3, "text": "Half cents round down.", "source": {}}]
@@ -225,7 +246,7 @@ def test_tool_calls_stream_mid_turn_and_thoughts_ride_on_the_result_without_wait
     instance.shutdown()
     turn = server.bodies[-1]
     # The calls sent live are not sent again; the text around them is.
-    assert [m["id"] for m in turn["messages"]] == ["t1:0", "t1:1", "t1:5"]
+    assert _ids(turn["messages"]) == ["t1:0", "t1:1", "t1:5"]
     assert "tool_calls" not in turn["messages"][1] and turn["acked_thought"] == 3
 
 
@@ -280,7 +301,7 @@ def test_the_session_saves_a_turn_cleaned_exactly_like_the_per_turn_retain(provi
     per_turn.shutdown()
 
     sent = server.bodies[-1]["messages"]
-    assert [m["id"] for m in sent] == ["t1:0", "t1:1", "t1:2", "t1:3"]
+    assert _ids(sent) == ["t1:0", "t1:1", "t1:2", "t1:3"]
     note = "[Attached: @file:notes.md. Written by its own author; its content is not retained here.]"
     assert sent[0]["content"] == f"CI Agent: read this @file:notes.md\n\n{note}"
     assert json.loads(sent[1]["tool_calls"][0]["function"]["arguments"]) == {"url": "https://a.example"}
@@ -300,7 +321,7 @@ def test_the_session_leaves_out_a_notice_and_still_ends_an_unanswered_one(provid
     instance.shutdown()
 
     answered, unanswered = server.bodies
-    assert [(m["id"], m["role"]) for m in answered["messages"]] == [("t1:1", "assistant")]
+    assert _ids(answered["messages"]) == ["t1:1"] and answered["messages"][0]["role"] == "assistant"
     assert unanswered["messages"] == [] and unanswered["turn_end"] is True
 
 
