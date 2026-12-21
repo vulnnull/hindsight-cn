@@ -659,6 +659,14 @@ class TestOracleQueryRewriter:
         )
         assert "JSON_MERGEPATCH(COALESCE(config, TO_CLOB('{}')), :1 RETURNING CLOB)" in query
 
+    def test_jsonb_bind_in_a_case_branch_is_a_clob(self):
+        # #7718: a CASE takes its type from the first branch; a bare text bind there refuses the
+        # CLOB column in the ELSE branch (ORA-00932), so a JSON bind in a branch becomes a CLOB.
+        from hindsight_api.engine.db.oracle import _rewrite_pg_to_oracle
+
+        query, _, _ = _rewrite_pg_to_oracle("SET w = CASE WHEN $2 = 1 THEN $1::jsonb ELSE w END")
+        assert "CASE WHEN :2 = 1 THEN TO_CLOB(:1) ELSE w END" in query
+
     def test_jsonb_merge_returning_clob_is_not_a_returning_clause(self):
         # The function-level RETURNING CLOB must not be mistaken for a PG RETURNING clause.
         from hindsight_api.engine.db.oracle import _rewrite_pg_to_oracle

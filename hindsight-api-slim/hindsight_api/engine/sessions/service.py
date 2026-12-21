@@ -322,7 +322,12 @@ def _now() -> datetime:
 def _checking(pending: bool, checking_since: datetime | None) -> bool:
     if pending:
         return True
-    return checking_since is not None and (_now() - checking_since).total_seconds() < CHECKING_STALE_S
+    if checking_since is None:
+        return False
+    # Oracle returns its TIMESTAMP WITH TIME ZONE columns naive, in UTC.
+    if checking_since.tzinfo is None:
+        checking_since = checking_since.replace(tzinfo=timezone.utc)
+    return (_now() - checking_since).total_seconds() < CHECKING_STALE_S
 
 
 def _action_line(tool: str, data: dict[str, Any]) -> str:
@@ -731,11 +736,10 @@ class SessionService:
                 UPDATE {fq_table("sessions")}
                 SET watch_state = CASE WHEN $7 = 1 THEN $3::jsonb ELSE watch_state END,
                     settings = $4::jsonb, metadata = $5::jsonb, last_seq = $6,
-                    request_file = CASE WHEN $8 = 1 THEN $15 ELSE request_file END,
-                    message_count = message_count + $9, acked_thought = $10,
-                    verdicts = $11::jsonb, turns_since_save = $12, last_turn_end = $13,
-                    last_event_at = CASE WHEN $9 > 0 THEN now() ELSE last_event_at END,
-                    pending_since = CASE WHEN $14 = 1 THEN COALESCE(pending_since, now()) ELSE NULL END,
+                    message_count = message_count + $8, acked_thought = $9,
+                    verdicts = $10::jsonb, turns_since_save = $11, last_turn_end = $12,
+                    last_event_at = CASE WHEN $8 > 0 THEN now() ELSE last_event_at END,
+                    pending_since = CASE WHEN $13 = 1 THEN COALESCE(pending_since, now()) ELSE NULL END,
                     updated_at = now()
                 WHERE bank_id = $1 AND session_id = $2
                 """,
@@ -750,7 +754,6 @@ class SessionService:
                 # ids of the latest 2000 messages used to be rewritten here too (~80 KB an append);
                 # the turn store now finds a resent message by its id.
                 1 if state.model_dump_json() != loaded_state else 0,
-                1 if state.request_file != request_file else 0,
                 len(fresh),
                 acked,
                 json.dumps(verdicts),
@@ -758,8 +761,16 @@ class SessionService:
                 last_turn_end,
                 # An int compared to 1, not a bare bool bind: Oracle's CASE WHEN takes a condition.
                 1 if state.pending is not None else 0,
-                state.request_file or None,
             )
+            if state.request_file != request_file:
+                # Its own statement, not a CASE in the one above: Oracle types a CASE from a text
+                # bind and then refuses the CLOB column in the other branch (ORA-00932, #7718).
+                await conn.execute(
+                    f"UPDATE {fq_table('sessions')} SET request_file = $3 WHERE bank_id = $1 AND session_id = $2",
+                    bank_id,
+                    session_id,
+                    state.request_file or None,
+                )
             if passed:
                 await self._record(
                     conn,

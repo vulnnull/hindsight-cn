@@ -36,3 +36,6 @@ test_turns_are_read_by_seq_in_pages = pg.test_turns_are_read_by_seq_in_pages
 test_search_finds_turns_by_their_words_with_hatchery_filters = (
     pg.test_search_finds_turns_by_their_words_with_hatchery_filters
 )
+test_the_file_a_request_points_to_has_its_own_column_and_is_not_rewritten_with_the_state = (
+    pg.test_the_file_a_request_points_to_has_its_own_column_and_is_not_rewritten_with_the_state
+)

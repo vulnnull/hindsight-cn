@@ -405,6 +405,11 @@ def _rewrite_pg_to_oracle(query: str) -> RewriteResult:
         flags=re.IGNORECASE,
     )
 
+    # A JSON bind as a CASE branch: CASE WHEN ... THEN :N::jsonb ELSE col END → THEN TO_CLOB(:N).
+    # Oracle types a CASE from its first branch; the async driver binds the text as CHAR even with
+    # a CLOB input size, and the CLOB column in the ELSE branch is then refused (ORA-00932, #7718).
+    query = re.sub(r"\bTHEN\s+(:\w+)::jsonb\b", r"THEN TO_CLOB(\1)", query, flags=re.IGNORECASE)
+
     # JSONB text extract + boolean cast + comparison (must run BEFORE cast strip)
     # (trigger->>'refresh_after_consolidation')::boolean = true → JSON_VALUE("trigger", '$.key') = 'true'
     def _rewrite_json_bool(m: re.Match) -> str:

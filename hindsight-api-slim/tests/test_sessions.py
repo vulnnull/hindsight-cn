@@ -2112,3 +2112,14 @@ def test_a_trace_step_carries_tokens_only_for_an_llm_call_reflect_billed():
         ("agent_2_err", None, None),
         ("closing_done", 900, 60),
     ]
+
+
+def test_a_check_start_read_back_without_a_timezone_is_utc():
+    # Oracle returns TIMESTAMP WITH TIME ZONE naive (in UTC): reading a session mid-check failed
+    # with "can't subtract offset-naive and offset-aware datetimes".
+    from hindsight_api.engine.sessions.service import _checking
+
+    now = datetime.now(timezone.utc)
+    assert _checking(False, now.replace(tzinfo=None))
+    assert not _checking(False, (now - timedelta(days=1)).replace(tzinfo=None))
+    assert _checking(False, now) and not _checking(False, None)
