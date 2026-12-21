@@ -15,6 +15,8 @@
  *   {sessionId}  the agent session             {timestamp} ISO-8601, resolved at retain time
  *   {channel}    $HINDSIGHT_CHANNEL_ID         {user}     $HINDSIGHT_USER_ID
  *   {branch}     the checked-out branch (`detached` on a detached HEAD, `unknown` outside git)
+ *   {gitOwner} {gitRepoFullName} {repoUrl}  the repo's `origin`, credentials stripped
+ *                (core/git-remote.ts); `unknown` without a repo or an origin
  *
  * The branch is also stamped as `metadata.branch` on every live write by default, so a fact learnt
  * on a feature branch that was never merged can be told apart from the project's current state
@@ -28,8 +30,9 @@
  * looking at the documents list.
  */
 import { applyTemplate, type Resolvers } from "./template";
+import type { TagsMatch } from "./hindsight";
 import { log } from "./log";
-import { nfc, projectNameOf } from "./bank";
+import { BankResolutionError, nfc, originResolvers, projectNameOf, projectOrigin } from "./bank";
 import { gitBranch } from "./git";
 import { basename } from "node:path";
 
@@ -89,6 +92,16 @@ function resolversFor(ctx: RetainStampContext, branchOf: () => string | null): R
     channel: () => process.env.HINDSIGHT_CHANNEL_ID || "default",
     user: () => process.env.HINDSIGHT_USER_ID || "anonymous",
     branch: () => branchOf() ?? "unknown",
+    // Tolerant where the bank id is strict: a stamp that cannot read the origin says "unknown",
+    // like {branch}, instead of failing the write.
+    ...originResolvers(() => {
+      try {
+        return projectOrigin(ctx.directory, ctx.sessionRoot);
+      } catch (error) {
+        if (error instanceof BankResolutionError) return null;
+        throw error;
+      }
+    }),
   };
 }
 
@@ -147,8 +160,24 @@ export function buildRetainStamp(cfg: RetainStampConfig, ctx: RetainStampContext
  * bank reads back exactly the tag it writes. `source:`/`harness:` entries are kept here: narrowing
  * a READ to them is legitimate, only writing them is reserved.
  */
-export function resolveRecallTags(templates: string[], ctx: RetainStampContext): string[] {
+export function resolveRecallTags(
+  templates: string[],
+  ctx: RetainStampContext,
+  /** `recallTagGroups` (#7037): each group sharing a tag with the resolved list is added whole,
+   *  so a repo reads its sibling repos too. Groups are literal tags, not templates. */
+  groups: string[][] = [],
+  /** `recallTagsMatch`. Under "all"/"all_strict" a memory must carry EVERY tag, so adding a
+   *  group's tags would narrow recall to nothing instead of widening it: groups are skipped. */
+  match: TagsMatch = "any"
+): string[] {
   if (!templates.length) return [];
   const resolvers = resolversFor(ctx, branchLookup(ctx));
-  return templates.map((t) => applyTemplate(t, resolvers, "recallTags").trim()).filter(Boolean);
+  const tags = templates
+    .map((t) => applyTemplate(t, resolvers, "recallTags").trim())
+    .filter(Boolean);
+  if (match === "all" || match === "all_strict") return tags;
+  const own = new Set(tags);
+  const joined = groups.filter((g) => g.some((t) => own.has(t))).flat();
+  // No group matched: the list goes out exactly as resolved, as it did before groups existed.
+  return joined.length ? [...new Set([...tags, ...joined])] : tags;
 }

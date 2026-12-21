@@ -45,6 +45,7 @@ export function selectTools(
     return buildLiveTools(client, {
       reflectTimeoutMs: cfg.reflectToolTimeoutMs,
       reflectBudget: cfg.reflectBudget,
+      reflectIncludeSources: cfg.reflectIncludeSources,
     });
   return buildPageTools(client, bankId, {
     repoDir: cwd,
@@ -52,6 +53,7 @@ export function selectTools(
     pageTrigger: buildPageTrigger(cfg),
     reflectTimeoutMs: cfg.reflectToolTimeoutMs,
     reflectBudget: cfg.reflectBudget,
+    reflectIncludeSources: cfg.reflectIncludeSources,
     toolGuideExtra: cfg.toolGuideExtra,
     writeTools: cfg.writeTools,
     stampFor: () => buildRetainStamp(cfg, { directory: cwd, harness, bankId }),

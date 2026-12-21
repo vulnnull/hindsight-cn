@@ -105,6 +105,22 @@ describe("apiHeaders (#6651)", () => {
   });
 });
 
+describe("reflectIncludeSources and recallTagGroups", () => {
+  it("are off when unset", () => {
+    expect(resolveConfig({})).toMatchObject({ reflectIncludeSources: false, recallTagGroups: [] });
+  });
+
+  it("keep only string tags and non-empty groups; reflectIncludeSources reads from the env", () => {
+    expect(
+      resolveConfig({ recallTagGroups: [["a", 3, ""], "x", [], ["b"]] } as never).recallTagGroups
+    ).toEqual([["a"], ["b"]]);
+    expect(resolveConfig({ reflectIncludeSources: true }).reflectIncludeSources).toBe(true);
+    expect(readEnvConfig({ HINDSIGHT_REFLECT_INCLUDE_SOURCES: "true" })).toMatchObject({
+      reflectIncludeSources: true,
+    });
+  });
+});
+
 describe("recallTags (#4226)", () => {
   it("defaults to reading the whole bank, matching loosely once set", () => {
     expect(resolveConfig({})).toMatchObject({ recallTags: [], recallTagsMatch: "any" });

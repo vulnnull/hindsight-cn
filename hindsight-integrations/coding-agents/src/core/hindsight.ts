@@ -228,6 +228,23 @@ export interface RetainOpts {
   /** Deterministic operation id: re-submitting the same payload returns the original operation
    *  instead of admitting a second one. Ignored by servers older than 0.8.6. */
   operationId?: string;
+  /** Entities the caller names for this content (#7271), stored as given alongside the ones
+   *  extraction finds. Sent only when non-empty. */
+  entities?: { text: string; type?: string }[];
+}
+
+/** Longest stretch of a source memory's text `reflectWithSources` hands back: a reflect can rest on
+ *  dozens of memories, and an unbounded list blew up the server's own MCP reflect tool (#1586). The
+ *  id lets a caller fetch the whole memory from the API. */
+export const REFLECT_SOURCE_MAX_CHARS = 500;
+
+/** One memory a reflect answer is based on: the fields kept from a `based_on.memories` entry. The
+ *  server sends a missing one as null. */
+export interface ReflectSource {
+  id?: string | null;
+  document_id?: string | null;
+  type?: string | null;
+  text: string;
 }
 
 /** First release whose retain endpoint honours a caller-supplied `operation_id` (#2937, v0.8.6).
@@ -855,6 +872,7 @@ export class HindsightClient {
     if (opts.timestamp) item.timestamp = opts.timestamp;
     if (opts.metadata) item.metadata = opts.metadata;
     if (opts.updateMode) item.update_mode = opts.updateMode;
+    if (opts.entities?.length) item.entities = opts.entities;
     const body: Record<string, unknown> = { items: [item], async: true };
     if (opts.operationId) body.operation_id = opts.operationId;
     const r = await this.req("POST", this.bankUrl("/memories"), body);
@@ -1195,6 +1213,38 @@ export class HindsightClient {
     query: string,
     opts: { budget?: string; timeoutMs: number; observationsOnly?: boolean }
   ): Promise<string> {
+    return (await this.postReflect(query, opts, false)).text;
+  }
+
+  /**
+   * `reflect`, plus the memories the answer rests on (#7270, config `reflectIncludeSources`), so an
+   * agent can check a claim against the note it came from. Each source's text is cut to
+   * REFLECT_SOURCE_MAX_CHARS.
+   */
+  async reflectWithSources(
+    query: string,
+    opts: { budget?: string; timeoutMs: number; observationsOnly?: boolean }
+  ): Promise<{ answer: string; sources: ReflectSource[] }> {
+    const { text, memories } = await this.postReflect(query, opts, true);
+    return {
+      answer: text,
+      sources: memories.map((m) => ({
+        id: m.id,
+        document_id: m.document_id,
+        type: m.type,
+        text:
+          m.text.length > REFLECT_SOURCE_MAX_CHARS
+            ? `${m.text.slice(0, REFLECT_SOURCE_MAX_CHARS)}…`
+            : m.text,
+      })),
+    };
+  }
+
+  private async postReflect(
+    query: string,
+    opts: { budget?: string; timeoutMs: number; observationsOnly?: boolean },
+    includeFacts: boolean
+  ): Promise<{ text: string; memories: ReflectSource[] }> {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
     try {
@@ -1210,6 +1260,7 @@ export class HindsightClient {
               ? { fact_types: ["observation"], exclude_mental_models: true }
               : {}),
             ...this.tagFilter,
+            ...(includeFacts ? { include: { facts: {} } } : {}),
           }),
           signal: ctrl.signal,
         },
@@ -1222,8 +1273,14 @@ export class HindsightClient {
           resp.status,
           false
         );
-      const data = (await resp.json()) as { text?: string };
-      return (data.text || "").trim();
+      const data = (await resp.json()) as {
+        text?: string;
+        based_on?: { memories?: ReflectSource[] } | null;
+      };
+      return {
+        text: (data.text || "").trim(),
+        memories: (data.based_on?.memories ?? []).filter((m) => typeof m?.text === "string"),
+      };
     } catch (e) {
       // Our own deadline surfaces as a generic "This operation was aborted"; name it.
       if (ctrl.signal.aborted)

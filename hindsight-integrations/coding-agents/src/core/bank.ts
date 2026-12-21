@@ -15,6 +15,10 @@
  *        {gitProject}  worktree-aware repo name (all worktrees share it; outside a repo: the
  *                      basename of the directory the SESSION started in, not the agent's live cwd)
  *        {project}     working-directory basename (no git involved)
+ *        {gitOwner} {gitRepoFullName} {repoUrl}  the repo's `origin`, read from its config file
+ *                      without spawning git (core/git-remote.ts), with
+ *                      every "/" turned into ":" since a bank id is one URL path segment;
+ *                      "unknown" when there is no repo or no origin
  *        {harness}     the entry point asking ("opencode", "claude-code", "codex", "antigravity-cli", ...)
  *        {channel}     $HINDSIGHT_CHANNEL_ID or "default"
  *        {user}        $HINDSIGHT_USER_ID or "anonymous"
@@ -32,6 +36,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { diag } from "./diag";
 import { probeGitLayout } from "./git-layout";
+import { gitOrigin, type RepoRemote } from "./git-remote";
 import { log } from "./log";
 import { applyTemplate } from "./template";
 
@@ -62,7 +67,7 @@ const DEFAULT_TEMPLATE = "coding-agent::{gitProject}";
  * own banks (#3950).
  */
 export type ProjectRoot =
-  | { status: "resolved"; root: string }
+  | { status: "resolved"; root: string; commonDir: string }
   | { status: "absent" }
   | { status: "failed"; reason: string };
 
@@ -83,16 +88,17 @@ export function resolveProjectRoot(directory: string): ProjectRoot {
   if (layout.status !== "resolved") return layout;
   const commonDir = layout.commonDir;
   // Clones + `git worktree add`: common-dir is `<main root>/.git`.
-  if (basename(commonDir) === ".git") return { status: "resolved", root: dirname(commonDir) };
+  if (basename(commonDir) === ".git")
+    return { status: "resolved", root: dirname(commonDir), commonDir };
 
   // A bare-hub keeps its bare repository in a hidden plumbing directory (usually `.bare`), while a
   // standalone bare clone uses its directory name as the project identity.
   if (basename(commonDir).startsWith(".") && layout.bare) {
-    return { status: "resolved", root: dirname(commonDir) };
+    return { status: "resolved", root: dirname(commonDir), commonDir };
   }
 
   // Preserve the historical name for standalone bare repositories such as `myrepo.git`.
-  return { status: "resolved", root: commonDir };
+  return { status: "resolved", root: commonDir, commonDir };
 }
 
 /** Worktree-aware repo name for DOCUMENT IDS (gitlog:<name>, commit context): all worktrees of a
@@ -186,6 +192,39 @@ function mainWorktreeRoot(directory: string, sessionRoot = ""): ProjectRoot {
     if (projectRoot.status === "failed") failure = projectRoot;
   }
   return failure ?? { status: "absent" };
+}
+
+/**
+ * The `origin` of the repository a location belongs to, through the same cascade as its name, or
+ * null when there is no repository or no origin. A failed probe or an unreadable config throws
+ * BankResolutionError, as `{gitProject}` does: a bank id must not quietly become `unknown`.
+ */
+export function projectOrigin(directory: string, sessionRoot = ""): RepoRemote | null {
+  const projectRoot = mainWorktreeRoot(directory, sessionRoot);
+  if (projectRoot.status === "failed")
+    throw new BankResolutionError(
+      `git probe failed for ${directory} (${projectRoot.reason}) — refusing to guess its origin`
+    );
+  if (projectRoot.status === "absent") return null;
+  try {
+    return gitOrigin(projectRoot.commonDir);
+  } catch (error) {
+    throw new BankResolutionError(`could not read the origin of ${projectRoot.root}: ${error}`);
+  }
+}
+
+/** `{gitOwner}` / `{gitRepoFullName}` / `{repoUrl}` resolvers over ONE lazy origin lookup, so a
+ *  template naming all three runs git once. `encode` shapes each value (bank ids drop "/"). */
+export function originResolvers(
+  lookup: () => RepoRemote | null,
+  encode: (value: string) => string = (v) => v
+): Record<"gitOwner" | "gitRepoFullName" | "repoUrl", () => string> {
+  let origin: RepoRemote | null | undefined;
+  const field = (key: keyof RepoRemote) => () => {
+    if (origin === undefined) origin = lookup();
+    return origin ? encode(origin[key]) : "unknown";
+  };
+  return { gitOwner: field("owner"), gitRepoFullName: field("fullName"), repoUrl: field("url") };
 }
 
 function gitProjectName(directory: string, resolveWorktrees: boolean, sessionRoot = ""): string {
@@ -368,6 +407,10 @@ export function deriveBankId(
     harness: () => harness,
     project: () => dirName(directory),
     gitProject: () => gitProjectName(directory, config.resolveWorktrees ?? true, sessionRoot),
+    ...originResolvers(
+      () => projectOrigin(directory, sessionRoot),
+      (v) => v.replaceAll("/", ":")
+    ),
     channel: () => process.env.HINDSIGHT_CHANNEL_ID || "default",
     user: () => process.env.HINDSIGHT_USER_ID || "anonymous",
   };

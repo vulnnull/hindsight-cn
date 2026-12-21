@@ -185,6 +185,10 @@ export interface RawConfig {
    *  timeout. The automatic session-start reflect is NOT affected — it always uses "low" to fit
    *  its hook window. */
   reflectBudget?: "low" | "mid" | "high";
+  /** List the memories a `hindsight_reflect` answer is based on under it: each source's id,
+   *  document id and text (cut to REFLECT_SOURCE_MAX_CHARS) (default false — the tool returns the
+   *  answer alone, as before). The automatic first-prompt reflect stays text-only either way. */
+  reflectIncludeSources?: boolean;
   /** What to inject on the session's first prompt (default "reflect"; "thoughts" is opt-in, Claude Code
    *  and Codex only, and needs a server with sessions on, the default: HINDSIGHT_API_ENABLE_SESSIONS):
    *    "reflect" — one low-budget reflect synthesis (falls back to pages, then recall, on timeout/5xx)
@@ -356,6 +360,11 @@ export interface RawConfig {
    *  so knowledge shared across repos still answers). "any_strict"/"all_strict" leave out
    *  untagged memories; "all" requires every tag. */
   recallTagsMatch?: TagsMatch;
+  /** Groups of tags read together (#7037), e.g. [["project:mod-core", "project:mod-prompts"]]:
+   *  once `recallTags` is resolved, every group sharing a tag with it is added, deduplicated. Unset
+   *  (the default) leaves `recallTags` as resolved; skipped under the "all" match modes.
+   *  File-only — a list of lists does not flatten into one env var. */
+  recallTagGroups?: string[][];
   /** Let the plugin shape the bank's own configuration — the retain strategies it writes under,
    *  the `knowledge` entity-label group, and (on a bank that has none) the missions (default true).
    *
@@ -457,6 +466,7 @@ export interface Config {
   /** Valid regex sources only — see RawConfig.injectQueryStrip. */
   injectQueryStrip: string[];
   reflectBudget: "low" | "mid" | "high";
+  reflectIncludeSources: boolean;
   autoInject: AutoInject;
   autoInjectEveryTurns: number;
   showHookNotices: boolean;
@@ -486,6 +496,7 @@ export interface Config {
   retainContext?: string;
   recallTags: string[];
   recallTagsMatch: TagsMatch;
+  recallTagGroups: string[][];
   manageBankConfig: boolean;
   retainExtractionMode: RetainExtractionMode;
   defaultBankConfig: Record<string, unknown>;
@@ -919,6 +930,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
         : undefined,
     injectQueryStrip: resolveInjectQueryStrip(raw.injectQueryStrip),
     reflectBudget: resolveReflectBudget(raw),
+    reflectIncludeSources: raw.reflectIncludeSources === true,
     autoInject: resolveAutoInject(raw),
     autoInjectEveryTurns: Math.max(0, Math.floor(raw.autoInjectEveryTurns || 0)),
     showHookNotices: raw.showHookNotices !== false,
@@ -979,6 +991,14 @@ export function resolveConfig(raw: RawConfig = {}): Config {
       ? raw.recallTags.filter((t): t is string => typeof t === "string" && t.trim() !== "")
       : [],
     recallTagsMatch: TAGS_MATCH_MODES.includes(raw.recallTagsMatch!) ? raw.recallTagsMatch! : "any",
+    // Same hostile-input rule as recallTags, one level down: only string entries survive, and a
+    // group left empty is dropped.
+    recallTagGroups: Array.isArray(raw.recallTagGroups)
+      ? (raw.recallTagGroups as unknown[])
+          .filter((g): g is unknown[] => Array.isArray(g))
+          .map((g) => g.filter((t): t is string => typeof t === "string" && t.trim() !== ""))
+          .filter((g) => g.length > 0)
+      : [],
     // Undefined, not "", when unset or blank: the retain call distinguishes "not configured" (use
     // the built-in default) from a configured value, and an empty context would strip the default.
     retainContext:
@@ -1108,6 +1128,7 @@ const ENV_KEYS = {
   autoInjectEveryTurns: "HINDSIGHT_AUTO_INJECT_EVERY_TURNS",
   showHookNotices: "HINDSIGHT_SHOW_HOOK_NOTICES",
   writeTools: "HINDSIGHT_WRITE_TOOLS",
+  reflectIncludeSources: "HINDSIGHT_REFLECT_INCLUDE_SOURCES",
   pageSearchLimit: "HINDSIGHT_PAGE_SEARCH_LIMIT",
   toolGuideExtra: "HINDSIGHT_TOOL_GUIDE_EXTRA",
   sessionContext: "HINDSIGHT_SESSION_CONTEXT",
@@ -1155,6 +1176,7 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "autoUpdate",
   "manageBankConfig",
   "writeTools",
+  "reflectIncludeSources",
 ]);
 const ENV_LISTS = new Set<keyof RawConfig>([
   "retainTags",

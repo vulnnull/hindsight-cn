@@ -227,3 +227,34 @@ describe("resolveRecallTags (#4226)", () => {
     expect(resolveRecallTags([], ctx())).toEqual([]);
   });
 });
+
+describe("recallTagGroups (#7037)", () => {
+  const groups = [
+    ["project:mod-core", "project:mod-prompts", "project:mod-actions"],
+    ["project:dotfiles", "project:notes"],
+  ];
+
+  it("adds every group that shares a tag with the resolved list, deduplicated", () => {
+    expect(resolveRecallTags(["project:mod-prompts", "env:work"], ctx(), groups)).toEqual([
+      "project:mod-prompts",
+      "env:work",
+      "project:mod-core",
+      "project:mod-actions",
+    ]);
+  });
+
+  it("leaves the list exactly as resolved when no group matches or none is set", () => {
+    const tags = ["project:other", "project:other"];
+    expect(resolveRecallTags(tags, ctx(), groups)).toEqual(tags);
+    expect(resolveRecallTags(tags, ctx())).toEqual(tags);
+    expect(resolveRecallTags([], ctx(), groups)).toEqual([]);
+  });
+
+  it("skips groups under the all-tags match modes, where extra tags would match nothing", () => {
+    for (const match of ["all", "all_strict"] as const)
+      expect(resolveRecallTags(["project:mod-core"], ctx(), groups, match)).toEqual([
+        "project:mod-core",
+      ]);
+    expect(resolveRecallTags(["project:mod-core"], ctx(), groups, "any_strict")).toHaveLength(3);
+  });
+});

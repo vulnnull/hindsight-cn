@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { buildPageTools } from "./page-tools";
+import { z } from "zod";
+import { buildLiveTools, buildPageTools } from "./page-tools";
 import { DEFAULT_REFLECT_TOOL_TIMEOUT_MS } from "./config";
 import { THOUGHT_QUERY } from "./session-sync";
 import type { HindsightClient } from "./hindsight";
@@ -550,5 +551,78 @@ describe("writeTools: false (#6487)", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("opt-in reflect sources and ingest entities (#7270, #7271)", () => {
+  const SOURCES = { answer: "A", sources: [{ id: "m1", document_id: "notes", text: "t" }] };
+
+  it("hindsight_reflect returns the answer alone unless reflectIncludeSources is on", async () => {
+    const client = stubClient({
+      reflect: vi.fn(async () => "A"),
+      reflectWithSources: vi.fn(async () => SOURCES),
+    });
+    const off = await findTool(buildPageTools(client, "r"), "hindsight_reflect").handler({
+      query: "q",
+    });
+    expect(JSON.parse(off.content[0].text)).toBe("A");
+    for (const tools of [buildPageTools(client, "r"), buildLiveTools(client)])
+      expect(findTool(tools, "hindsight_reflect").description).not.toContain("sources");
+    for (const tools of [
+      buildPageTools(client, "r", { reflectIncludeSources: true }),
+      buildLiveTools(client, { reflectIncludeSources: true }),
+    ])
+      expect(findTool(tools, "hindsight_reflect").description).toContain("{answer, sources}");
+    const liveOff = await findTool(buildLiveTools(client), "hindsight_reflect").handler({
+      query: "q",
+    });
+    expect(JSON.parse(liveOff.content[0].text)).toEqual({ answer: "A" });
+    expect(client.reflectWithSources).not.toHaveBeenCalled();
+
+    const on = await findTool(
+      buildPageTools(client, "r", { reflectIncludeSources: true }),
+      "hindsight_reflect"
+    ).handler({ query: "q" });
+    expect(JSON.parse(on.content[0].text)).toEqual(SOURCES);
+    const liveOn = await findTool(
+      buildLiveTools(client, { reflectIncludeSources: true }),
+      "hindsight_reflect"
+    ).handler({ query: "q" });
+    expect(JSON.parse(liveOn.content[0].text)).toEqual(SOURCES);
+    // Sources on must ask the same question as sources off, coding rules included.
+    const offQuery = vi.mocked(client.reflect).mock.calls.at(-1)?.[0];
+    expect(offQuery).toMatch(/^q\n/);
+    expect(client.reflectWithSources).toHaveBeenLastCalledWith(offQuery, {
+      budget: "high",
+      timeoutMs: DEFAULT_REFLECT_TOOL_TIMEOUT_MS,
+      observationsOnly: true,
+    });
+  });
+
+  it("hindsight_ingest_document passes entities through, and keeps them optional", async () => {
+    const client = stubClient();
+    const tool = findTool(buildPageTools(client, "r"), "hindsight_ingest_document");
+    expect((tool.inputSchema.entities as z.ZodType).isOptional()).toBe(true);
+    const entities = [{ text: "build-server", type: "HOST" }, { text: "deploy" }];
+    await tool.handler({ title: "T", content: "c", entities });
+    expect(client.retain).toHaveBeenLastCalledWith(
+      "c",
+      "ingested document",
+      "t",
+      ["source:upload"],
+      "document",
+      {
+        entities,
+      }
+    );
+    await tool.handler({ title: "T", content: "c", entities: [] });
+    expect(client.retain).toHaveBeenLastCalledWith(
+      "c",
+      "ingested document",
+      "t",
+      ["source:upload"],
+      "document",
+      {}
+    );
   });
 });
