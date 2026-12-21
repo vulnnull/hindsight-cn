@@ -3,13 +3,18 @@ hide_table_of_contents: true
 ---
 
 import PageHero from '@site/src/components/PageHero';
+import ChangelogTimeline, {Released} from '@site/src/components/ChangelogTimeline';
 
 <PageHero title="Changelog" subtitle="User-facing changes only. Internal maintenance and infrastructure updates are omitted." />
 
 This page covers the Hindsight core (API, CLI, control plane). Each integration is released on its own
 cadence and has its own changelog — find it on the integration's page.
 
+<ChangelogTimeline />
+
 ## [1.3.3](https://github.com/vectorize-io/hindsight/releases/tag/v1.3.3)
+
+<Released date="2026-12-18" />
 
 **Features**
 
@@ -93,6 +98,8 @@ This release alters high-volume tables (`session_moments`, `session_turns`). Mig
 
 ## [1.3.2](https://github.com/vectorize-io/hindsight/releases/tag/v1.3.2)
 
+<Released date="2026-12-10" />
+
 **Features**
 
 - Adds an API endpoint to retrieve multiple memory units by ID in a single request.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/d567b4207" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>d567b4207</a>
@@ -156,6 +163,8 @@ This release alters high-volume tables (`session_moments`, `session_turns`). Mig
 - Removes a time rule from the delta mental-model refresh that contradicted its system prompt.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/705c34aa0" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>705c34aa0</a>
 
 ## [1.3.1](https://github.com/vectorize-io/hindsight/releases/tag/v1.3.1)
+
+<Released date="2026-12-02" />
 
 **Features**
 
@@ -251,6 +260,8 @@ This release alters high-volume tables (`session_moments`, `session_turns`). Mig
 
 ## [1.3.0](https://github.com/vectorize-io/hindsight/releases/tag/v1.3.0)
 
+<Released date="2026-11-24" />
+
 **Features**
 
 - Recall recency weighting can now be configured with HINDSIGHT_API_RECENCY_ALPHA.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/e919ed4da" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>e919ed4da</a>
@@ -317,12 +328,16 @@ This release alters high-volume tables (`session_moments`, `session_turns`). Mig
 
 ## [1.2.3](https://github.com/vectorize-io/hindsight/releases/tag/v1.2.3)
 
+<Released date="2026-11-19" />
+
 **Bug Fixes**
 
 - Fixed the control plane's Memories, Experience and Observations tabs showing "No data available" since 1.2.2 (the graph response was gzipped twice).<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/4a6de2667" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>4a6de2667</a>
 - Improved knowledge-file ingestion so malformed, unusual, and large files do not fail, retry unnecessarily, or exhaust memory.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/7b45dfd6e" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>7b45dfd6e</a>
 
 ## [1.2.2](https://github.com/vectorize-io/hindsight/releases/tag/v1.2.2)
+
+<Released date="2026-11-19" />
 
 **Features**
 
@@ -411,6 +426,8 @@ This release alters high-volume tables (`kb_passage_vectors`, `kb_passages`). Mi
 
 ## [1.2.1](https://github.com/vectorize-io/hindsight/releases/tag/v1.2.1)
 
+<Released date="2026-11-10" />
+
 **Breaking Changes**
 
 - Bank, alias, and mental-model identifiers now follow a single validation rule.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/9486680b0" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>9486680b0</a>
@@ -492,6 +509,8 @@ This release alters high-volume tables (`chunks`, `invalidated_memory_units`, `m
 - `05867433a58c` — Add the ``banks_with_attachments_in_window`` cross-tenant discovery routine.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/pull/6474" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>#6474</a>
 
 ## [1.2.0](https://github.com/vectorize-io/hindsight/releases/tag/v1.2.0)
+
+<Released date="2026-11-03" />
 
 **Breaking Changes**
 
@@ -586,6 +605,8 @@ This release alters high-volume tables (`chunks`, `invalidated_memory_units`, `m
 - Deprecated the typesafe reranker provider in favor of the shared decision-model reranker.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/95efb9cca" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>95efb9cca</a>
 
 ## [1.1.0](https://github.com/vectorize-io/hindsight/releases/tag/v1.1.0)
+
+<Released date="2026-10-21" />
 
 **Breaking Changes**
 
@@ -739,6 +760,8 @@ This release alters high-volume tables (`memory_units`). Migrations run on start
 
 ## [1.0.0](https://github.com/vectorize-io/hindsight/releases/tag/v1.0.0)
 
+<Released date="2026-10-13" />
+
 **Breaking Changes**
 
 - Reject tag-scoped API callers from operations that return data for an entire memory bank.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/cdbartholomew" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@cdbartholomew</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/8caa10968" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>8caa10968</a>
@@ -758,6 +781,8 @@ This release alters high-volume tables (`memory_units`). Migrations run on start
 - Hide the inactive add-field control at the root of entity-label configuration.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/cdbartholomew" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@cdbartholomew</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/efc1f326d" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>efc1f326d</a>
 
 ## [0.10.3](https://github.com/vectorize-io/hindsight/releases/tag/v0.10.3)
+
+<Released date="2026-10-08" />
 
 **Breaking Changes**
 
@@ -868,6 +893,8 @@ This release alters high-volume tables (`memory_units`). Migrations run on start
 
 ## [0.10.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.10.2)
 
+<Released date="2026-09-29" />
+
 **Features**
 
 - Configure independent refresh budgets for each mental model, without inheriting reflect defaults.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/022583d43" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>022583d43</a>
@@ -969,6 +996,8 @@ This release alters high-volume tables (`entities`). Migrations run on startup, 
 
 ## [0.10.1](https://github.com/vectorize-io/hindsight/releases/tag/v0.10.1)
 
+<Released date="2026-09-21" />
+
 **Features**
 
 - Added a TypeSafe reranker provider to remove irrelevant recall candidates.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/6fd2e95a8" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>6fd2e95a8</a>
@@ -1044,6 +1073,8 @@ This release alters high-volume tables (`entities`). Migrations run on startup, 
 - `a7c2e9f41b60` — Give every attachment an owning document, and drop document_attachments.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><code>attachments</code><span style={{fontSize: "0.75em", color: "var(--ifm-color-warning-darker)", marginLeft: "0.25em"}}>medium</span> <code>document_attachments</code><span style={{fontSize: "0.75em", color: "var(--ifm-color-warning-darker)", marginLeft: "0.25em"}}>medium</span><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/pull/4471" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>#4471</a>
 
 ## [0.10.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.10.0)
+
+<Released date="2026-09-14" />
 
 **Breaking Changes**
 
@@ -1242,6 +1273,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.9.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.9.2)
 
+<Released date="2026-08-25" />
+
 **Features**
 
 - Recall callers can now supply an explicit temporal window instead of relying on parsed time expressions.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/3de41af86" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>3de41af86</a>
@@ -1318,6 +1351,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.9.1](https://github.com/vectorize-io/hindsight/releases/tag/v0.9.1)
 
+<Released date="2026-08-14" />
+
 **Features**
 
 - Add per-bank store capability checks, including the ability for a store to mark a bank as read-only (close it to writes).<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/6c5857813" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>6c5857813</a>
@@ -1366,6 +1401,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fix embed daemon shutdown detection to use actual port occupancy instead of an unreliable health probe.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/Alan5168" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@Alan5168</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/c094ac27d" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>c094ac27d</a>
 
 ## [0.9.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.9.0)
+
+<Released date="2026-08-07" />
 
 **Features**
 
@@ -1423,6 +1460,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fix macOS installs so they work without requiring a Rust toolchain.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/8de576b4b" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>8de576b4b</a>
 
 ## [0.8.6](https://github.com/vectorize-io/hindsight/releases/tag/v0.8.6)
+
+<Released date="2026-07-29" />
 
 **Features**
 
@@ -1488,6 +1527,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.8.5](https://github.com/vectorize-io/hindsight/releases/tag/v0.8.5)
 
+<Released date="2026-07-22" />
+
 **Features**
 
 - Add opt-in request dumps for rejected (4xx) LLM calls to make diagnosing provider errors easier.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/be6caf9dc" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>be6caf9dc</a>
@@ -1529,6 +1570,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Make LLM trace writing safer by avoiding writes during startup/shutdown races and gating on lifecycle state.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/3fb33b987" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>3fb33b987</a>
 
 ## [0.8.4](https://github.com/vectorize-io/hindsight/releases/tag/v0.8.4)
+
+<Released date="2026-07-01" />
 
 **Features**
 
@@ -1594,6 +1637,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.8.3](https://github.com/vectorize-io/hindsight/releases/tag/v0.8.3)
 
+<Released date="2026-06-18" />
+
 **Features**
 
 - Added OpenHands integration with native MCP configuration and built-in recall/retain rules.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/DK09876" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@DK09876</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/65862c4fe" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>65862c4fe</a>
@@ -1634,6 +1679,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.8.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.8.2)
 
+<Released date="2026-06-12" />
+
 **Features**
 
 - Added support for observation scopes, including listing, filtering, visualization, and per-scope observation limits.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/b08f43496" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>b08f43496</a>
@@ -1671,6 +1718,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.8.1](https://github.com/vectorize-io/hindsight/releases/tag/v0.8.1)
 
+<Released date="2026-06-09" />
+
 **Features**
 
 - Add an API configuration flag to skip storing raw document text.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/1296e9fc1" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>1296e9fc1</a>
@@ -1690,6 +1739,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Ensure database maintenance routines are installed correctly when using the public schema.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/95d77233b" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>95d77233b</a>
 
 ## [0.8.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.8.0)
+
+<Released date="2026-06-08" />
 
 **Features**
 
@@ -1741,6 +1792,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.7.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.7.2)
 
+<Released date="2026-06-02" />
+
 **Features**
 
 - Added Google ADK integration to connect Hindsight memory with Google ADK agents.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/benfrank241" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@benfrank241</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/c032a74f" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>c032a74f</a>
@@ -1780,6 +1833,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.7.1](https://github.com/vectorize-io/hindsight/releases/tag/v0.7.1)
 
+<Released date="2026-05-28" />
+
 **Features**
 
 - Allow configuring LLM "reasoning effort" via environment variable.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/s9rkn" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@s9rkn</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/1890d2b7" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>1890d2b7</a>
@@ -1799,6 +1854,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fix recall recency scoring to anchor timestamps to the query time for more consistent results.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/Sanderhoff-alt" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@Sanderhoff-alt</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/2de19e57" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>2de19e57</a>
 
 ## [0.7.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.7.0)
+
+<Released date="2026-05-27" />
 
 **Features**
 
@@ -1843,6 +1900,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.6.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.6.2)
 
+<Released date="2026-05-14" />
+
 **Features**
 
 - Added a configurable MCP request timeout to the Claude Code integration so long-running recall/reflect calls no longer time out at the default.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/rsaulo" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@rsaulo</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/55ef7067" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>55ef7067</a>
@@ -1866,6 +1925,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Aligned the Paperclip integration with Paperclip's actual event payload shape, restoring correct fact extraction from incoming events.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/amirhmoradi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@amirhmoradi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/be908d5b" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>be908d5b</a>
 
 ## [0.6.1](https://github.com/vectorize-io/hindsight/releases/tag/v0.6.1)
+
+<Released date="2026-05-08" />
 
 **Features**
 
@@ -1896,6 +1957,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - TypeScript client now derives CLIENT_VERSION via tsup define so the published package version is always reported correctly<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/ab8cc3e6" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>ab8cc3e6</a>
 
 ## [0.6.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.6.0)
+
+<Released date="2026-05-05" />
 
 **Features**
 
@@ -1933,11 +1996,15 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.5.6](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.6)
 
+<Released date="2026-04-28" />
+
 **Bug Fixes**
 
 - Reverted the JSON schema simplification introduced in 0.5.5 (`5b1c3486`). The change inlined `$ref`/`$defs` into a large blob that caused some LLMs (notably GPT-4o-mini in soft-enforcement mode) to echo the schema structure instead of producing valid responses, resulting in 0 facts extracted during retain. **If you are on 0.5.5, upgrade to 0.5.6 immediately.**
 
 ## [0.5.5](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.5)
+
+<Released date="2026-04-28" />
 
 :::warning
 **0.5.5 contains a regression that can cause 0 facts to be extracted during retain.** The JSON schema simplification change (`5b1c3486`) was reverted in [0.5.6](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.6). Please upgrade to 0.5.6.
@@ -1978,6 +2045,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.5.4](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.4)
 
+<Released date="2026-04-22" />
+
 **Features**
 
 - Delta mental model refresh now scopes recall to memories created since the last refresh, making updates faster and more accurate.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/e90cfa4a" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>e90cfa4a</a>
@@ -2005,6 +2074,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Lower OpenCode retainEveryNTurns default from 10 to 3 for more frequent memory saves.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/DK09876" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@DK09876</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/902704df" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>902704df</a>
 
 ## [0.5.3](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.3)
+
+<Released date="2026-04-17" />
 
 **Features**
 
@@ -2039,6 +2110,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.5.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.2)
 
+<Released date="2026-04-15" />
+
 **Features**
 
 - Added a co-occurrence graph view for exploring entity relationships in the control plane.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/f64c5d20" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>f64c5d20</a>
@@ -2060,6 +2133,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Bank template configuration validation was aligned with configurable fields to prevent invalid/ignored settings.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/mrkhachaturov" target="\_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@mrkhachaturov</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/099f4c92" target="\_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>099f4c92</a>
 
 ## [0.5.1](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.1)
+
+<Released date="2026-04-13" />
 
 **Breaking Changes**
 
@@ -2095,6 +2170,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fixed LLM requests to use the correct max token parameter for reasoning models and Azure OpenAI. ([`7b2263ba`](https://github.com/vectorize-io/hindsight/commit/7b2263ba))
 
 ## [0.5.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.5.0)
+
+<Released date="2026-04-08" />
 
 **Breaking Changes**
 
@@ -2148,6 +2225,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.22](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.22)
 
+<Released date="2026-03-31" />
+
 **Features**
 
 - API now supports passing custom LLM request parameters via the HINDSIGHT_API_LLM_EXTRA_BODY configuration. ([`ecaa1ad1`](https://github.com/vectorize-io/hindsight/commit/ecaa1ad1))
@@ -2174,6 +2253,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - LlamaIndex integration fixes improve document ID handling, memory API behavior, and ReAct tracing. ([`d93dfea8`](https://github.com/vectorize-io/hindsight/commit/d93dfea8))
 
 ## [0.4.21](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.21)
+
+<Released date="2026-03-30" />
 
 **Features**
 
@@ -2217,6 +2298,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.20](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.20)
 
+<Released date="2026-03-24" />
+
 **Features**
 
 - Add a one-command setup CLI package for the NemoClaw integration. ([`d284de28`](https://github.com/vectorize-io/hindsight/commit/d284de28))
@@ -2253,6 +2336,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.19](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.19)
 
+<Released date="2026-03-18" />
+
 **Features**
 
 - TypeScript client now works in Deno environments. ([`72c25c97`](https://github.com/vectorize-io/hindsight/commit/72c25c97))
@@ -2275,6 +2360,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.18](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.18)
 
+<Released date="2026-03-13" />
+
 **Features**
 
 - Add compound tag filtering using tag groups. ([`5de793ee`](https://github.com/vectorize-io/hindsight/commit/5de793ee))
@@ -2295,6 +2382,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Cancel in-flight async operations when a bank is deleted to avoid dangling work. ([`0560f626`](https://github.com/vectorize-io/hindsight/commit/0560f626))
 
 ## [0.4.17](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.17)
+
+<Released date="2026-03-10" />
 
 **Features**
 
@@ -2325,6 +2414,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.16](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.16)
 
+<Released date="2026-03-05" />
+
 **Features**
 
 - Added Webhooks with `consolidation.completed` and `retain.completed` events. ([`abbf874d`](https://github.com/vectorize-io/hindsight/commit/abbf874d))
@@ -2346,6 +2437,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fixed observations without source dates to preserve missing (None) temporal fields instead of incorrectly populating them. ([`891c33b1`](https://github.com/vectorize-io/hindsight/commit/891c33b1))
 
 ## [0.4.15](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.15)
+
+<Released date="2026-03-03" />
 
 **Features**
 
@@ -2375,6 +2468,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.14](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.14)
 
+<Released date="2026-02-26" />
+
 **Features**
 
 - Add Chat SDK integration to give chatbots persistent memory. ([`fed987f9`](https://github.com/vectorize-io/hindsight/commit/fed987f9))
@@ -2402,6 +2497,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.13](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.13)
 
+<Released date="2026-02-19" />
+
 **Features**
 
 - Switched the default OpenAI LLM to gpt-4o-mini. ([`325b5cc1`](https://github.com/vectorize-io/hindsight/commit/325b5cc1))
@@ -2419,6 +2516,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fixed documents not being tracked when fact extraction returns zero facts. ([`f78278ea`](https://github.com/vectorize-io/hindsight/commit/f78278ea))
 
 ## [0.4.12](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.12)
+
+<Released date="2026-02-18" />
 
 **Features**
 
@@ -2443,6 +2542,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Improve Python client async API consistency and reduce connection drop issues via keepalive timeout fixes. ([`8114ef44`](https://github.com/vectorize-io/hindsight/commit/8114ef44))
 
 ## [0.4.11](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.11)
+
+<Released date="2026-02-13" />
 
 **Features**
 
@@ -2476,6 +2577,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.10](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.10)
 
+<Released date="2026-02-09" />
+
 **Features**
 
 - Provided a slimmer Docker distribution to reduce image size and speed up pulls. ([`f648178`](https://github.com/vectorize-io/hindsight/commit/f648178))
@@ -2501,6 +2604,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.9](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.9)
 
+<Released date="2026-02-04" />
+
 **Features**
 
 - New AI SDK integration. ([`7e339e1`](https://github.com/vectorize-io/hindsight/commit/7e339e1))
@@ -2520,6 +2625,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fix OpenClaw shell argument escaping for more reliable command execution. ([`63e2964`](https://github.com/vectorize-io/hindsight/commit/63e2964))
 
 ## [0.4.8](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.8)
+
+<Released date="2026-02-03" />
 
 **Features**
 
@@ -2542,6 +2649,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.7](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.7)
 
+<Released date="2026-01-31" />
+
 **Features**
 
 - Add extension hooks to validate and customize mental model operations. ([`9c3fda7`](https://github.com/vectorize-io/hindsight/commit/9c3fda7))
@@ -2559,6 +2668,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.6](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.6)
 
+<Released date="2026-01-30" />
+
 **Improvements**
 
 - Improved OpenClaw configuration setup to make embedding integration easier to configure. ([`27498f9`](https://github.com/vectorize-io/hindsight/commit/27498f9))
@@ -2569,11 +2680,15 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.5](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.5)
 
+<Released date="2026-01-30" />
+
 **Bug Fixes**
 
 - Fixed occasional failures when retaining memories asynchronously with timestamps. ([`cbb8fc6`](https://github.com/vectorize-io/hindsight/commit/cbb8fc6))
 
 ## [0.4.4](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.4)
+
+<Released date="2026-01-30" />
 
 **Bug Fixes**
 
@@ -2581,6 +2696,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Corrected the OpenClaw daemon integration name to “openclaw” (previously “openclawd”). ([`b364bc3`](https://github.com/vectorize-io/hindsight/commit/b364bc3))
 
 ## [0.4.3](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.3)
+
+<Released date="2026-01-30" />
 
 **Features**
 
@@ -2605,6 +2722,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.4.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.2)
 
+<Released date="2026-01-29" />
+
 **Features**
 
 - Added Clawdbot/Moltbot/OpenClaw integration. ([`12e9a3d`](https://github.com/vectorize-io/hindsight/commit/12e9a3d))
@@ -2619,6 +2738,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fixed hindsight-embed crashing on macOS. ([`c16ccc2`](https://github.com/vectorize-io/hindsight/commit/c16ccc2))
 
 ## [0.4.1](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.1)
+
+<Released date="2026-01-29" />
 
 **Features**
 
@@ -2636,6 +2757,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fixed Python packages exposing an incorrect **version** value. ([`fccbdfe`](https://github.com/vectorize-io/hindsight/commit/fccbdfe))
 
 ## [0.4.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.4.0)
+
+<Released date="2026-01-28" />
 
 **Observations**, **Mental Models**, new **Agentic Reflect** and Directives, read the announcement.
 
@@ -2700,6 +2823,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.2.0](https://github.com/vectorize-io/hindsight/releases/tag/v0.2.0)
 
+<Released date="2026-01-05" />
+
 **Features**
 
 - Add additional model provider support, including Anthropic Claude and LM Studio. ([`787ed60`](https://github.com/vectorize-io/hindsight/commit/787ed60))
@@ -2720,6 +2845,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.1.15](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.15)
 
+<Released date="2025-12-23" />
+
 **Features**
 
 - Add the ability to delete documents from the web UI. ([`f7ff32d`](https://github.com/vectorize-io/hindsight/commit/f7ff32d))
@@ -2730,11 +2857,15 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.1.14](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.14)
 
+<Released date="2025-12-23" />
+
 **Bug Fixes**
 
 - Fixes the embedded “get-skill” installer so installing skills works correctly. ([`0b352d1`](https://github.com/vectorize-io/hindsight/commit/0b352d1))
 
 ## [0.1.13](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.13)
+
+<Released date="2025-12-22" />
 
 **Improvements**
 
@@ -2746,6 +2877,8 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 - Fix memory retention so timestamps are correctly taken into account. ([`234d426`](https://github.com/vectorize-io/hindsight/commit/234d426))
 
 ## [0.1.12](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.12)
+
+<Released date="2025-12-22" />
 
 **Features**
 
@@ -2763,15 +2896,21 @@ This release alters high-volume tables (`memory_units_bm25`). Migrations run on 
 
 ## [0.1.11](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.11)
 
+<Released date="2025-12-18" />
+
 **Bug Fixes**
 
 - Fixed the standalone Docker image and control plane standalone build process so standalone deployments build correctly. ([`2948cb6`](https://github.com/vectorize-io/hindsight/commit/2948cb6))
 
 ## [0.1.10](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.10)
 
+<Released date="2025-12-18" />
+
 _This release contains internal maintenance and infrastructure changes only._
 
 ## [0.1.9](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.9)
+
+<Released date="2025-12-18" />
 
 **Features**
 
@@ -2784,6 +2923,8 @@ _This release contains internal maintenance and infrastructure changes only._
 
 ## [0.1.8](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.8)
 
+<Released date="2025-12-17" />
+
 **Bug Fixes**
 
 - Fix bank list responses when a bank has no name. ([`04f01ab`](https://github.com/vectorize-io/hindsight/commit/04f01ab))
@@ -2792,9 +2933,13 @@ _This release contains internal maintenance and infrastructure changes only._
 
 ## [0.1.7](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.7)
 
+<Released date="2025-12-16" />
+
 _This release contains internal maintenance and infrastructure changes only._
 
 ## [0.1.6](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.6)
+
+<Released date="2025-12-16" />
 
 **Features**
 
@@ -2806,6 +2951,8 @@ _This release contains internal maintenance and infrastructure changes only._
 - Updated the Postgres/pg0 dependency to a newer 0.11.x series for improved compatibility and stability. ([`47be07f`](https://github.com/vectorize-io/hindsight/commit/47be07f))
 
 ## [0.1.5](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.5)
+
+<Released date="2025-12-15" />
 
 **Features**
 
@@ -2825,11 +2972,15 @@ _This release contains internal maintenance and infrastructure changes only._
 
 ## [0.1.3](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.3)
 
+<Released date="2025-12-11" />
+
 **Improvements**
 
 - Improved CLI and UI branding/polish, including new banner/logo assets and updated interface styling. ([`fa554b8`](https://github.com/vectorize-io/hindsight/commit/fa554b8))
 
 ## [0.1.2](https://github.com/vectorize-io/hindsight/releases/tag/v0.1.2)
+
+<Released date="2025-12-10" />
 
 **Bug Fixes**
 
