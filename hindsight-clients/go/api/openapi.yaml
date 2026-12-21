@@ -5221,6 +5221,107 @@ paths:
       summary: Search sessions
       tags:
       - Sessions
+  /v1/default/banks/{bank_id}/sessions/activity:
+    get:
+      description: "How many turns were said (the user's prompts by default, `role=any`\
+        \ for every turn) and how many thoughts were written, by the agent's verdict,\
+        \ per time bucket, across the bank's sessions or one of them: what a chart\
+        \ of the days needs, in one call. Only buckets with something in them are\
+        \ listed."
+      operationId: get_session_activity
+      parameters:
+      - explode: false
+        in: path
+        name: bank_id
+        required: true
+        schema:
+          title: Bank Id
+          type: string
+        style: simple
+      - description: Only this session.
+        explode: true
+        in: query
+        name: session_id
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: form
+      - description: "Whose turns to time: `user` (the prompts) or `any` for every\
+          \ turn."
+        explode: true
+        in: query
+        name: role
+        required: false
+        schema:
+          default: user
+          description: "Whose turns to time: `user` (the prompts) or `any` for every\
+            \ turn."
+          enum:
+          - user
+          - assistant
+          - tool
+          - any
+          title: Role
+          type: string
+        style: form
+      - description: From this time on (inclusive).
+        explode: true
+        in: query
+        name: start_date
+        required: false
+        schema:
+          format: date-time
+          nullable: true
+          type: string
+        style: form
+      - description: Before this time.
+        explode: true
+        in: query
+        name: end_date
+        required: false
+        schema:
+          format: date-time
+          nullable: true
+          type: string
+        style: form
+      - description: "Each bucket's length, in minutes."
+        explode: true
+        in: query
+        name: bucket_minutes
+        required: false
+        schema:
+          default: 5
+          description: "Each bucket's length, in minutes."
+          maximum: 60
+          minimum: 1
+          title: Bucket Minutes
+          type: integer
+        style: form
+      - explode: false
+        in: header
+        name: authorization
+        required: false
+        schema:
+          nullable: true
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionActivity'
+          description: Successful Response
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Session activity over time
+      tags:
+      - Sessions
   /v1/default/banks/{bank_id}/sessions/{session_id}/turns:
     get:
       description: "The session's turns in `seq` order, each typed by its role: what\
@@ -18580,6 +18681,45 @@ components:
       - field
       - kind
       title: RunSettingModel
+    SessionActivity:
+      description: |-
+        When things happened, counted per time bucket, for a chart of the bank's (or one session's) days.
+        Only buckets with something in them are listed, so the size follows the activity, not the range.
+      example:
+        thoughts:
+        - at: 2000-01-23T04:56:07.000+00:00
+          verdict: used
+          count: 1
+        - at: 2000-01-23T04:56:07.000+00:00
+          verdict: used
+          count: 1
+        bucket_minutes: 0
+        turns:
+        - at: 2000-01-23T04:56:07.000+00:00
+          count: 6
+        - at: 2000-01-23T04:56:07.000+00:00
+          count: 6
+      properties:
+        bucket_minutes:
+          description: Each bucket's length.
+          title: Bucket Minutes
+          type: integer
+        turns:
+          description: "Turns per bucket (only the asked role's, by default the user's\
+            \ prompts), oldest first."
+          items:
+            $ref: '#/components/schemas/TurnCount'
+          type: array
+        thoughts:
+          description: "Thoughts per bucket and verdict, oldest first."
+          items:
+            $ref: '#/components/schemas/ThoughtCount'
+          type: array
+      required:
+      - bucket_minutes
+      - thoughts
+      - turns
+      title: SessionActivity
     SessionAppendRequest:
       example:
         acked_thought: 0
@@ -20122,6 +20262,34 @@ components:
       - text
       - type
       title: TextContentBlock
+    ThoughtCount:
+      example:
+        at: 2000-01-23T04:56:07.000+00:00
+        verdict: used
+        count: 1
+      properties:
+        at:
+          description: The bucket's start (UTC).
+          format: date-time
+          title: At
+          type: string
+        verdict:
+          enum:
+          - used
+          - known
+          - all_clear
+          - outdated
+          nullable: true
+          type: string
+        count:
+          description: Thoughts written in the bucket with this verdict.
+          title: Count
+          type: integer
+      required:
+      - at
+      - count
+      - verdict
+      title: ThoughtCount
     ThoughtFeedback:
       description: "What the agent said a thought did for its work, read from the\
         \ line it writes about it."
@@ -20494,6 +20662,24 @@ components:
       - kind
       - ms
       title: TraceStep
+    TurnCount:
+      example:
+        at: 2000-01-23T04:56:07.000+00:00
+        count: 6
+      properties:
+        at:
+          description: The bucket's start (UTC).
+          format: date-time
+          title: At
+          type: string
+        count:
+          description: Turns said in the bucket.
+          title: Count
+          type: integer
+      required:
+      - at
+      - count
+      title: TurnCount
     UpdateDirectiveRequest:
       description: Request model for updating a directive.
       example:

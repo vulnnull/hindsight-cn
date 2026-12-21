@@ -207,12 +207,10 @@ describe("the moment", () => {
     expect(momentContext(turns, null).moment).toBeNull();
   });
 
-  it("says where the thought arrived and what the agent said after it", () => {
-    const ctx = momentContext(turns, 1, "2026-10-19T19:04:00Z");
-    expect(ctx.arrives).toBe(5);
-    expect(ctx.agentAfter.map((t) => t.seq)).toEqual([5, 6]);
+  it("says where the thought arrived", () => {
+    expect(momentContext(turns, 1, "2026-10-19T19:04:00Z").arrives).toBe(5);
     // Never handed over: nothing arrived.
-    expect(momentContext(turns, 1, null)).toMatchObject({ arrives: null, agentAfter: [] });
+    expect(momentContext(turns, 1, null).arrives).toBeNull();
   });
 });
 

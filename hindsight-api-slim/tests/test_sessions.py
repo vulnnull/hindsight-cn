@@ -2340,3 +2340,68 @@ async def test_a_store_that_keeps_turns_gets_each_banks_own_cutoff(memory, reque
     assert set(asked) == {long, server}
     assert abs(asked[long] - (now - timedelta(days=60))) < timedelta(minutes=1)
     assert abs(asked[server] - (now - timedelta(days=7))) < timedelta(minutes=1)
+
+
+async def test_activity_times_the_prompts_and_thoughts_of_the_bank_or_one_session(
+    memory, request_context, monkeypatch, api_client
+):
+    """The days chart reads one call: when each prompt (or, for one session, every turn) was said, and
+    each thought with the agent's verdict."""
+    bank = _bank()
+    s = memory.sessions
+    answers = [
+        ("Before you change units.py: K is 1024.", [str(uuid.uuid4())]),
+        ("Email is never masked.", [str(uuid.uuid4())]),
+    ]
+    monkeypatch.setattr(memory, "reflect_async", _reflect_stub(answers, []))
+    await s.append(
+        bank,
+        "s1",
+        _req({"id": "u", "role": "user", "text": "Fix the unit sizes in units.py"}, thoughts=True, document=False),
+        request_context=request_context,
+    )
+    await s.append(bank, "s1", _req(*_edit("1", "mask(email)")), request_context=request_context)
+    used, unneeded = [n.number for n in (await s.get(bank, "s1", request_context=request_context)).thoughts]
+    reply = (
+        f"> 🧠 **Thanks to Hindsight thought #{used}**, I kept K at 1024.\n"
+        f"> 🧠 Hindsight thought #{unneeded} — email masking; no change: no email here."
+    )
+    await s.append(bank, "s1", _req({"id": "a", "role": "assistant", "text": reply}), request_context=request_context)
+    await s.append(
+        bank,
+        "s2",
+        _req({"id": "u", "role": "user", "text": "Deploy it"}, document=False),
+        request_context=request_context,
+    )
+
+    url = f"/v1/default/banks/{bank}/sessions/activity"
+
+    def total(buckets: list[dict]) -> int:
+        return sum(b["count"] for b in buckets)
+
+    def verdicts(buckets: list[dict]) -> dict[str | None, int]:
+        out: dict[str | None, int] = {}
+        for b in buckets:
+            out[b["verdict"]] = out.get(b["verdict"], 0) + b["count"]
+        return out
+
+    bank_wide = (await api_client.get(url)).json()
+    assert bank_wide["bucket_minutes"] == 5
+    assert total(bank_wide["turns"]) == 2  # one prompt in each session; the agent's turns are not prompts
+    assert verdicts(bank_wide["thoughts"]) == {"used": 1, "all_clear": 1}
+    assert [b["at"] for b in bank_wide["turns"]] == sorted(b["at"] for b in bank_wide["turns"])
+    # A bucket starts on its length's boundary, so a client can bin it into its own local days.
+    assert all(datetime.fromisoformat(b["at"]).minute % 5 == 0 for b in bank_wide["turns"])
+
+    one = (await api_client.get(url, params={"session_id": "s1", "role": "any", "bucket_minutes": 1})).json()
+    all_turns = (await s.read_turns(bank, "s1", request_context=request_context)).items
+    assert one["bucket_minutes"] == 1
+    assert total(one["turns"]) == len(all_turns) > 1 and total(one["thoughts"]) == 2
+    two = (await api_client.get(url, params={"session_id": "s2"})).json()
+    assert total(two["turns"]) == 1 and two["thoughts"] == []
+
+    later = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+    empty = (await api_client.get(url, params={"start_date": later})).json()
+    assert empty["turns"] == [] and empty["thoughts"] == []
+    assert (await api_client.get(url, params={"session_id": "nope"})).status_code == 404
+    assert (await api_client.get(url, params={"bucket_minutes": 0})).status_code == 422

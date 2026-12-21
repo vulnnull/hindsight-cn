@@ -1,16 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  AlertTriangle,
-  ArrowDownUp,
-  ChevronRight,
-  Coins,
-  MessagesSquare,
-  MessageSquareText,
-  User,
-  Wrench,
-} from "lucide-react";
+import { ArrowDownUp, ChevronRight } from "lucide-react";
 import type { SessionTurn } from "@/lib/api";
 import {
   buildTrace,
@@ -19,6 +10,7 @@ import {
   type TraceStep,
   type TraceTokens,
 } from "@/lib/sessions";
+import { CompactMarkdown } from "@/components/compact-markdown";
 import { JsonViewer } from "@/components/ui/json-viewer";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
@@ -30,13 +22,14 @@ const OUTPUT_CAP = 4000;
 /** How close to an edge (px) counts as being at it. */
 const EDGE_PX = 80;
 
-// One colour per kind of step, as a small icon tile the way trace viewers mark span types.
-const KIND_TILE: Record<TraceStep["kind"] | "error", string> = {
-  user: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  assistant: "bg-sky-500/15 text-sky-600 dark:text-sky-400",
-  tool: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
-  error: "bg-red-500/15 text-red-600 dark:text-red-400",
+// One colour per kind of step: its dot on the rail and its bar on the waterfall.
+const KIND_BAR: Record<TraceStep["kind"] | "error", string> = {
+  user: "bg-amber-500",
+  assistant: "bg-sky-500",
+  tool: "bg-violet-500",
+  error: "bg-red-500",
 };
+const toneOf = (step: TraceStep) => (step.error ? "error" : step.kind);
 
 function duration(ms: number) {
   // No time at all is a step stamped on arrival with the one before it (turns sent before clients
@@ -44,7 +37,7 @@ function duration(ms: number) {
   if (ms <= 0) return "—";
   if (ms < 1000) return `${ms}ms`;
   const s = ms / 1000;
-  if (s < 60) return `${s.toFixed(2)}s`;
+  if (s < 60) return `${s.toFixed(s < 10 ? 2 : 1)}s`;
   const m = Math.floor(s / 60);
   return `${m}m ${Math.round(s % 60)}s`;
 }
@@ -58,7 +51,7 @@ function tokens(n: number) {
 
 function timeOf(ms: number, locale: string) {
   return new Date(ms).toLocaleTimeString(locale, {
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
     second: "2-digit",
   });
@@ -82,38 +75,6 @@ function stepName(step: TraceStep, t: Translate) {
   if (step.kind === "user") return t("roleUser");
   if (step.kind === "assistant") return t("traceModelCall");
   return step.tool ?? t("traceToolLabel");
-}
-
-function KindIcon({
-  kind,
-  error,
-  size = "sm",
-}: {
-  kind: TraceStep["kind"] | "turn";
-  error?: boolean;
-  size?: "sm" | "lg";
-}) {
-  const Icon = error
-    ? AlertTriangle
-    : kind === "turn"
-      ? MessagesSquare
-      : kind === "user"
-        ? User
-        : kind === "assistant"
-          ? MessageSquareText
-          : Wrench;
-  const tone = error ? "error" : kind === "turn" ? "user" : kind;
-  return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-md",
-        size === "lg" ? "h-7 w-7" : "h-4 w-4 rounded",
-        KIND_TILE[tone]
-      )}
-    >
-      <Icon className={size === "lg" ? "h-4 w-4" : "h-2.5 w-2.5"} aria-hidden />
-    </span>
-  );
 }
 
 /** A quiet live marker: a pulsing dot and the word, in place of a loud chip. */
@@ -141,28 +102,43 @@ function Marks({ marks }: { marks: TraceMark[] }) {
   );
 }
 
-/** Duration and tokens, in the small mono line under a name. */
-function Metrics({
-  ms,
-  value,
-  extra,
-}: {
-  ms: number;
-  value: TraceTokens | null;
-  extra?: string[];
-}) {
+/** A short line of facts, dot-separated: when, how long, how many tools and tokens. */
+function MetaLine({ items, className }: { items: (string | false | null)[]; className?: string }) {
   return (
-    <span className="flex min-w-0 flex-wrap gap-x-2 font-mono text-[10px] leading-4 text-muted-foreground">
-      {extra?.map((x) => (
-        <span key={x}>{x}</span>
-      ))}
-      <span>{duration(ms)}</span>
-      {value && (
-        <span className="inline-flex items-center gap-0.5">
-          <Coins className="h-2.5 w-2.5" aria-hidden />
-          {tokens(tokenTotal(value))}
-        </span>
+    <span
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-x-1.5 text-[11px] tabular-nums text-muted-foreground",
+        className
       )}
+    >
+      {items.filter(Boolean).map((x, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5">
+          {i > 0 && <span className="h-0.5 w-0.5 rounded-full bg-muted-foreground/50" />}
+          {x}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** A turn's steps at a glance: one thin strip, each step a coloured stretch where it ran. */
+function TurnStrip({ group }: { group: TraceGroup }) {
+  const span = Math.max(group.end - group.start, 1);
+  return (
+    <span className="relative block h-1 w-full overflow-hidden rounded-full bg-muted/70">
+      {group.steps
+        .filter((s) => s.kind !== "user")
+        .map((s) => {
+          const left = Math.min(99, Math.max(0, ((s.start - group.start) / span) * 100));
+          const width = Math.max(0.8, Math.min(100 - left, ((s.end - s.start) / span) * 100));
+          return (
+            <span
+              key={s.key}
+              className={cn("absolute inset-y-0 rounded-full opacity-80", KIND_BAR[toneOf(s)])}
+              style={{ left: `${left}%`, width: `${width}%` }}
+            />
+          );
+        })}
     </span>
   );
 }
@@ -315,24 +291,18 @@ export function SessionTrace({
       t("traceStart")
     ) : null;
 
+  // One quiet button, like the order switch: it names the view it switches to.
   const rawToggle = (on: boolean, set: (v: boolean) => void, className?: string) => (
-    <div className={cn("inline-flex rounded-md bg-muted/60 p-0.5 text-[11px]", className)}>
-      {([false, true] as const).map((v) => (
-        <button
-          key={String(v)}
-          type="button"
-          onClick={() => set(v)}
-          className={cn(
-            "rounded px-2 py-0.5",
-            on === v
-              ? "bg-background font-medium text-foreground shadow-sm"
-              : "text-muted-foreground"
-          )}
-        >
-          {v ? t("traceRaw") : t("traceFormatted")}
-        </button>
-      ))}
-    </div>
+    <button
+      type="button"
+      onClick={() => set(!on)}
+      className={cn(
+        "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground",
+        className
+      )}
+    >
+      {on ? t("traceFormatted") : t("traceRaw")}
+    </button>
   );
 
   // The whole loaded session as the server stores it, turn by turn, in the list's order.
@@ -354,7 +324,7 @@ export function SessionTrace({
   return (
     <div className="grid min-w-0 gap-4 md:grid-cols-[minmax(260px,4fr)_7fr]">
       <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border/60 bg-card">
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2.5 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">
             {t("traceTurns", { count: chronological.length })}
           </span>
@@ -371,7 +341,7 @@ export function SessionTrace({
         <div
           ref={listRef}
           onScroll={() => listRef.current && (shape.current.top = listRef.current.scrollTop)}
-          className="max-h-[75vh] min-w-0 overflow-y-auto px-1.5 pb-2"
+          className="max-h-[75vh] min-w-0 overflow-y-auto px-2 pb-2"
         >
           <div
             ref={nearRef}
@@ -384,7 +354,7 @@ export function SessionTrace({
               {t("timelineEmpty")}
             </p>
           ) : (
-            <ol className="space-y-px">
+            <ol className="space-y-1">
               {groups
                 .filter(
                   (g) =>
@@ -419,8 +389,8 @@ export function SessionTrace({
         </div>
       </div>
 
-      <div className="min-w-0 self-start rounded-xl border border-border/60 bg-card p-4 md:sticky md:top-4 md:max-h-[calc(75vh+2.5rem)] md:overflow-y-auto">
-        {rawToggle(raw, setRaw, "float-right ml-2")}
+      <div className="min-w-0 self-start rounded-xl border border-border/60 bg-card p-5 md:sticky md:top-4 md:max-h-[calc(75vh+2.5rem)] md:overflow-y-auto">
+        {rawToggle(raw, setRaw, "float-right relative z-[1] ml-2")}
         {raw && currentGroup ? (
           <JsonViewer
             value={rawTurns(turns, currentGroup, currentStep)}
@@ -435,6 +405,7 @@ export function SessionTrace({
             group={currentGroup}
             title={currentGroup.prompt?.text ?? (currentGroup.key === newestKey ? request : "")}
             running={running && currentGroup.key === newestKey}
+            onPick={(step) => setPicked({ group: currentGroup.key, step })}
             t={t}
             locale={locale}
           />
@@ -481,9 +452,10 @@ function GroupRows({
       <div
         data-seq={group.prompt?.seq}
         className={cn(
-          "flex min-w-0 items-start gap-1 rounded-md bg-card",
+          // Opaque in every state: pinned on top, the steps scroll under it unseen.
+          "group flex min-w-0 items-start gap-1 rounded-lg transition-colors",
           open && "sticky top-0 z-10",
-          picked === "turn" ? "bg-muted" : "hover:bg-muted/50"
+          picked === "turn" ? "bg-muted" : "bg-card hover:bg-muted"
         )}
       >
         <button
@@ -491,9 +463,9 @@ function GroupRows({
           onClick={onToggle}
           aria-expanded={open}
           aria-label={t("traceToggle")}
-          className="mt-1 shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+          className="mt-2.5 shrink-0 rounded p-0.5 text-muted-foreground/70 hover:text-foreground"
         >
-          <ChevronRight className={cn("h-3 w-3 transition-transform", open && "rotate-90")} />
+          <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-90")} />
         </button>
         <button
           type="button"
@@ -501,30 +473,37 @@ function GroupRows({
             onPick(null);
             if (!open) onToggle();
           }}
-          className="min-w-0 flex-1 py-1 pr-1.5 text-left"
+          className="flex min-w-0 flex-1 py-2 pr-2 text-left"
         >
-          <div className="flex min-w-0 items-center gap-1.5">
-            <KindIcon kind="turn" error={failed} />
-            <span className="min-w-0 flex-1 truncate text-xs font-medium">
-              {title ?? t("traceNoPrompt")}
+          <span className="min-w-0 flex-1 space-y-1">
+            <span className="flex min-w-0 items-center gap-1.5">
+              {failed && (
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500"
+                  title={t("traceError")}
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5">
+                {title ?? t("traceNoPrompt")}
+              </span>
+              {marksOf && <Marks marks={marksOf(group.prompt?.seq)} />}
+              {running && <RunningPill t={t} />}
             </span>
-            {marksOf && <Marks marks={marksOf(group.prompt?.seq)} />}
-            {running && <RunningPill t={t} />}
-          </div>
-          <div className="pl-5">
-            <Metrics
-              ms={group.end - group.start}
-              value={group.tokens}
-              extra={[
+            <MetaLine
+              items={[
                 timeOf(group.start, locale),
-                ...(tools > 0 ? [t("traceToolCount", { count: tools })] : []),
+                duration(group.end - group.start),
+                tools > 0 && t("traceToolCount", { count: tools }),
+                group.tokens && t("traceTokCount", { count: tokens(tokenTotal(group.tokens)) }),
               ]}
             />
-          </div>
+            {group.steps.length > 0 && <TurnStrip group={group} />}
+          </span>
         </button>
       </div>
       {open && group.steps.length > 0 && (
-        <ol className="mb-1 ml-[13px] border-l border-border/70">
+        // The turn's steps on a rail: each a dot in its kind's colour.
+        <ol className="relative mb-2 ml-[22px] mt-0.5 before:absolute before:bottom-3 before:left-[5px] before:top-3 before:w-px before:bg-border">
           {group.steps.map((step, i) => {
             const marked = marksOf ? marksOf(step.seq, step.outputSeq) : [];
             if (marksOnly && marked.length === 0) return null;
@@ -536,8 +515,6 @@ function GroupRows({
                   marksOf && marked.length === 0 && "opacity-40 hover:opacity-100"
                 )}
               >
-                {/* The tree's elbow into this step. */}
-                <span className="absolute left-0 top-3 h-px w-2 bg-border/70" aria-hidden />
                 <StepRow
                   step={step}
                   fallback={step.kind === "assistant" ? calledTools(group.steps, i) : ""}
@@ -586,7 +563,14 @@ function calledTools(steps: TraceStep[], i: number) {
   return names.length ? `→ ${names.join(", ")}` : "";
 }
 
-/** One step, like a span in a trace tree: its icon and name, a summary, then duration and tokens. */
+/** Where a step fell in its turn, as left and width percentages of a waterfall track. */
+function place(step: TraceStep, start: number, span: number) {
+  const left = Math.min(98, Math.max(0, ((step.start - start) / span) * 100));
+  const width = Math.max(1.5, Math.min(100 - left, ((step.end - step.start) / span) * 100));
+  return { left: `${left}%`, width: `${width}%` };
+}
+
+/** One step on the rail: its dot, name and summary, how long it took, and where it fell. */
 function StepRow({
   step,
   fallback,
@@ -609,123 +593,144 @@ function StepRow({
   t: Translate;
 }) {
   const summary = step.text.split("\n").find((l) => l.trim()) ?? fallback;
-  const left = Math.min(98, Math.max(0, ((step.start - start) / span) * 100));
-  const width = Math.max(2, Math.min(100 - left, ((step.end - step.start) / span) * 100));
   return (
     <button
       type="button"
       data-seq={step.outputSeq ?? step.seq}
       onClick={onClick}
       className={cn(
-        "ml-2.5 block w-[calc(100%-0.625rem)] scroll-my-16 rounded-md px-1.5 py-1 text-left",
+        "group/step flex w-full scroll-my-16 items-start gap-2.5 rounded-md py-1.5 pr-2 text-left transition-colors",
         selected ? "bg-muted" : "hover:bg-muted/50"
       )}
     >
-      <div className="flex min-w-0 items-center gap-1.5">
-        <KindIcon kind={step.kind} error={step.error} />
-        <span className={cn("shrink-0 text-xs", step.error && "text-red-600 dark:text-red-400")}>
-          {stepName(step, t)}
-        </span>
-        {summary && (
-          <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
-            {summary}
-          </span>
+      <span
+        className={cn(
+          "relative z-[1] mt-[5px] h-[11px] w-[11px] shrink-0 rounded-full ring-[3px] ring-card",
+          KIND_BAR[toneOf(step)],
+          selected && "ring-muted"
         )}
-        <Marks marks={marks} />
-      </div>
-      <div className="flex min-w-0 items-center gap-2 pl-[22px]">
-        <span className="w-[92px] shrink-0">
-          <Metrics ms={step.end - step.start} value={step.tokens ?? null} />
-        </span>
-        {/* A waterfall: when the step ran in its turn, and for how long. */}
-        <span className="relative h-1.5 min-w-0 flex-1 rounded-full bg-muted/50">
+      />
+      <span className="min-w-0 flex-1 space-y-1">
+        <span className="flex min-w-0 items-baseline gap-2">
           <span
             className={cn(
-              "absolute top-0 h-full rounded-full",
-              step.error
-                ? "bg-red-500/80"
-                : step.kind === "tool"
-                  ? "bg-violet-500/70"
-                  : "bg-sky-500/70"
+              "shrink-0 text-xs font-medium",
+              step.error && "text-red-600 dark:text-red-400"
             )}
-            style={{ left: `${left}%`, width: `${width}%` }}
+          >
+            {stepName(step, t)}
+          </span>
+          {summary && (
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-[11px] text-muted-foreground",
+                step.kind === "tool" && "font-mono"
+              )}
+            >
+              {summary}
+            </span>
+          )}
+          <Marks marks={marks} />
+          <span className="ml-auto shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            {duration(step.end - step.start)}
+            {step.tokens && (
+              <span className="ml-1.5 text-muted-foreground/70">
+                {tokens(tokenTotal(step.tokens))}
+              </span>
+            )}
+          </span>
+        </span>
+        {/* A waterfall: when the step ran in its turn, and for how long. */}
+        <span className="relative block h-[3px] rounded-full bg-muted/60">
+          <span
+            className={cn("absolute inset-y-0 rounded-full", KIND_BAR[toneOf(step)])}
+            style={place(step, start, span)}
           />
         </span>
-      </div>
+      </span>
     </button>
   );
 }
 
-/** A detail pane's head: the kind's icon, a name, and a mono line of when, how long, how much. */
+/** A detail pane's head: a name, and a quiet line of when, how long, how much. */
 function DetailHead({
-  icon,
   name,
   meta,
   badge,
 }: {
-  icon: React.ReactNode;
   name: string;
-  meta: (string | null | false | undefined)[];
-  badge?: React.ReactNode;
+  meta: (string | false | null | undefined)[];
+  badge?: ReactNode;
 }) {
   return (
-    <div className="space-y-1.5 border-b border-border/60 pb-3">
+    <div className="space-y-1 pr-28">
       <div className="flex min-w-0 items-center gap-2">
-        {icon}
-        <h3 className="min-w-0 flex-1 truncate text-base font-semibold">{name}</h3>
+        <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{name}</h3>
         {badge}
       </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs text-muted-foreground">
-        {meta.filter(Boolean).map((m) => (
-          <span key={m as string}>{m}</span>
-        ))}
-      </div>
+      <MetaLine items={meta.map((m) => m || null)} className="text-xs" />
     </div>
+  );
+}
+
+function Section({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section>
+      <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+        {label}
+      </h4>
+      {children}
+    </section>
   );
 }
 
 function stamp(ms: number, locale: string) {
   const d = new Date(ms);
-  return `${d.toLocaleDateString(locale)} ${d.toLocaleTimeString(locale, { hour12: false })}.${String(d.getMilliseconds()).padStart(3, "0")}`;
+  return `${d.toLocaleDateString(locale, { month: "short", day: "numeric" })}, ${d.toLocaleTimeString(locale, { hour12: false })}.${String(d.getMilliseconds()).padStart(3, "0")}`;
 }
 
+/** What someone said, as markdown, on a plain panel: the label says who. */
 function Prose({ label, text, tone }: { label: string; text: string; tone?: "user" }) {
   return (
-    <div>
-      <h4 className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</h4>
+    <Section label={label}>
       <div
         className={cn(
-          "max-h-[420px] overflow-y-auto whitespace-pre-wrap break-words rounded-lg px-3 py-2.5 text-sm leading-relaxed",
-          tone === "user" ? "bg-amber-500/[0.07]" : "bg-muted/60"
+          // A long request stays short, so the turn's timeline below it stays in view.
+          "overflow-y-auto break-words rounded-lg px-3.5 py-3",
+          "bg-muted/50",
+          tone === "user" ? "max-h-[220px]" : "max-h-[420px]"
         )}
       >
-        {text}
+        <CompactMarkdown>{text}</CompactMarkdown>
       </div>
-    </div>
+    </Section>
   );
 }
 
-/** A whole turn: what the user asked, what the agent last said, and what it took to get there. */
+/** A whole turn: what it took, each step on one timeline, what the user asked and the reply. */
 function TurnDetail({
   group,
   title,
   running,
+  onPick,
   t,
   locale,
 }: {
   group: TraceGroup;
   title: string;
   running: boolean;
+  onPick: (step: string) => void;
   t: Translate;
   locale: string;
 }) {
   const calls = group.steps.filter((s) => s.kind === "assistant");
   const tools = group.steps.filter((s) => s.kind === "tool").length;
   const reply = calls.findLast((s) => s.text.trim())?.text;
+  const span = Math.max(group.end - group.start, 1);
+  const steps = group.steps.filter((s) => s.kind !== "user");
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <DetailHead
-        icon={<KindIcon kind="turn" size="lg" />}
         name={`${t("traceTurnSeq")}${group.prompt ? ` #${group.prompt.seq}` : ""}`}
         badge={running && <RunningPill t={t} />}
         meta={[
@@ -737,13 +742,43 @@ function TurnDetail({
           tools > 0 && t("traceToolCount", { count: tools }),
         ]}
       />
-      {group.tokens && <TokenBreakdown value={group.tokens} t={t} locale={locale} />}
       {title && <Prose label={t("roleUser")} text={title} tone="user" />}
+      {steps.length > 0 && (
+        <Section label={t("traceTimeline")}>
+          {/* Every step of the turn where it ran: a click opens it. */}
+          <div className="-mx-2 max-h-[280px] space-y-0.5 overflow-y-auto">
+            {steps.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => onPick(s.key)}
+                className="grid w-full grid-cols-[minmax(0,9rem)_1fr_3.5rem] items-center gap-3 rounded-md px-2 py-1 text-left hover:bg-muted/60"
+              >
+                <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
+                  <span className={cn("h-2 w-2 shrink-0 rounded-full", KIND_BAR[toneOf(s)])} />
+                  <span className="truncate">{stepName(s, t)}</span>
+                </span>
+                <span className="relative h-2 rounded-full bg-muted/60">
+                  <span
+                    className={cn("absolute inset-y-0 rounded-full", KIND_BAR[toneOf(s)])}
+                    style={place(s, group.start, span)}
+                  />
+                </span>
+                <span className="text-right text-[11px] tabular-nums text-muted-foreground">
+                  {duration(s.end - s.start)}
+                </span>
+              </button>
+            ))}
+          </div>
+        </Section>
+      )}
+      {group.tokens && <TokenBreakdown value={group.tokens} t={t} locale={locale} />}
       {reply && <Prose label={t("traceReply")} text={reply} />}
     </div>
   );
 }
 
+/** Where the tokens went, as one stacked bar and its four parts. */
 function TokenBreakdown({
   value,
   t,
@@ -753,25 +788,56 @@ function TokenBreakdown({
   t: Translate;
   locale: string;
 }) {
+  const parts = [
+    ["traceTokensInput", value.input, "bg-slate-400"],
+    ["traceTokensOutput", value.output, "bg-sky-500"],
+    ["traceTokensCacheRead", value.cacheRead, "bg-violet-400"],
+    ["traceTokensCacheWrite", value.cacheWrite, "bg-amber-400"],
+  ] as const;
+  const total = Math.max(
+    1,
+    parts.reduce((a, [, n]) => a + n, 0)
+  );
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {(
-        [
-          ["traceTokensInput", value.input],
-          ["traceTokensOutput", value.output],
-          ["traceTokensCacheRead", value.cacheRead],
-          ["traceTokensCacheWrite", value.cacheWrite],
-        ] as const
-      ).map(([key, n]) => (
-        <span
-          key={key}
-          className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-[11px]"
-        >
-          <span className="text-muted-foreground">{t(key)}</span>
-          <span className="font-mono">{n.toLocaleString(locale)}</span>
-        </span>
-      ))}
-    </div>
+    <Section label={t("traceTokens")}>
+      <div className="flex h-2 w-full gap-px overflow-hidden rounded-full bg-muted/60">
+        {parts.map(([key, n, bar]) =>
+          n > 0 ? (
+            <span
+              key={key}
+              className={cn("h-full min-w-[3px]", bar)}
+              style={{ width: `${(100 * n) / total}%` }}
+            />
+          ) : null
+        )}
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+        {parts.map(([key, n, bar]) => (
+          <span key={key} className="flex items-center gap-1.5 text-[11px]">
+            <span className={cn("h-2 w-2 rounded-[3px]", bar)} />
+            <span className="text-muted-foreground">{t(key)}</span>
+            <span className="ml-auto font-medium tabular-nums" title={n.toLocaleString(locale)}>
+              {tokens(n)}
+            </span>
+          </span>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+/** A step's input or output, as a code panel. */
+function CodePanel({ value, tone }: { value: unknown; tone?: "error" }) {
+  return (
+    <JsonViewer
+      value={value}
+      className={cn(
+        "max-h-[420px] overflow-y-auto rounded-lg",
+        tone === "error"
+          ? "bg-red-50 text-red-800 dark:bg-red-900/20 dark:text-red-300"
+          : "bg-muted/50"
+      )}
+    />
   );
 }
 
@@ -782,9 +848,8 @@ function StepDetail({ step, t, locale }: { step: TraceStep; t: Translate; locale
   const long = output.length > OUTPUT_CAP;
   const answered = step.outputSeq !== undefined;
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <DetailHead
-        icon={<KindIcon kind={step.kind} error={step.error} size="lg" />}
         name={stepName(step, t)}
         badge={
           step.error ? (
@@ -809,20 +874,16 @@ function StepDetail({ step, t, locale }: { step: TraceStep; t: Translate; locale
       {step.kind === "tool" ? (
         <>
           {step.args !== undefined && (
-            <div>
-              <h4 className="mb-1.5 text-xs font-medium text-muted-foreground">
-                {t("traceInput")}
-              </h4>
-              <JsonViewer value={step.args} className="bg-muted/60 max-h-[320px] overflow-y-auto" />
-            </div>
+            <Section label={t("traceInput")}>
+              <CodePanel value={step.args} />
+            </Section>
           )}
-          <div>
-            <h4 className="mb-1.5 text-xs font-medium text-muted-foreground">{t("traceOutput")}</h4>
+          <Section label={t("traceOutput")}>
             {!answered ? (
               <p className="text-xs text-muted-foreground">{t("traceNoOutput")}</p>
             ) : (
               <>
-                <JsonViewer
+                <CodePanel
                   value={
                     output
                       ? long && !all
@@ -830,25 +891,20 @@ function StepDetail({ step, t, locale }: { step: TraceStep; t: Translate; locale
                         : output
                       : t("noOutput")
                   }
-                  className={cn(
-                    "max-h-[420px] overflow-y-auto",
-                    step.error
-                      ? "bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300"
-                      : "bg-muted/60"
-                  )}
+                  tone={step.error ? "error" : undefined}
                 />
                 {long && !all && (
                   <button
                     type="button"
                     onClick={() => setAll(true)}
-                    className="mt-1 text-xs text-primary hover:underline"
+                    className="mt-1.5 text-xs text-primary hover:underline"
                   >
                     {t("showAll", { count: output.length })}
                   </button>
                 )}
               </>
             )}
-          </div>
+          </Section>
         </>
       ) : step.text ? (
         <Prose

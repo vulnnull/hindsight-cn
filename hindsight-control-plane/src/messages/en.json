@@ -2950,7 +2950,9 @@
       "final_rewrite": "Model call: rewrote the answer",
       "closing_done": "Model call: finished",
       "round_query": "Turned the moment into a search",
-      "decision_rank": "Decision model: ranked the memories"
+      "decision_rank": "Decision model: ranked the memories",
+      "decision_pick": "Picked the memories that matter",
+      "abstain_answer": "Decided whether to speak up"
     },
     "flow": {
       "messages": "Messages received",
@@ -3029,7 +3031,6 @@
     "traceToggle": "Open or close this turn",
     "sumThought": "Hindsight remembered something related and told the agent.",
     "thoughtArrives": "the thought arrives here",
-    "notRecorded": "Not recorded for this thought.",
     "timingSeen": "seen at {time}",
     "timingWaited": "waited {time}",
     "timingChecked": "checked in {time}",
@@ -3054,16 +3055,11 @@
       "skipped": "{reason, select, none {Hindsight took the moment but did not check it.} other {Hindsight took the moment but did not check it: {reason}.}}",
       "notChecked": "{reason, select, none {Hindsight set it aside before checking.} other {Hindsight set it aside: {reason}.}}"
     },
-    "thoughtsOn": "Thoughts on",
     "thoughtsOff": "Thoughts off",
-    "documentOn": "Saved as memories",
-    "documentOff": "Not saved as memories",
     "turnCount": "{count, plural, one {# turn} other {# turns}}",
     "tabThoughts": "Thoughts",
     "tabSettings": "Settings",
     "turnsError": "The turns could not be loaded. ({message})",
-    "thoughtsOffTitle": "Thoughts are off for this session",
-    "thoughtsOffHint": "Hindsight does not follow this session or send the agent anything. Turn thoughts on in Settings to see how it follows along.",
     "flagsTitle": "This session",
     "metadataTitle": "Metadata",
     "metadataEmpty": "The client sent no metadata.",
@@ -3117,13 +3113,10 @@
     "momentRequest": "Request",
     "momentWork": "Agent's work",
     "momentTurns": "turns #{from}–#{to}",
-    "tabMoment": "Moment",
-    "tabThought": "Thought",
     "sectionTheRequest": "The request",
     "sectionTheWork": "What the agent did",
     "sectionHindsight": "What Hindsight did",
     "sectionThought": "Thought it wrote",
-    "sectionRepeated": "Thought it repeated",
     "sectionRemembered": "What Hindsight remembered",
     "sectionTold": "What Hindsight told the agent",
     "sectionAnswer": "The agent's answer",
@@ -3146,12 +3139,9 @@
     },
     "sectionHeld": "What it would have said",
     "momentStarts": "the moment starts",
-    "tabTracing": "Tracing",
     "traceSeen": "Hindsight saw the moment",
     "traceWaited": "Waited for the session to settle",
     "traceChecked": "Checked memory",
-    "traceMemories": "{count, plural, one {Read # memory} other {Read # memories}}",
-    "traceAsked": "What Hindsight asked memory",
     "verdictName": {
       "used": "The agent used it",
       "known": "The agent already had it",
@@ -3169,6 +3159,64 @@
       "known": "{count} already had",
       "all_clear": "{count} all clear",
       "outdated": "{count} outdated"
-    }
+    },
+    "ridgeline": {
+      "title": "Your days",
+      "loading": "Loading activity…",
+      "height": "Height: prompts you sent",
+      "fill": {
+        "used": "Thought used",
+        "known": "Thought already known",
+        "outdated": "Thought outdated",
+        "other": "Thought, all clear or no answer yet"
+      },
+      "sessionTitle": "This session over time",
+      "prompts": "Prompts sent",
+      "sessionHeight": "Height: turns (prompts, replies, tool calls)",
+      "turns": "Turns",
+      "weekOf": "Week of {day}",
+      "per": {
+        "week": "one row per week",
+        "month": "one row per month"
+      },
+      "error": "Couldn't load the activity chart."
+    },
+    "traceTimeline": "Timeline",
+    "traceTokens": "Tokens",
+    "thoughtsPitch": {
+      "badge": "Thoughts are off for this session",
+      "title": "Let Hindsight think alongside your agent",
+      "lead": "With thoughts on, Hindsight reads along as the agent works and speaks up when your memory already knows something that matters.",
+      "followsTitle": "It follows the work live",
+      "followsBody": "Each request and each batch of edits is checked against what this bank remembers.",
+      "knowsTitle": "It brings back what was decided",
+      "knowsBody": "Past decisions, bugs already fixed, conventions and the reasons behind them: before the agent repeats a mistake.",
+      "answersTitle": "The agent answers every thought",
+      "answersBody": "Used, already known, all clear or outdated, so you can see exactly what helped.",
+      "turnOn": "Turn on thoughts",
+      "settings": "Session settings",
+      "note": "It starts with the next turn. Turning thoughts on uses your LLM for each check.",
+      "exampleLabel": "What a thought looks like",
+      "exampleFrom": "Hindsight thought #128",
+      "exampleThought": "Before you change the retry loop in client.py: the backoff was capped at 30s on purpose. Longer waits made the worker miss its lease and run jobs twice.",
+      "exampleSource": "From a decision recalled from an earlier session",
+      "exampleAgent": "The agent's answer",
+      "exampleAnswer": "Thanks to Hindsight thought #128, I kept the 30s cap and only fixed the jitter.",
+      "bankProof": "of thoughts helped in this bank's other sessions (used or already known), of {count} the agents answered"
+    },
+    "feed": {
+      "why": "Why it spoke up",
+      "whyRequest": "You had just asked:",
+      "whyWork": "The agent was doing:",
+      "how": "How it got there",
+      "conversation": "The conversation around it"
+    },
+    "dialogQuoted": "The words the thought quotes, from:",
+    "dialogFullTrace": "Full trace",
+    "dialogTraceQuestion": "The question Hindsight asked its memory",
+    "dialogTraceContext": "What it was told about the work",
+    "dialogTraceSteps": "Each step, as recorded",
+    "dialogTraceAnswer": "The answer it wrote, before it became the thought",
+    "traceTokCount": "{count} tok"
   }
 }

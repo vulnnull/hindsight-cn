@@ -21,6 +21,7 @@ from pydantic import Field, StrictStr, field_validator
 from typing import List, Optional
 from typing_extensions import Annotated
 from hindsight_client_api.models.delete_response import DeleteResponse
+from hindsight_client_api.models.session_activity import SessionActivity
 from hindsight_client_api.models.session_append_request import SessionAppendRequest
 from hindsight_client_api.models.session_append_response import SessionAppendResponse
 from hindsight_client_api.models.session_detail import SessionDetail
@@ -940,6 +941,387 @@ class SessionsApi:
         return self.api_client.param_serialize(
             method='GET',
             resource_path='/v1/default/banks/{bank_id}/sessions/{session_id}',
+            path_params=_path_params,
+            query_params=_query_params,
+            header_params=_header_params,
+            body=_body_params,
+            post_params=_form_params,
+            files=_files,
+            auth_settings=_auth_settings,
+            collection_formats=_collection_formats,
+            _host=_host,
+            _request_auth=_request_auth
+        )
+
+
+
+
+    @validate_call
+    async def get_session_activity(
+        self,
+        bank_id: StrictStr,
+        session_id: Annotated[Optional[StrictStr], Field(description="Only this session.")] = None,
+        role: Annotated[Optional[StrictStr], Field(description="Whose turns to time: `user` (the prompts) or `any` for every turn.")] = None,
+        start_date: Annotated[Optional[datetime], Field(description="From this time on (inclusive).")] = None,
+        end_date: Annotated[Optional[datetime], Field(description="Before this time.")] = None,
+        bucket_minutes: Annotated[Optional[Annotated[int, Field(le=60, strict=True, ge=1)]], Field(description="Each bucket's length, in minutes.")] = None,
+        authorization: Optional[StrictStr] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> SessionActivity:
+        """Session activity over time
+
+        How many turns were said (the user's prompts by default, `role=any` for every turn) and how many thoughts were written, by the agent's verdict, per time bucket, across the bank's sessions or one of them: what a chart of the days needs, in one call. Only buckets with something in them are listed.
+
+        :param bank_id: (required)
+        :type bank_id: str
+        :param session_id: Only this session.
+        :type session_id: str
+        :param role: Whose turns to time: `user` (the prompts) or `any` for every turn.
+        :type role: str
+        :param start_date: From this time on (inclusive).
+        :type start_date: datetime
+        :param end_date: Before this time.
+        :type end_date: datetime
+        :param bucket_minutes: Each bucket's length, in minutes.
+        :type bucket_minutes: int
+        :param authorization:
+        :type authorization: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._get_session_activity_serialize(
+            bank_id=bank_id,
+            session_id=session_id,
+            role=role,
+            start_date=start_date,
+            end_date=end_date,
+            bucket_minutes=bucket_minutes,
+            authorization=authorization,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "SessionActivity",
+            '422': "HTTPValidationError",
+        }
+        response_data = await self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        await response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        ).data
+
+
+    @validate_call
+    async def get_session_activity_with_http_info(
+        self,
+        bank_id: StrictStr,
+        session_id: Annotated[Optional[StrictStr], Field(description="Only this session.")] = None,
+        role: Annotated[Optional[StrictStr], Field(description="Whose turns to time: `user` (the prompts) or `any` for every turn.")] = None,
+        start_date: Annotated[Optional[datetime], Field(description="From this time on (inclusive).")] = None,
+        end_date: Annotated[Optional[datetime], Field(description="Before this time.")] = None,
+        bucket_minutes: Annotated[Optional[Annotated[int, Field(le=60, strict=True, ge=1)]], Field(description="Each bucket's length, in minutes.")] = None,
+        authorization: Optional[StrictStr] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> ApiResponse[SessionActivity]:
+        """Session activity over time
+
+        How many turns were said (the user's prompts by default, `role=any` for every turn) and how many thoughts were written, by the agent's verdict, per time bucket, across the bank's sessions or one of them: what a chart of the days needs, in one call. Only buckets with something in them are listed.
+
+        :param bank_id: (required)
+        :type bank_id: str
+        :param session_id: Only this session.
+        :type session_id: str
+        :param role: Whose turns to time: `user` (the prompts) or `any` for every turn.
+        :type role: str
+        :param start_date: From this time on (inclusive).
+        :type start_date: datetime
+        :param end_date: Before this time.
+        :type end_date: datetime
+        :param bucket_minutes: Each bucket's length, in minutes.
+        :type bucket_minutes: int
+        :param authorization:
+        :type authorization: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._get_session_activity_serialize(
+            bank_id=bank_id,
+            session_id=session_id,
+            role=role,
+            start_date=start_date,
+            end_date=end_date,
+            bucket_minutes=bucket_minutes,
+            authorization=authorization,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "SessionActivity",
+            '422': "HTTPValidationError",
+        }
+        response_data = await self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        await response_data.read()
+        return self.api_client.response_deserialize(
+            response_data=response_data,
+            response_types_map=_response_types_map,
+        )
+
+
+    @validate_call
+    async def get_session_activity_without_preload_content(
+        self,
+        bank_id: StrictStr,
+        session_id: Annotated[Optional[StrictStr], Field(description="Only this session.")] = None,
+        role: Annotated[Optional[StrictStr], Field(description="Whose turns to time: `user` (the prompts) or `any` for every turn.")] = None,
+        start_date: Annotated[Optional[datetime], Field(description="From this time on (inclusive).")] = None,
+        end_date: Annotated[Optional[datetime], Field(description="Before this time.")] = None,
+        bucket_minutes: Annotated[Optional[Annotated[int, Field(le=60, strict=True, ge=1)]], Field(description="Each bucket's length, in minutes.")] = None,
+        authorization: Optional[StrictStr] = None,
+        _request_timeout: Union[
+            None,
+            Annotated[StrictFloat, Field(gt=0)],
+            Tuple[
+                Annotated[StrictFloat, Field(gt=0)],
+                Annotated[StrictFloat, Field(gt=0)]
+            ]
+        ] = None,
+        _request_auth: Optional[Dict[StrictStr, Any]] = None,
+        _content_type: Optional[StrictStr] = None,
+        _headers: Optional[Dict[StrictStr, Any]] = None,
+        _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
+    ) -> RESTResponseType:
+        """Session activity over time
+
+        How many turns were said (the user's prompts by default, `role=any` for every turn) and how many thoughts were written, by the agent's verdict, per time bucket, across the bank's sessions or one of them: what a chart of the days needs, in one call. Only buckets with something in them are listed.
+
+        :param bank_id: (required)
+        :type bank_id: str
+        :param session_id: Only this session.
+        :type session_id: str
+        :param role: Whose turns to time: `user` (the prompts) or `any` for every turn.
+        :type role: str
+        :param start_date: From this time on (inclusive).
+        :type start_date: datetime
+        :param end_date: Before this time.
+        :type end_date: datetime
+        :param bucket_minutes: Each bucket's length, in minutes.
+        :type bucket_minutes: int
+        :param authorization:
+        :type authorization: str
+        :param _request_timeout: timeout setting for this request. If one
+                                 number provided, it will be total request
+                                 timeout. It can also be a pair (tuple) of
+                                 (connection, read) timeouts.
+        :type _request_timeout: int, tuple(int, int), optional
+        :param _request_auth: set to override the auth_settings for an a single
+                              request; this effectively ignores the
+                              authentication in the spec for a single request.
+        :type _request_auth: dict, optional
+        :param _content_type: force content-type for the request.
+        :type _content_type: str, Optional
+        :param _headers: set to override the headers for a single
+                         request; this effectively ignores the headers
+                         in the spec for a single request.
+        :type _headers: dict, optional
+        :param _host_index: set to override the host_index for a single
+                            request; this effectively ignores the host_index
+                            in the spec for a single request.
+        :type _host_index: int, optional
+        :return: Returns the result object.
+        """ # noqa: E501
+
+        _param = self._get_session_activity_serialize(
+            bank_id=bank_id,
+            session_id=session_id,
+            role=role,
+            start_date=start_date,
+            end_date=end_date,
+            bucket_minutes=bucket_minutes,
+            authorization=authorization,
+            _request_auth=_request_auth,
+            _content_type=_content_type,
+            _headers=_headers,
+            _host_index=_host_index
+        )
+
+        _response_types_map: Dict[str, Optional[str]] = {
+            '200': "SessionActivity",
+            '422': "HTTPValidationError",
+        }
+        response_data = await self.api_client.call_api(
+            *_param,
+            _request_timeout=_request_timeout
+        )
+        return response_data.response
+
+
+    def _get_session_activity_serialize(
+        self,
+        bank_id,
+        session_id,
+        role,
+        start_date,
+        end_date,
+        bucket_minutes,
+        authorization,
+        _request_auth,
+        _content_type,
+        _headers,
+        _host_index,
+    ) -> RequestSerialized:
+
+        _host = None
+
+        _collection_formats: Dict[str, str] = {
+        }
+
+        _path_params: Dict[str, str] = {}
+        _query_params: List[Tuple[str, str]] = []
+        _header_params: Dict[str, Optional[str]] = _headers or {}
+        _form_params: List[Tuple[str, str]] = []
+        _files: Dict[
+            str, Union[str, bytes, List[str], List[bytes], List[Tuple[str, bytes]]]
+        ] = {}
+        _body_params: Optional[bytes] = None
+
+        # process the path parameters
+        if bank_id is not None:
+            _path_params['bank_id'] = bank_id
+        # process the query parameters
+        if session_id is not None:
+            
+            _query_params.append(('session_id', session_id))
+            
+        if role is not None:
+            
+            _query_params.append(('role', role))
+            
+        if start_date is not None:
+            if isinstance(start_date, datetime):
+                _query_params.append(
+                    (
+                        'start_date',
+                        start_date.strftime(
+                            self.api_client.configuration.datetime_format
+                        )
+                    )
+                )
+            else:
+                _query_params.append(('start_date', start_date))
+            
+        if end_date is not None:
+            if isinstance(end_date, datetime):
+                _query_params.append(
+                    (
+                        'end_date',
+                        end_date.strftime(
+                            self.api_client.configuration.datetime_format
+                        )
+                    )
+                )
+            else:
+                _query_params.append(('end_date', end_date))
+            
+        if bucket_minutes is not None:
+            
+            _query_params.append(('bucket_minutes', bucket_minutes))
+            
+        # process the header parameters
+        if authorization is not None:
+            _header_params['authorization'] = authorization
+        # process the form parameters
+        # process the body parameter
+
+
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
+
+
+        # authentication setting
+        _auth_settings: List[str] = [
+        ]
+
+        return self.api_client.param_serialize(
+            method='GET',
+            resource_path='/v1/default/banks/{bank_id}/sessions/activity',
             path_params=_path_params,
             query_params=_query_params,
             header_params=_header_params,

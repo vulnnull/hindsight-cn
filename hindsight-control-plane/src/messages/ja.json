@@ -2950,7 +2950,9 @@
       "final_rewrite": "モデル呼び出し：回答を書き直した",
       "closing_done": "モデル呼び出し：完了",
       "round_query": "モーメントを検索に変換",
-      "decision_rank": "判定モデル：記憶を順位付け"
+      "decision_rank": "判定モデル：記憶を順位付け",
+      "decision_pick": "重要な記憶を選んだ",
+      "abstain_answer": "発言するか決めた"
     },
     "flow": {
       "messages": "受信したメッセージ",
@@ -3029,7 +3031,6 @@
     "traceToggle": "このターンを開く/閉じる",
     "sumThought": "Hindsight は関連することを思い出し、エージェントに伝えました。",
     "thoughtArrives": "ここで考えが届く",
-    "notRecorded": "この考えには記録がありません。",
     "timingSeen": "{time} に検知",
     "timingWaited": "{time} 待機",
     "timingChecked": "{time} でチェック",
@@ -3054,16 +3055,11 @@
       "skipped": "{reason, select, none {Hindsight はこのタイミングを受け取りましたがチェックしませんでした。} other {Hindsight はこのタイミングを受け取りましたがチェックしませんでした：{reason}。}}",
       "notChecked": "{reason, select, none {Hindsight はチェック前に外しました。} other {Hindsight は外しました：{reason}。}}"
     },
-    "thoughtsOn": "考え：オン",
     "thoughtsOff": "考え：オフ",
-    "documentOn": "メモリとして保存する",
-    "documentOff": "メモリとして保存しない",
     "turnCount": "{count, plural, other {# ターン}}",
     "tabThoughts": "考え",
     "tabSettings": "設定",
     "turnsError": "ターンを読み込めませんでした。({message})",
-    "thoughtsOffTitle": "このセッションでは考えがオフです",
-    "thoughtsOffHint": "Hindsight はこのセッションを追わず、エージェントに何も送りません。設定で考えをオンにすると、Hindsight がセッションを追う様子が見られます。",
     "flagsTitle": "このセッション",
     "metadataTitle": "メタデータ",
     "metadataEmpty": "クライアントはメタデータを送信していません。",
@@ -3117,13 +3113,10 @@
     "momentRequest": "リクエスト",
     "momentWork": "エージェントの作業",
     "momentTurns": "ターン #{from}–#{to}",
-    "tabMoment": "モーメント",
-    "tabThought": "ソート",
     "sectionTheRequest": "リクエスト",
     "sectionTheWork": "エージェントがしたこと",
     "sectionHindsight": "Hindsight がしたこと",
     "sectionThought": "書いたソート",
-    "sectionRepeated": "繰り返したソート",
     "sectionRemembered": "Hindsight が思い出したこと",
     "sectionTold": "Hindsight がエージェントに伝えたこと",
     "sectionAnswer": "エージェントの回答",
@@ -3146,12 +3139,9 @@
     },
     "sectionHeld": "言うはずだった内容",
     "momentStarts": "モーメントの開始",
-    "tabTracing": "トレース",
     "traceSeen": "Hindsight がモーメントを検知",
     "traceWaited": "セッションが落ち着くのを待機",
     "traceChecked": "記憶を確認",
-    "traceMemories": "{count} 件の記憶を読んだ",
-    "traceAsked": "Hindsight が記憶に尋ねた内容",
     "verdictName": {
       "used": "エージェントが使用",
       "known": "エージェントは既に把握",
@@ -3169,6 +3159,64 @@
       "known": "既知 {count}",
       "all_clear": "不要 {count}",
       "outdated": "誤り {count}"
-    }
+    },
+    "ridgeline": {
+      "title": "あなたの毎日",
+      "loading": "アクティビティを読み込み中…",
+      "height": "高さ: 送信したプロンプト",
+      "fill": {
+        "used": "使われた考え",
+        "known": "既に把握の考え",
+        "outdated": "誤りの考え",
+        "other": "考え（不要またはまだ回答なし）"
+      },
+      "sessionTitle": "このセッションの推移",
+      "prompts": "送信したプロンプト",
+      "sessionHeight": "高さ: ターン（プロンプト、返答、ツール呼び出し）",
+      "turns": "ターン",
+      "weekOf": "{day} の週",
+      "per": {
+        "week": "1 週ごとに 1 行",
+        "month": "1 か月ごとに 1 行"
+      },
+      "error": "アクティビティのグラフを読み込めませんでした。"
+    },
+    "traceTimeline": "タイムライン",
+    "traceTokens": "トークン",
+    "thoughtsPitch": {
+      "badge": "このセッションでは考えがオフです",
+      "title": "Hindsight をエージェントと一緒に考えさせましょう",
+      "lead": "考えをオンにすると、Hindsight はエージェントの作業を読みながら、あなたの記憶が大事なことを既に知っているときに声をかけます。",
+      "followsTitle": "作業をライブで追う",
+      "followsBody": "リクエストや編集のまとまりごとに、このバンクが覚えていることと照らし合わせます。",
+      "knowsTitle": "決まったことを思い出させる",
+      "knowsBody": "過去の決定、修正済みのバグ、規約とその理由を、エージェントが同じ失敗を繰り返す前に。",
+      "answersTitle": "エージェントはすべての考えに答える",
+      "answersBody": "使用、既に把握、不要、誤りのどれかで答えるので、何が役立ったかがはっきり分かります。",
+      "turnOn": "考えをオンにする",
+      "settings": "セッション設定",
+      "note": "次のターンから始まります。考えをオンにすると、チェックごとに LLM を使います。",
+      "exampleLabel": "考えの例",
+      "exampleFrom": "Hindsight の考え #128",
+      "exampleThought": "client.py のリトライループを変える前に: バックオフは意図的に 30 秒に制限されています。待ち時間を長くすると、ワーカーがリースを失ってジョブを二重に実行していました。",
+      "exampleSource": "以前のセッションから呼び出した決定より",
+      "exampleAgent": "エージェントの回答",
+      "exampleAnswer": "Hindsight の考え #128 のおかげで、30 秒の上限はそのままにして、ジッターだけを直しました。",
+      "bankProof": "の考えがこのバンクの他のセッションで役立ちました（使用または既に把握）。エージェントが回答した {count} 件のうち"
+    },
+    "feed": {
+      "why": "声をかけた理由",
+      "whyRequest": "直前の質問:",
+      "whyWork": "エージェントの作業:",
+      "how": "どうたどり着いたか",
+      "conversation": "前後の会話"
+    },
+    "dialogQuoted": "考えが引用している言葉、出典:",
+    "dialogFullTrace": "完全なトレース",
+    "dialogTraceQuestion": "Hindsight が記憶に尋ねた質問",
+    "dialogTraceContext": "作業について伝えられたこと",
+    "dialogTraceSteps": "記録された各ステップ",
+    "dialogTraceAnswer": "考えになる前に書いた回答",
+    "traceTokCount": "{count} トークン"
   }
 }

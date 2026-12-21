@@ -71,6 +71,7 @@ from .models import (
     FileChange,
     MomentRecord,
     SavedTurn,
+    SessionActivity,
     SessionAppendRequest,
     SessionAppendResponse,
     SessionDetail,
@@ -86,6 +87,7 @@ from .models import (
     SessionTurn,
     SessionTurnsResponse,
     SessionUpdateRequest,
+    ThoughtCount,
     ThoughtFeedback,
     ThoughtLog,
     ThoughtTrace,
@@ -93,7 +95,7 @@ from .models import (
     TraceStep,
     Verdict,
 )
-from .turns import PostgresTurnStore, RoutedTurnStore, TurnSearch, TurnStore
+from .turns import PostgresTurnStore, RoutedTurnStore, TurnSearch, TurnStore, epoch_bucket_sql
 from .watch import RepeatReason
 
 if TYPE_CHECKING:
@@ -1697,6 +1699,75 @@ class SessionService:
             except Exception as e:  # metering is the extension's concern: the search already ran
                 logger.warning(f"Post-session-search hook error (non-fatal): {e}")
         return SessionSearchResponse(hits=found.hits, more=found.more)
+
+    async def activity(
+        self,
+        bank_id: str,
+        *,
+        session_id: str | None = None,
+        role: str | None = "user",
+        start: datetime | None = None,
+        end: datetime | None = None,
+        bucket_minutes: int = 5,
+        request_context: RequestContext,
+    ) -> SessionActivity:
+        """The bank's (or one session's) turns, only ``role``'s when set (the prompts, by default), and
+        thoughts by verdict, counted per ``bucket_minutes`` bucket in ``[start, end)``: what a chart of
+        the days needs, in one read instead of every turn. A thought's time is its moment's (``at``):
+        when the check ended and the thought was written."""
+        await self._authorize(bank_id, request_context, read=BankReadOperation.LIST_SESSIONS)
+        await self._engine._require_bank_exists(bank_id)
+        if session_id is not None:
+            await self._require(bank_id, session_id)
+        backend = await self._engine._get_backend()
+
+        async def all_sessions() -> list[str]:
+            # Only a turn store that reads session by session asks for the list.
+            async with acquire_with_retry(backend) as conn:
+                rows = await conn.fetch(f"SELECT session_id FROM {fq_table('sessions')} WHERE bank_id = $1", bank_id)
+            return [r["session_id"] for r in rows]
+
+        async with acquire_with_retry(backend) as conn:
+            verdict = (
+                "JSON_VALUE(thought, '$.feedback.verdict')" if _oracle(conn) else "thought->'feedback'->>'verdict'"
+            )
+            bucket = epoch_bucket_sql(conn, "at", bucket_minutes * 60)
+            where = "bank_id = $1 AND thought_seq IS NOT NULL"
+            args: list[Any] = [bank_id]
+            for column, op, value in (("session_id", "=", session_id), ("at", ">=", start), ("at", "<", end)):
+                if value is not None:
+                    args.append(value)
+                    where += f" AND {column} {op} ${len(args)}"
+            rows = await conn.fetch(
+                f"""
+                SELECT {bucket} AS bucket, {verdict} AS verdict, COUNT(*) AS n FROM {fq_table("session_moments")}
+                WHERE {where} GROUP BY {bucket}, {verdict} ORDER BY {bucket}
+                """,
+                *args,
+            )
+        turns = await self.turns.turn_counts(
+            bank_id,
+            session_id,
+            all_sessions=all_sessions,
+            role=role,
+            start=start,
+            end=end,
+            bucket_minutes=bucket_minutes,
+        )
+        size = timedelta(minutes=bucket_minutes)
+        epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        return SessionActivity(
+            bucket_minutes=bucket_minutes,
+            turns=turns,
+            thoughts=[
+                ThoughtCount(
+                    at=epoch + size * int(r["bucket"]),
+                    verdict=r["verdict"] if r["verdict"] in VERDICTS else None,
+                    count=int(r["n"]),
+                )
+                for r in rows
+            ],
+        )
 
     async def update(
         self, bank_id: str, session_id: str, request: SessionUpdateRequest, *, request_context: RequestContext

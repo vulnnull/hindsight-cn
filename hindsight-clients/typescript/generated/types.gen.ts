@@ -8650,6 +8650,33 @@ export type RunSettingModel = {
 };
 
 /**
+ * SessionActivity
+ *
+ * When things happened, counted per time bucket, for a chart of the bank's (or one session's) days.
+ * Only buckets with something in them are listed, so the size follows the activity, not the range.
+ */
+export type SessionActivity = {
+  /**
+   * Bucket Minutes
+   *
+   * Each bucket's length.
+   */
+  bucket_minutes: number;
+  /**
+   * Turns
+   *
+   * Turns per bucket (only the asked role's, by default the user's prompts), oldest first.
+   */
+  turns: Array<TurnCount>;
+  /**
+   * Thoughts
+   *
+   * Thoughts per bucket and verdict, oldest first.
+   */
+  thoughts: Array<ThoughtCount>;
+};
+
+/**
  * SessionAppendRequest
  */
 export type SessionAppendRequest = {
@@ -9689,6 +9716,30 @@ export type TextContentBlock = {
 };
 
 /**
+ * ThoughtCount
+ */
+export type ThoughtCount = {
+  /**
+   * At
+   *
+   * The bucket's start (UTC).
+   */
+  at: string;
+  /**
+   * Verdict
+   *
+   * What the agent said of these thoughts; null until it answers.
+   */
+  verdict: "used" | "known" | "all_clear" | "outdated" | null;
+  /**
+   * Count
+   *
+   * Thoughts written in the bucket with this verdict.
+   */
+  count: number;
+};
+
+/**
  * ThoughtFeedback
  *
  * What the agent said a thought did for its work, read from the line it writes about it.
@@ -10011,6 +10062,24 @@ export type TraceStep = {
    * For an LLM call: the output tokens it billed. Null for a search, a decision-model call or a failed turn.
    */
   output_tokens?: number | null;
+};
+
+/**
+ * TurnCount
+ */
+export type TurnCount = {
+  /**
+   * At
+   *
+   * The bucket's start (UTC).
+   */
+  at: string;
+  /**
+   * Count
+   *
+   * Turns said in the bucket.
+   */
+  count: number;
 };
 
 /**
@@ -14581,6 +14650,74 @@ export type SearchSessionsResponses = {
 };
 
 export type SearchSessionsResponse = SearchSessionsResponses[keyof SearchSessionsResponses];
+
+export type GetSessionActivityData = {
+  body?: never;
+  headers?: {
+    /**
+     * Authorization
+     */
+    authorization?: string | null;
+  };
+  path: {
+    /**
+     * Bank Id
+     */
+    bank_id: string;
+  };
+  query?: {
+    /**
+     * Session Id
+     *
+     * Only this session.
+     */
+    session_id?: string | null;
+    /**
+     * Role
+     *
+     * Whose turns to time: `user` (the prompts) or `any` for every turn.
+     */
+    role?: "user" | "assistant" | "tool" | "any";
+    /**
+     * Start Date
+     *
+     * From this time on (inclusive).
+     */
+    start_date?: string | null;
+    /**
+     * End Date
+     *
+     * Before this time.
+     */
+    end_date?: string | null;
+    /**
+     * Bucket Minutes
+     *
+     * Each bucket's length, in minutes.
+     */
+    bucket_minutes?: number;
+  };
+  url: "/v1/default/banks/{bank_id}/sessions/activity";
+};
+
+export type GetSessionActivityErrors = {
+  /**
+   * Validation Error
+   */
+  422: HttpValidationError;
+};
+
+export type GetSessionActivityError = GetSessionActivityErrors[keyof GetSessionActivityErrors];
+
+export type GetSessionActivityResponses = {
+  /**
+   * Successful Response
+   */
+  200: SessionActivity;
+};
+
+export type GetSessionActivityResponse =
+  GetSessionActivityResponses[keyof GetSessionActivityResponses];
 
 export type ListSessionTurnsData = {
   body?: never;

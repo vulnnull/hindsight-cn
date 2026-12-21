@@ -424,6 +424,184 @@ func (a *SessionsAPIService) GetSessionExecute(r ApiGetSessionRequest) (*Session
 	return localVarReturnValue, localVarHTTPResponse, nil
 }
 
+type ApiGetSessionActivityRequest struct {
+	ctx context.Context
+	ApiService *SessionsAPIService
+	bankId string
+	sessionId *string
+	role *string
+	startDate *time.Time
+	endDate *time.Time
+	bucketMinutes *int32
+	authorization *string
+}
+
+// Only this session.
+func (r ApiGetSessionActivityRequest) SessionId(sessionId string) ApiGetSessionActivityRequest {
+	r.sessionId = &sessionId
+	return r
+}
+
+// Whose turns to time: &#x60;user&#x60; (the prompts) or &#x60;any&#x60; for every turn.
+func (r ApiGetSessionActivityRequest) Role(role string) ApiGetSessionActivityRequest {
+	r.role = &role
+	return r
+}
+
+// From this time on (inclusive).
+func (r ApiGetSessionActivityRequest) StartDate(startDate time.Time) ApiGetSessionActivityRequest {
+	r.startDate = &startDate
+	return r
+}
+
+// Before this time.
+func (r ApiGetSessionActivityRequest) EndDate(endDate time.Time) ApiGetSessionActivityRequest {
+	r.endDate = &endDate
+	return r
+}
+
+// Each bucket&#39;s length, in minutes.
+func (r ApiGetSessionActivityRequest) BucketMinutes(bucketMinutes int32) ApiGetSessionActivityRequest {
+	r.bucketMinutes = &bucketMinutes
+	return r
+}
+
+func (r ApiGetSessionActivityRequest) Authorization(authorization string) ApiGetSessionActivityRequest {
+	r.authorization = &authorization
+	return r
+}
+
+func (r ApiGetSessionActivityRequest) Execute() (*SessionActivity, *http.Response, error) {
+	return r.ApiService.GetSessionActivityExecute(r)
+}
+
+/*
+GetSessionActivity Session activity over time
+
+How many turns were said (the user's prompts by default, `role=any` for every turn) and how many thoughts were written, by the agent's verdict, per time bucket, across the bank's sessions or one of them: what a chart of the days needs, in one call. Only buckets with something in them are listed.
+
+ @param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
+ @param bankId
+ @return ApiGetSessionActivityRequest
+*/
+func (a *SessionsAPIService) GetSessionActivity(ctx context.Context, bankId string) ApiGetSessionActivityRequest {
+	return ApiGetSessionActivityRequest{
+		ApiService: a,
+		ctx: ctx,
+		bankId: bankId,
+	}
+}
+
+// Execute executes the request
+//  @return SessionActivity
+func (a *SessionsAPIService) GetSessionActivityExecute(r ApiGetSessionActivityRequest) (*SessionActivity, *http.Response, error) {
+	var (
+		localVarHTTPMethod   = http.MethodGet
+		localVarPostBody     interface{}
+		formFiles            []formFile
+		localVarReturnValue  *SessionActivity
+	)
+
+	localBasePath, err := a.client.cfg.ServerURLWithContext(r.ctx, "SessionsAPIService.GetSessionActivity")
+	if err != nil {
+		return localVarReturnValue, nil, &GenericOpenAPIError{error: err.Error()}
+	}
+
+	localVarPath := localBasePath + "/v1/default/banks/{bank_id}/sessions/activity"
+	localVarPath = strings.Replace(localVarPath, "{"+"bank_id"+"}", url.PathEscape(parameterValueToString(r.bankId, "bankId")), -1)
+
+	localVarHeaderParams := make(map[string]string)
+	localVarQueryParams := url.Values{}
+	localVarFormParams := url.Values{}
+
+	if r.sessionId != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "session_id", r.sessionId, "form", "")
+	}
+	if r.role != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "role", r.role, "form", "")
+	} else {
+		var defaultValue string = "user"
+		r.role = &defaultValue
+	}
+	if r.startDate != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "start_date", r.startDate, "form", "")
+	}
+	if r.endDate != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "end_date", r.endDate, "form", "")
+	}
+	if r.bucketMinutes != nil {
+		parameterAddToHeaderOrQuery(localVarQueryParams, "bucket_minutes", r.bucketMinutes, "form", "")
+	} else {
+		var defaultValue int32 = 5
+		r.bucketMinutes = &defaultValue
+	}
+	// to determine the Content-Type header
+	localVarHTTPContentTypes := []string{}
+
+	// set Content-Type header
+	localVarHTTPContentType := selectHeaderContentType(localVarHTTPContentTypes)
+	if localVarHTTPContentType != "" {
+		localVarHeaderParams["Content-Type"] = localVarHTTPContentType
+	}
+
+	// to determine the Accept header
+	localVarHTTPHeaderAccepts := []string{"application/json"}
+
+	// set Accept header
+	localVarHTTPHeaderAccept := selectHeaderAccept(localVarHTTPHeaderAccepts)
+	if localVarHTTPHeaderAccept != "" {
+		localVarHeaderParams["Accept"] = localVarHTTPHeaderAccept
+	}
+	if r.authorization != nil {
+		parameterAddToHeaderOrQuery(localVarHeaderParams, "authorization", r.authorization, "simple", "")
+	}
+	req, err := a.client.prepareRequest(r.ctx, localVarPath, localVarHTTPMethod, localVarPostBody, localVarHeaderParams, localVarQueryParams, localVarFormParams, formFiles)
+	if err != nil {
+		return localVarReturnValue, nil, err
+	}
+
+	localVarHTTPResponse, err := a.client.callAPI(req)
+	if err != nil || localVarHTTPResponse == nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	localVarBody, err := io.ReadAll(localVarHTTPResponse.Body)
+	localVarHTTPResponse.Body.Close()
+	localVarHTTPResponse.Body = io.NopCloser(bytes.NewBuffer(localVarBody))
+	if err != nil {
+		return localVarReturnValue, localVarHTTPResponse, err
+	}
+
+	if localVarHTTPResponse.StatusCode >= 300 {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: localVarHTTPResponse.Status,
+		}
+		if localVarHTTPResponse.StatusCode == 422 {
+			var v HTTPValidationError
+			err = a.client.decode(&v, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+			if err != nil {
+				newErr.error = err.Error()
+				return localVarReturnValue, localVarHTTPResponse, newErr
+			}
+					newErr.error = formatErrorMessage(localVarHTTPResponse.Status, &v)
+					newErr.model = v
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	err = a.client.decode(&localVarReturnValue, localVarBody, localVarHTTPResponse.Header.Get("Content-Type"))
+	if err != nil {
+		newErr := &GenericOpenAPIError{
+			body:  localVarBody,
+			error: err.Error(),
+		}
+		return localVarReturnValue, localVarHTTPResponse, newErr
+	}
+
+	return localVarReturnValue, localVarHTTPResponse, nil
+}
+
 type ApiListSessionTurnsRequest struct {
 	ctx context.Context
 	ApiService *SessionsAPIService

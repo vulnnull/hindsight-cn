@@ -468,6 +468,28 @@ class SessionSearchHit(BaseModel):
     score: float = Field(description="Higher is better; comparable within one search only.")
 
 
+class TurnCount(BaseModel):
+    at: datetime = Field(description="The bucket's start (UTC).")
+    count: int = Field(description="Turns said in the bucket.")
+
+
+class ThoughtCount(BaseModel):
+    at: datetime = Field(description="The bucket's start (UTC).")
+    verdict: Verdict | None = Field(description="What the agent said of these thoughts; null until it answers.")
+    count: int = Field(description="Thoughts written in the bucket with this verdict.")
+
+
+class SessionActivity(BaseModel):
+    """When things happened, counted per time bucket, for a chart of the bank's (or one session's) days.
+    Only buckets with something in them are listed, so the size follows the activity, not the range."""
+
+    bucket_minutes: int = Field(description="Each bucket's length.")
+    turns: list[TurnCount] = Field(
+        description="Turns per bucket (only the asked role's, by default the user's prompts), oldest first."
+    )
+    thoughts: list[ThoughtCount] = Field(description="Thoughts per bucket and verdict, oldest first.")
+
+
 class SessionSearchResponse(BaseModel):
     hits: list[SessionSearchHit] = Field(description="Best first.")
     more: bool = Field(description="More turns matched than `limit`.")

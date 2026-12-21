@@ -56,6 +56,7 @@ from hindsight_api.engine.llm_trace import (
 from hindsight_api.engine.observation_tree import TreeFolder
 from hindsight_api.engine.sessions import SessionNotFoundError
 from hindsight_api.engine.sessions.models import (
+    SessionActivity,
     SessionAppendRequest,
     SessionAppendResponse,
     SessionDetail,
@@ -8255,6 +8256,48 @@ def _register_routes(app: FastAPI):
             raise
         except Exception as e:
             raise _internal_error(e, f"/v1/default/banks/{bank_id}/sessions/search")
+
+    @app.get(
+        "/v1/default/banks/{bank_id}/sessions/activity",
+        response_model=SessionActivity,
+        summary="Session activity over time",
+        description="How many turns were said (the user's prompts by default, `role=any` for every turn) and "
+        "how many thoughts were written, by the agent's verdict, per time bucket, across the bank's sessions "
+        "or one of them: what a chart of the days needs, in one call. Only buckets with something in them "
+        "are listed.",
+        operation_id="get_session_activity",
+        tags=["Sessions"],
+        dependencies=[Depends(_require_sessions)],
+    )
+    async def api_session_activity(
+        bank_id: str,
+        session_id: str | None = Query(default=None, description="Only this session."),
+        role: Literal["user", "assistant", "tool", "any"] = Query(
+            default="user", description="Whose turns to time: `user` (the prompts) or `any` for every turn."
+        ),
+        start_date: datetime | None = Query(default=None, description="From this time on (inclusive)."),
+        end_date: datetime | None = Query(default=None, description="Before this time."),
+        bucket_minutes: int = Query(default=5, ge=1, le=60, description="Each bucket's length, in minutes."),
+        request_context: RequestContext = Depends(get_request_context),
+    ):
+        try:
+            return await app.state.memory.sessions.activity(
+                bank_id,
+                session_id=session_id,
+                role=None if role == "any" else role,
+                start=start_date,
+                end=end_date,
+                bucket_minutes=bucket_minutes,
+                request_context=request_context,
+            )
+        except SessionNotFoundError:
+            raise HTTPException(status_code=404, detail="Session not found")
+        except OperationValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.reason)
+        except (AuthenticationError, HTTPException):
+            raise
+        except Exception as e:
+            raise _internal_error(e, f"/v1/default/banks/{bank_id}/sessions/activity")
 
     @app.get(
         "/v1/default/banks/{bank_id}/sessions/{session_id}",

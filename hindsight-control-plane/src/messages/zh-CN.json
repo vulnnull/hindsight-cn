@@ -2950,7 +2950,9 @@
       "final_rewrite": "模型调用：改写回答",
       "closing_done": "模型调用：完成",
       "round_query": "把时刻转成一次搜索",
-      "decision_rank": "决策模型：给记忆排序"
+      "decision_rank": "决策模型：给记忆排序",
+      "decision_pick": "挑出了重要的记忆",
+      "abstain_answer": "决定是否开口"
     },
     "flow": {
       "messages": "收到的消息",
@@ -3029,7 +3031,6 @@
     "traceToggle": "展开或收起此轮",
     "sumThought": "Hindsight 想起了相关的内容并告诉了代理。",
     "thoughtArrives": "想法在这里送达",
-    "notRecorded": "这个想法没有相关记录。",
     "timingSeen": "{time} 看到",
     "timingWaited": "等待 {time}",
     "timingChecked": "用 {time} 检查",
@@ -3054,16 +3055,11 @@
       "skipped": "{reason, select, none {Hindsight 收到了这个时刻，但没有检查。} other {Hindsight 收到了这个时刻，但没有检查：{reason}。}}",
       "notChecked": "{reason, select, none {Hindsight 在检查前把它搁置了。} other {Hindsight 把它搁置了：{reason}。}}"
     },
-    "thoughtsOn": "想法已开启",
     "thoughtsOff": "想法已关闭",
-    "documentOn": "保存为记忆",
-    "documentOff": "不保存为记忆",
     "turnCount": "{count, plural, other {# 轮}}",
     "tabThoughts": "想法",
     "tabSettings": "设置",
     "turnsError": "无法加载轮次。({message})",
-    "thoughtsOffTitle": "此会话的想法已关闭",
-    "thoughtsOffHint": "Hindsight 不跟随此会话，也不向代理发送任何内容。在设置中开启想法，即可看到它如何跟随会话。",
     "flagsTitle": "此会话",
     "metadataTitle": "元数据",
     "metadataEmpty": "客户端未发送元数据。",
@@ -3117,13 +3113,10 @@
     "momentRequest": "请求",
     "momentWork": "代理的工作",
     "momentTurns": "轮次 #{from}–#{to}",
-    "tabMoment": "时刻",
-    "tabThought": "想法",
     "sectionTheRequest": "请求",
     "sectionTheWork": "代理做了什么",
     "sectionHindsight": "Hindsight 做了什么",
     "sectionThought": "写下的想法",
-    "sectionRepeated": "重复的想法",
     "sectionRemembered": "Hindsight 想起了什么",
     "sectionTold": "Hindsight 告诉代理的内容",
     "sectionAnswer": "代理的回答",
@@ -3146,12 +3139,9 @@
     },
     "sectionHeld": "本来要说的话",
     "momentStarts": "时刻开始",
-    "tabTracing": "追踪",
     "traceSeen": "Hindsight 看到了这个时刻",
     "traceWaited": "等待会话平静下来",
     "traceChecked": "检查了记忆",
-    "traceMemories": "读了 {count} 条记忆",
-    "traceAsked": "Hindsight 向记忆提问的内容",
     "verdictName": {
       "used": "代理用了它",
       "known": "代理已经知道",
@@ -3169,6 +3159,64 @@
       "known": "已知道 {count}",
       "all_clear": "不需要 {count}",
       "outdated": "错误 {count}"
-    }
+    },
+    "ridgeline": {
+      "title": "你的每一天",
+      "loading": "正在加载活动…",
+      "height": "高度：你发送的提示词",
+      "fill": {
+        "used": "已采用的想法",
+        "known": "已经知道的想法",
+        "outdated": "错误的想法",
+        "other": "想法，不需要或尚无回复"
+      },
+      "sessionTitle": "这个会话的时间变化",
+      "prompts": "已发送的提示词",
+      "sessionHeight": "高度：轮次（提示词、回复、工具调用）",
+      "turns": "轮次",
+      "weekOf": "{day} 那一周",
+      "per": {
+        "week": "每周一行",
+        "month": "每月一行"
+      },
+      "error": "无法加载活动图表。"
+    },
+    "traceTimeline": "时间线",
+    "traceTokens": "令牌",
+    "thoughtsPitch": {
+      "badge": "这个会话的想法已关闭",
+      "title": "让 Hindsight 和你的代理一起思考",
+      "lead": "开启想法后，Hindsight 会在代理工作时跟着阅读，当你的记忆已经知道某件重要的事时就会开口。",
+      "followsTitle": "实时跟进工作",
+      "followsBody": "每个请求和每批修改都会和这个记忆库记住的内容比对。",
+      "knowsTitle": "找回已经做出的决定",
+      "knowsBody": "过去的决定、已修复的 bug、约定及其原因：在代理重复犯错之前。",
+      "answersTitle": "代理会回复每个想法",
+      "answersBody": "已采用、已经知道、不需要或错误，让你清楚看到哪些有帮助。",
+      "turnOn": "开启想法",
+      "settings": "会话设置",
+      "note": "从下一轮开始。开启想法后，每次检查都会使用你的 LLM。",
+      "exampleLabel": "想法长这样",
+      "exampleFrom": "Hindsight 想法 #128",
+      "exampleThought": "在修改 client.py 里的重试循环之前：退避上限是故意设为 30 秒的。等待更久会让 worker 错过租约，把任务执行两次。",
+      "exampleSource": "来自从先前会话中召回的一个决定",
+      "exampleAgent": "代理的回复",
+      "exampleAnswer": "多亏 Hindsight 想法 #128，我保留了 30 秒上限，只修复了抖动。",
+      "bankProof": "的想法在这个记忆库的其他会话中有帮助（已采用或已经知道），共 {count} 个经代理回复"
+    },
+    "feed": {
+      "why": "为什么开口",
+      "whyRequest": "你刚刚问了：",
+      "whyWork": "代理正在做：",
+      "how": "它是怎么得出的",
+      "conversation": "前后的对话"
+    },
+    "dialogQuoted": "想法引用的原话，来自：",
+    "dialogFullTrace": "完整追踪",
+    "dialogTraceQuestion": "Hindsight 向记忆提出的问题",
+    "dialogTraceContext": "它得知的工作情况",
+    "dialogTraceSteps": "记录下的每一步",
+    "dialogTraceAnswer": "变成想法之前写出的回答",
+    "traceTokCount": "{count} 令牌"
   }
 }

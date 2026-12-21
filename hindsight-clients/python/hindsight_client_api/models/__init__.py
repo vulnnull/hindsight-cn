@@ -243,6 +243,7 @@ from hindsight_client_api.models.retain_request import RetainRequest
 from hindsight_client_api.models.retain_response import RetainResponse
 from hindsight_client_api.models.retry_operation_response import RetryOperationResponse
 from hindsight_client_api.models.run_setting_model import RunSettingModel
+from hindsight_client_api.models.session_activity import SessionActivity
 from hindsight_client_api.models.session_append_request import SessionAppendRequest
 from hindsight_client_api.models.session_append_response import SessionAppendResponse
 from hindsight_client_api.models.session_detail import SessionDetail
@@ -278,6 +279,7 @@ from hindsight_client_api.models.tag_group_or_output import TagGroupOrOutput
 from hindsight_client_api.models.tag_item import TagItem
 from hindsight_client_api.models.temporal_window import TemporalWindow
 from hindsight_client_api.models.text_content_block import TextContentBlock
+from hindsight_client_api.models.thought_count import ThoughtCount
 from hindsight_client_api.models.thought_feedback import ThoughtFeedback
 from hindsight_client_api.models.thought_log import ThoughtLog
 from hindsight_client_api.models.thought_trace import ThoughtTrace
@@ -289,6 +291,7 @@ from hindsight_client_api.models.tool_calls_include_options import ToolCallsIncl
 from hindsight_client_api.models.tool_turn import ToolTurn
 from hindsight_client_api.models.trace_memory import TraceMemory
 from hindsight_client_api.models.trace_step import TraceStep
+from hindsight_client_api.models.turn_count import TurnCount
 from hindsight_client_api.models.update_directive_request import UpdateDirectiveRequest
 from hindsight_client_api.models.update_disposition_request import UpdateDispositionRequest
 from hindsight_client_api.models.update_document_observation_scopes import UpdateDocumentObservationScopes

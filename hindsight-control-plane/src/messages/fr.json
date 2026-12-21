@@ -2950,7 +2950,9 @@
       "final_rewrite": "Appel au modèle : a réécrit la réponse",
       "closing_done": "Appel au modèle : terminé",
       "round_query": "A transformé le moment en recherche",
-      "decision_rank": "Modèle de décision : a classé les souvenirs"
+      "decision_rank": "Modèle de décision : a classé les souvenirs",
+      "decision_pick": "A choisi les souvenirs qui comptent",
+      "abstain_answer": "A décidé s'il fallait intervenir"
     },
     "flow": {
       "messages": "Messages reçus",
@@ -3029,7 +3031,6 @@
     "traceToggle": "Ouvrir ou fermer ce tour",
     "sumThought": "Hindsight s'est souvenu de quelque chose de lié et l'a dit à l'agent.",
     "thoughtArrives": "la pensée arrive ici",
-    "notRecorded": "Non enregistré pour cette pensée.",
     "timingSeen": "vu à {time}",
     "timingWaited": "a attendu {time}",
     "timingChecked": "vérifié en {time}",
@@ -3054,16 +3055,11 @@
       "skipped": "{reason, select, none {Hindsight a pris le moment mais ne l'a pas vérifié.} other {Hindsight a pris le moment mais ne l'a pas vérifié : {reason}.}}",
       "notChecked": "{reason, select, none {Hindsight l'a mis de côté avant de vérifier.} other {Hindsight l'a mis de côté : {reason}.}}"
     },
-    "thoughtsOn": "Pensées activées",
     "thoughtsOff": "Pensées désactivées",
-    "documentOn": "Enregistrée comme souvenirs",
-    "documentOff": "Non enregistrée comme souvenirs",
     "turnCount": "{count, plural, one {# tour} other {# tours}}",
     "tabThoughts": "Pensées",
     "tabSettings": "Réglages",
     "turnsError": "Les tours n'ont pas pu être chargés. ({message})",
-    "thoughtsOffTitle": "Les pensées sont désactivées pour cette session",
-    "thoughtsOffHint": "Hindsight ne suit pas cette session et n'envoie rien à l'agent. Activez les pensées dans Réglages pour voir comment il la suit.",
     "flagsTitle": "Cette session",
     "metadataTitle": "Métadonnées",
     "metadataEmpty": "Le client n’a envoyé aucune métadonnée.",
@@ -3117,13 +3113,10 @@
     "momentRequest": "Demande",
     "momentWork": "Travail de l'agent",
     "momentTurns": "tours #{from}–#{to}",
-    "tabMoment": "Moment",
-    "tabThought": "Pensée",
     "sectionTheRequest": "La demande",
     "sectionTheWork": "Ce que l'agent a fait",
     "sectionHindsight": "Ce que Hindsight a fait",
     "sectionThought": "Pensée écrite",
-    "sectionRepeated": "Pensée répétée",
     "sectionRemembered": "Ce dont Hindsight s'est souvenu",
     "sectionTold": "Ce que Hindsight a dit à l'agent",
     "sectionAnswer": "La réponse de l'agent",
@@ -3146,12 +3139,9 @@
     },
     "sectionHeld": "Ce qu'elle aurait dit",
     "momentStarts": "le moment commence",
-    "tabTracing": "Traçage",
     "traceSeen": "Hindsight a vu le moment",
     "traceWaited": "A attendu que la session se calme",
     "traceChecked": "A consulté la mémoire",
-    "traceMemories": "{count, plural, one {A lu # souvenir} other {A lu # souvenirs}}",
-    "traceAsked": "Ce que Hindsight a demandé à la mémoire",
     "verdictName": {
       "used": "L'agent l'a utilisée",
       "known": "L'agent le savait déjà",
@@ -3169,6 +3159,64 @@
       "known": "{count} déjà connues",
       "all_clear": "{count} pas utiles",
       "outdated": "{count} fausses"
-    }
+    },
+    "ridgeline": {
+      "title": "Vos journées",
+      "loading": "Chargement de l'activité…",
+      "height": "Hauteur : prompts envoyés",
+      "fill": {
+        "used": "Pensée utilisée",
+        "known": "Pensée déjà sue",
+        "outdated": "Pensée erronée",
+        "other": "Pensée, inutile ou pas encore de réponse"
+      },
+      "sessionTitle": "Cette session dans le temps",
+      "prompts": "Prompts envoyés",
+      "sessionHeight": "Hauteur : tours (prompts, réponses, appels d'outils)",
+      "turns": "Tours",
+      "weekOf": "Semaine du {day}",
+      "per": {
+        "week": "une ligne par semaine",
+        "month": "une ligne par mois"
+      },
+      "error": "Impossible de charger le graphique d'activité."
+    },
+    "traceTimeline": "Chronologie",
+    "traceTokens": "Jetons",
+    "thoughtsPitch": {
+      "badge": "Les pensées sont désactivées pour cette session",
+      "title": "Laissez Hindsight réfléchir aux côtés de votre agent",
+      "lead": "Avec les pensées activées, Hindsight suit la lecture pendant que l'agent travaille et intervient quand votre mémoire sait déjà quelque chose d'important.",
+      "followsTitle": "Il suit le travail en direct",
+      "followsBody": "Chaque demande et chaque lot de modifications est comparé à ce dont cette banque se souvient.",
+      "knowsTitle": "Il rappelle ce qui a été décidé",
+      "knowsBody": "Décisions passées, bugs déjà corrigés, conventions et leurs raisons : avant que l'agent ne répète une erreur.",
+      "answersTitle": "L'agent répond à chaque pensée",
+      "answersBody": "Utilisée, déjà sue, inutile ou erronée, pour voir exactement ce qui a aidé.",
+      "turnOn": "Activer les pensées",
+      "settings": "Paramètres de la session",
+      "note": "Cela commence au prochain tour. Avec les pensées activées, chaque vérification utilise votre LLM.",
+      "exampleLabel": "À quoi ressemble une pensée",
+      "exampleFrom": "Pensée Hindsight #128",
+      "exampleThought": "Avant de modifier la boucle de réessai dans client.py : le backoff a été plafonné à 30 s exprès. Des attentes plus longues faisaient perdre son bail au worker et exécuter les tâches deux fois.",
+      "exampleSource": "D'une décision rappelée d'une session précédente",
+      "exampleAgent": "La réponse de l'agent",
+      "exampleAnswer": "Grâce à la pensée Hindsight #128, j'ai gardé le plafond de 30 s et corrigé seulement le jitter.",
+      "bankProof": "des pensées ont aidé dans les autres sessions de cette banque (utilisées ou déjà sues), sur {count} auxquelles les agents ont répondu"
+    },
+    "feed": {
+      "why": "Pourquoi il est intervenu",
+      "whyRequest": "Vous veniez de demander :",
+      "whyWork": "L'agent était en train de :",
+      "how": "Comment il y est arrivé",
+      "conversation": "La conversation autour"
+    },
+    "dialogQuoted": "Les mots que cite la pensée, tirés de :",
+    "dialogFullTrace": "Trace complète",
+    "dialogTraceQuestion": "La question que Hindsight a posée à sa mémoire",
+    "dialogTraceContext": "Ce qu'on lui a dit du travail",
+    "dialogTraceSteps": "Chaque étape, telle qu'enregistrée",
+    "dialogTraceAnswer": "La réponse qu'il a écrite, avant qu'elle devienne la pensée",
+    "traceTokCount": "{count} tok"
   }
 }

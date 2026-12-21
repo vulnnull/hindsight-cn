@@ -39,3 +39,6 @@ test_search_finds_turns_by_their_words_with_hatchery_filters = (
 test_the_file_a_request_points_to_has_its_own_column_and_is_not_rewritten_with_the_state = (
     pg.test_the_file_a_request_points_to_has_its_own_column_and_is_not_rewritten_with_the_state
 )
+test_activity_times_the_prompts_and_thoughts_of_the_bank_or_one_session = (
+    pg.test_activity_times_the_prompts_and_thoughts_of_the_bank_or_one_session
+)

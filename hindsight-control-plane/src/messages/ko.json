@@ -2950,7 +2950,9 @@
       "final_rewrite": "모델 호출: 답을 다시 썼음",
       "closing_done": "모델 호출: 끝남",
       "round_query": "순간을 검색으로 바꿈",
-      "decision_rank": "판단 모델: 기억 순위 매김"
+      "decision_rank": "판단 모델: 기억 순위 매김",
+      "decision_pick": "중요한 기억을 골랐음",
+      "abstain_answer": "말할지 정했음"
     },
     "flow": {
       "messages": "받은 메시지",
@@ -3029,7 +3031,6 @@
     "traceToggle": "이 턴 열기/닫기",
     "sumThought": "Hindsight가 관련된 것을 기억해 내고 에이전트에게 전했습니다.",
     "thoughtArrives": "여기서 생각이 도착함",
-    "notRecorded": "이 생각에는 기록이 없습니다.",
     "timingSeen": "{time}에 봄",
     "timingWaited": "{time} 대기",
     "timingChecked": "{time} 만에 검사",
@@ -3054,16 +3055,11 @@
       "skipped": "{reason, select, none {Hindsight가 이 순간을 받았지만 검사하지 않았습니다.} other {Hindsight가 이 순간을 받았지만 검사하지 않았습니다: {reason}.}}",
       "notChecked": "{reason, select, none {Hindsight가 검사 전에 제외했습니다.} other {Hindsight가 제외했습니다: {reason}.}}"
     },
-    "thoughtsOn": "생각 켜짐",
     "thoughtsOff": "생각 꺼짐",
-    "documentOn": "메모리로 저장함",
-    "documentOff": "메모리로 저장 안 함",
     "turnCount": "{count, plural, other {#턴}}",
     "tabThoughts": "생각",
     "tabSettings": "설정",
     "turnsError": "턴을 불러오지 못했습니다. ({message})",
-    "thoughtsOffTitle": "이 세션은 생각이 꺼져 있습니다",
-    "thoughtsOffHint": "Hindsight는 이 세션을 따라가지 않고 에이전트에게 아무것도 보내지 않습니다. 설정에서 생각을 켜면 따라가는 모습을 볼 수 있습니다.",
     "flagsTitle": "이 세션",
     "metadataTitle": "메타데이터",
     "metadataEmpty": "클라이언트가 보낸 메타데이터가 없습니다.",
@@ -3117,13 +3113,10 @@
     "momentRequest": "요청",
     "momentWork": "에이전트의 작업",
     "momentTurns": "턴 #{from}–#{to}",
-    "tabMoment": "순간",
-    "tabThought": "생각",
     "sectionTheRequest": "요청",
     "sectionTheWork": "에이전트가 한 일",
     "sectionHindsight": "Hindsight가 한 일",
     "sectionThought": "작성한 생각",
-    "sectionRepeated": "반복한 생각",
     "sectionRemembered": "Hindsight가 기억한 것",
     "sectionTold": "Hindsight가 에이전트에게 말한 것",
     "sectionAnswer": "에이전트의 답변",
@@ -3146,12 +3139,9 @@
     },
     "sectionHeld": "말했을 내용",
     "momentStarts": "순간 시작",
-    "tabTracing": "추적",
     "traceSeen": "Hindsight가 순간을 확인",
     "traceWaited": "세션이 안정될 때까지 대기",
     "traceChecked": "기억 확인",
-    "traceMemories": "기억 {count}개 읽음",
-    "traceAsked": "Hindsight가 기억에 물은 내용",
     "verdictName": {
       "used": "에이전트가 사용함",
       "known": "에이전트가 이미 알고 있었음",
@@ -3169,6 +3159,64 @@
       "known": "이미 앎 {count}",
       "all_clear": "불필요 {count}",
       "outdated": "틀림 {count}"
-    }
+    },
+    "ridgeline": {
+      "title": "나의 하루들",
+      "loading": "활동 불러오는 중…",
+      "height": "높이: 보낸 프롬프트",
+      "fill": {
+        "used": "사용된 생각",
+        "known": "이미 알던 생각",
+        "outdated": "잘못된 생각",
+        "other": "생각, 불필요 또는 아직 답변 없음"
+      },
+      "sessionTitle": "시간에 따른 이 세션",
+      "prompts": "보낸 프롬프트",
+      "sessionHeight": "높이: 턴(프롬프트, 답변, 도구 호출)",
+      "turns": "턴",
+      "weekOf": "{day} 주",
+      "per": {
+        "week": "주마다 한 줄",
+        "month": "달마다 한 줄"
+      },
+      "error": "활동 차트를 불러오지 못했습니다."
+    },
+    "traceTimeline": "타임라인",
+    "traceTokens": "토큰",
+    "thoughtsPitch": {
+      "badge": "이 세션은 생각이 꺼져 있습니다",
+      "title": "Hindsight가 에이전트와 함께 생각하게 하세요",
+      "lead": "생각을 켜면 Hindsight가 에이전트의 작업을 따라 읽다가, 기억이 이미 중요한 것을 알고 있을 때 알려 줍니다.",
+      "followsTitle": "작업을 실시간으로 따라감",
+      "followsBody": "요청과 편집 묶음마다 이 뱅크가 기억하는 내용과 비교합니다.",
+      "knowsTitle": "정해진 것을 다시 꺼냄",
+      "knowsBody": "지난 결정, 이미 고친 버그, 규칙과 그 이유를 에이전트가 실수를 반복하기 전에 알려 줍니다.",
+      "answersTitle": "에이전트는 모든 생각에 답함",
+      "answersBody": "사용함, 이미 알고 있음, 불필요, 잘못됨 중 하나로 답하니 무엇이 도움이 됐는지 정확히 보입니다.",
+      "turnOn": "생각 켜기",
+      "settings": "세션 설정",
+      "note": "다음 턴부터 시작됩니다. 생각을 켜면 확인할 때마다 LLM을 사용합니다.",
+      "exampleLabel": "생각은 이렇게 생겼습니다",
+      "exampleFrom": "Hindsight 생각 #128",
+      "exampleThought": "client.py의 재시도 루프를 바꾸기 전에: 백오프는 일부러 30초로 제한했습니다. 더 오래 기다리면 워커가 리스를 놓치고 작업을 두 번 실행했습니다.",
+      "exampleSource": "이전 세션에서 불러온 결정에서",
+      "exampleAgent": "에이전트의 답변",
+      "exampleAnswer": "Hindsight 생각 #128 덕분에 30초 제한은 그대로 두고 지터만 고쳤습니다.",
+      "bankProof": "의 생각이 이 뱅크의 다른 세션에서 도움이 됐습니다(사용함 또는 이미 알고 있음). 에이전트가 답한 {count}개 중"
+    },
+    "feed": {
+      "why": "말한 이유",
+      "whyRequest": "방금 물어본 것:",
+      "whyWork": "에이전트가 하던 일:",
+      "how": "어떻게 도달했나",
+      "conversation": "주변 대화"
+    },
+    "dialogQuoted": "생각이 인용한 말, 출처:",
+    "dialogFullTrace": "전체 추적",
+    "dialogTraceQuestion": "Hindsight가 기억에 던진 질문",
+    "dialogTraceContext": "작업에 대해 전달받은 내용",
+    "dialogTraceSteps": "기록된 각 단계",
+    "dialogTraceAnswer": "생각이 되기 전에 쓴 답",
+    "traceTokCount": "{count} 토큰"
   }
 }

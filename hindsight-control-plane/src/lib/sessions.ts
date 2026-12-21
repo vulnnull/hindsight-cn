@@ -260,8 +260,8 @@ export const MOMENT_AFTER = 6;
 
 /**
  * A thought's or check's moment among the turns read around it (oldest first): the turn that
- * made it (`turn_seq`), where the thought reached the agent (the first turn after it was
- * handed over), and what the agent said next. No moment for records from before `turn_seq`
+ * made it (`turn_seq`), and where the thought reached the agent (the first turn after it was
+ * handed over). No moment for records from before `turn_seq`
  * was kept: the dialog then shows the moment's text alone.
  */
 export function momentContext(
@@ -276,19 +276,7 @@ export function momentContext(
       ? null
       : (turns.find((t) => Date.parse(t.at) > delivered && (!moment || t.seq > moment.seq))?.seq ??
         null);
-  const agentAfter =
-    delivered === null
-      ? []
-      : turns
-          .filter(
-            (t) =>
-              t.role === "assistant" &&
-              t.content.trim() !== "" &&
-              Date.parse(t.at) > delivered &&
-              (!moment || t.seq > moment.seq)
-          )
-          .slice(0, 2);
-  return { moment, arrives, agentAfter };
+  return { moment, arrives };
 }
 
 // The argument that says what a tool call acts on, most telling first.

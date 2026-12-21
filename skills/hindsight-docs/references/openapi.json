@@ -7556,6 +7556,153 @@
         }
       }
     },
+    "/v1/default/banks/{bank_id}/sessions/activity": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "summary": "Session activity over time",
+        "description": "How many turns were said (the user's prompts by default, `role=any` for every turn) and how many thoughts were written, by the agent's verdict, per time bucket, across the bank's sessions or one of them: what a chart of the days needs, in one call. Only buckets with something in them are listed.",
+        "operationId": "get_session_activity",
+        "parameters": [
+          {
+            "name": "bank_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Bank Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this session.",
+              "title": "Session Id"
+            },
+            "description": "Only this session."
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "user",
+                "assistant",
+                "tool",
+                "any"
+              ],
+              "type": "string",
+              "description": "Whose turns to time: `user` (the prompts) or `any` for every turn.",
+              "default": "user",
+              "title": "Role"
+            },
+            "description": "Whose turns to time: `user` (the prompts) or `any` for every turn."
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "From this time on (inclusive).",
+              "title": "Start Date"
+            },
+            "description": "From this time on (inclusive)."
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Before this time.",
+              "title": "End Date"
+            },
+            "description": "Before this time."
+          },
+          {
+            "name": "bucket_minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 60,
+              "minimum": 1,
+              "description": "Each bucket's length, in minutes.",
+              "default": 5,
+              "title": "Bucket Minutes"
+            },
+            "description": "Each bucket's length, in minutes."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionActivity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/default/banks/{bank_id}/sessions/{session_id}/turns": {
       "get": {
         "tags": [
@@ -26584,6 +26731,39 @@
         "title": "RunSettingModel",
         "description": "A setting that shapes the operation without appearing in its prompt.\n\nChunk sizes decide how the input is cut before extraction runs, so they change\nwhat comes back while contributing no prompt text \u2014 they cannot be blocks, which\npartition the message, and these are in none of it."
       },
+      "SessionActivity": {
+        "properties": {
+          "bucket_minutes": {
+            "type": "integer",
+            "title": "Bucket Minutes",
+            "description": "Each bucket's length."
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/TurnCount"
+            },
+            "type": "array",
+            "title": "Turns",
+            "description": "Turns per bucket (only the asked role's, by default the user's prompts), oldest first."
+          },
+          "thoughts": {
+            "items": {
+              "$ref": "#/components/schemas/ThoughtCount"
+            },
+            "type": "array",
+            "title": "Thoughts",
+            "description": "Thoughts per bucket and verdict, oldest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "bucket_minutes",
+          "turns",
+          "thoughts"
+        ],
+        "title": "SessionActivity",
+        "description": "When things happened, counted per time bucket, for a chart of the bank's (or one session's) days.\nOnly buckets with something in them are listed, so the size follows the activity, not the range."
+      },
       "SessionAppendRequest": {
         "properties": {
           "messages": {
@@ -28152,6 +28332,46 @@
         "title": "TextContentBlock",
         "description": "A run of text within a multimodal item, in the position the caller wrote it."
       },
+      "ThoughtCount": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At",
+            "description": "The bucket's start (UTC)."
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "used",
+                  "known",
+                  "all_clear",
+                  "outdated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict",
+            "description": "What the agent said of these thoughts; null until it answers."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Thoughts written in the bucket with this verdict."
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "verdict",
+          "count"
+        ],
+        "title": "ThoughtCount"
+      },
       "ThoughtFeedback": {
         "properties": {
           "verdict": {
@@ -28601,6 +28821,27 @@
         ],
         "title": "TraceStep",
         "description": "One step reflect took for the check: a search it ran, or a model call and what it decided."
+      },
+      "TurnCount": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At",
+            "description": "The bucket's start (UTC)."
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count",
+            "description": "Turns said in the bucket."
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "count"
+        ],
+        "title": "TurnCount"
       },
       "UpdateDirectiveRequest": {
         "properties": {
