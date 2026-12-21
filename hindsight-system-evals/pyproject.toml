@@ -46,6 +46,7 @@ hindsight-client = { path = "../hindsight-clients/python", editable = true }
 # in the same shell is a coin flip.
 run-amb = "hindsight_system_evals.amb:main"
 eval-table = "hindsight_system_evals.table:main"
+append-turns = "hindsight_system_evals.append_turns:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["hindsight_system_evals"]

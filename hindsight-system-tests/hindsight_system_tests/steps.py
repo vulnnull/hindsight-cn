@@ -54,6 +54,8 @@ STEP_ANCHORS: dict[str, str] = {
     "session_learn": "You keep the rules of a software project",
     # Scan chunking's one call per conversation: where each piece of work starts (retain/scan.py).
     "scan_split": "Split it into consecutive pieces of work.",
+    # Scan chunking on an append: which earlier turns the new ones go back to (retain/scan.py, related_context).
+    "scan_relate": "Read alone, the NEW turns may go back to an earlier topic",
     "connection_probe": "Say 'ok'",
 }
 

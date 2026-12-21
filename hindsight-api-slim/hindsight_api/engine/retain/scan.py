@@ -28,6 +28,17 @@ from typing import Any, Protocol, TypeVar
 from pydantic import BaseModel, Field
 
 PIECE_CHAR_CAP = 40_000  # one extract call never reads more than this; a longer piece is cut
+# An append re-reads the document's last chunk with the new turns. Scan keeps a conversation whole, so without a cap
+# that chunk is the whole conversation and every append re-extracts all of it (#7736). Past this size the new turns
+# start a chunk of their own, so each append re-reads at most this much.
+APPEND_CHUNK_CHARS = 4_000
+# What an append shows extraction of the earlier turns its new ones continue (see related_context).
+RELATED_CONTEXT_CHARS = 8_000
+# ponytail: the relate call sees the outline of at most this many earlier turns, so its cost stays flat as the session
+# grows (at 300 it grew a save from 26k to 43k tokens on a 536-turn session); an older topic is not found. Pick from a
+# retrieved shortlist instead if long sessions need it.
+RELATE_WINDOW_TURNS = 80
+RELATE_NEW_CHARS = 12_000  # how much of the new turns the relate call reads
 OUTLINE_HEAD_CHARS = 160  # how much of each turn the split call sees
 REPEATED_LINE_TURNS = 5  # a line in this many turns is boilerplate (rules, schemas re-sent every turn)
 MIN_PIECE_TURNS = 3
@@ -196,6 +207,64 @@ async def split_pieces(turns: list[Turn], ask: AskFn) -> list[list[int]]:
         )
     )
     return pieces_from_starts(turns, [i for w, split in zip(windows, splits) for i in (w, *split.starts)])
+
+
+class Related(BaseModel):
+    # A reply without the list adds no context rather than failing the retain: the context only helps.
+    turns: list[int] = Field(
+        default_factory=list, description="ids of the earlier turns the NEW turns need, most needed first"
+    )
+
+
+RELATE_PROMPT = """A conversation goes on with some NEW turns. Below are the outline of its EARLIER turns (one line \
+per turn: id, role, size, opening) and the NEW turns in full.
+
+Read alone, the NEW turns may go back to an earlier topic without naming it ("the earlier thing", "the place you \
+suggested", "the one with the vinegar", "it"). List the ids of the earlier turns a reader needs to know what the NEW \
+turns refer to: where that topic, task or item was introduced, and the turns that say what was decided or tried about \
+it. Topics come back after other topics: pick the turns wherever they are. Most needed first, at most 12. An empty \
+list when the NEW turns need nothing earlier.
+
+EARLIER TURNS ({n}):
+{outline}
+
+NEW TURNS:
+{new}"""
+
+_RELATED_HEADER = "(Earlier turns of this conversation that the Content goes back to; not contiguous, by turn id.)"
+
+
+async def related_context(earlier: str, content: str, ask: AskFn) -> str:
+    """The earlier turns that the content's turns continue, in full and in order, up to RELATED_CONTEXT_CHARS: the
+    context an append's extraction needs when a topic comes back unnamed after others. One call reads the outline
+    of the earlier turns and picks them; they need not be contiguous. Empty when there is nothing to pick from."""
+    earlier_lines, new_lines = turn_lines(earlier), turn_lines(content)
+    if not earlier_lines or not new_lines:
+        return ""
+    # The stored body ends with the old turns the re-cut chunk repeats: those are the Content, not context.
+    repeated = set(new_lines)
+    turns = parse_turns([ln for ln in earlier_lines if ln not in repeated])
+    if not turns:
+        return ""
+    first = max(0, len(turns) - RELATE_WINDOW_TURNS)
+    new = "\n".join(f"{t.role}: {t.text}" for t in parse_turns(new_lines))[:RELATE_NEW_CHARS]
+    picked = await ask(
+        RELATE_PROMPT.format(n=len(turns) - first, outline=outline(turns[first:], first), new=new),
+        Related,
+        "retain_scan_relate",
+    )
+    chosen: list[int] = []
+    size = 0
+    for i in dict.fromkeys(picked.turns):
+        if first <= i < len(turns) and size + len(turns[i].text) <= RELATED_CONTEXT_CHARS:
+            chosen.append(i)
+            size += len(turns[i].text)
+    if not chosen:
+        return ""
+    lines = (
+        f"#{i} {turns[i].role}{f' {turns[i].at[:16]}' if turns[i].at else ''}: {turns[i].text}" for i in sorted(chosen)
+    )
+    return "\n".join([_RELATED_HEADER, *lines])
 
 
 async def piece_texts(content: str, ask: AskFn) -> list[str]:

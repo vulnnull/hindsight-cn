@@ -489,3 +489,68 @@ def test_the_last_chunk_ends_the_body_and_a_middle_one_does_not(body: str):
     assert len(chunks) > 2
     ends = [_chunk_ends_body(body, chunk, chunks[i - 1] if i else None) for i, chunk in enumerate(chunks)]
     assert ends == [False] * (len(chunks) - 1) + [True], ends
+
+
+# ---- scan chunking keeps a conversation whole, so an append must not re-read all of it (#7736)
+
+
+@pytest.mark.asyncio
+async def test_a_scan_append_reads_only_the_new_turns_once_the_last_chunk_is_full(memory, request_context, monkeypatch):
+    """Scan stores a conversation as one chunk. Re-cutting that chunk with every appended turn re-extracted the
+    whole conversation on each append: cost grew with its length. Past APPEND_CHUNK_CHARS the new turns start a
+    chunk of their own; while that chunk is small, later turns join it."""
+    from hindsight_api.engine.retain import orchestrator
+
+    monkeypatch.setattr(orchestrator, "APPEND_CHUNK_CHARS", 2_000)
+    extracted: list[str] = []
+    earlier: list[str] = []
+    real_extract = fact_extraction.extract_facts_from_contents
+
+    async def spy(contents, *args, **kwargs):
+        extracted.extend(c.content for c in contents)
+        earlier.extend(c.earlier_text for c in contents)
+        return await real_extract(contents, *args, **kwargs)
+
+    monkeypatch.setattr(fact_extraction, "extract_facts_from_contents", spy)
+    # Four long turns: over the cap, and too few for the split call (no LLM needed to cut it).
+    seed = json.dumps([{"role": "user" if i % 2 == 0 else "assistant", "content": _paragraph(i)} for i in range(4)])
+    turn = lambda text: json.dumps([{"role": "user", "content": text}])  # noqa: E731
+    bank_id = f"test_scan_append_{_ts()}"
+    document_id = "chat"
+    try:
+        await memory.update_bank_config(bank_id, {"retain_chunking": "scan"}, request_context=request_context)
+        await _retain(
+            memory,
+            bank_id,
+            {"content": seed, "document_id": document_id, "event_date": SEED_DATE},
+            request_context,
+            transport="direct",
+        )
+        stored = await _chunks(memory, bank_id, document_id, request_context)
+        assert len(stored) == 1 and len(stored[0]) > 2_000
+        units_before = await _units(memory, bank_id, document_id, request_context)
+        assert units_before
+
+        for n, text in enumerate(("First appended turn.", "Second appended turn."), start=1):
+            extracted.clear()
+            earlier.clear()
+            await _retain(
+                memory,
+                bank_id,
+                {"content": turn(text), "document_id": document_id, "update_mode": "append"},
+                request_context,
+                transport="direct",
+            )
+            after = await _chunks(memory, bank_id, document_id, request_context)
+            # The full chunk is kept byte for byte; the new turns share one small chunk after it.
+            assert after[0] == stored[0], f"append {n} re-cut the full chunk"
+            assert len(after) == 2 and "First appended turn." in after[1] and text in after[1]
+            # Extraction read only that small chunk, never the stored conversation again.
+            assert extracted and all(_paragraph(0) not in c for c in extracted), f"append {n} re-read the seed"
+            # ...but scan is handed the stored conversation, to pick the earlier turns the new one goes back to.
+            assert any(_paragraph(0) in e for e in earlier), f"append {n} was not given the earlier turns"
+
+        units_after = {u["id"] for u in await _units(memory, bank_id, document_id, request_context)}
+        assert {u["id"] for u in units_before} <= units_after, "the stored chunk's facts must be kept"
+    finally:
+        await memory.delete_bank(bank_id, request_context=request_context)

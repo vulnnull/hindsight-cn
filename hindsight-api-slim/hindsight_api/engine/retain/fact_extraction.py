@@ -3973,9 +3973,19 @@ async def _extract_facts_scan(
 ) -> ExtractionResult:
     """Scan chunking, then the ordinary fact extraction: cut each conversation into whole pieces
     (scan.piece_texts), then extract each piece as ONE chunk instead of retain_chunk_size slices. Other text passes
-    through as fixed chunking would extract it. Facts and chunks are mapped back to the content item they came from."""
+    through as fixed chunking would extract it. Facts and chunks are mapped back to the content item they came from.
+    An append's item carries the stored conversation (``earlier_text``): its pieces are shown the earlier turns they
+    go back to (scan.related_context) as read-only context, the only context a scan piece gets."""
     ask = _Asker(llm_config, config.retain_max_completion_tokens, TokenUsage())
-    split = await asyncio.gather(*(scan.piece_texts(c.content, ask) for c in contents))
+
+    async def related(c: RetainContent) -> str:
+        return await scan.related_context(c.earlier_text, c.content, ask) if c.earlier_text else ""
+
+    # An append also asks which earlier turns its new ones go back to: shown as context, never extracted.
+    split, context = await asyncio.gather(
+        asyncio.gather(*(scan.piece_texts(c.content, ask) for c in contents)),
+        asyncio.gather(*(related(c) for c in contents)),
+    )
     pieces: list[RetainContent] = []
     origin: list[int] = []
     for i, (content, texts) in enumerate(zip(contents, split)):
@@ -3990,7 +4000,7 @@ async def _extract_facts_scan(
                 dataclasses.replace(
                     content,
                     content=text,
-                    context_before="",
+                    context_before=context[i],
                     context_after="",
                     document_chunk_index=None,
                     document_chunk_count=None,
@@ -4003,6 +4013,11 @@ async def _extract_facts_scan(
         retain_chunking="fixed",
         retain_chunk_size=scan.PIECE_CHAR_CAP,
         retain_structured_chunk_size=scan.PIECE_CHAR_CAP,
+        # The related turns are picked and capped by scan, so the neighbour-context limit (off by default) must not
+        # cut them away.
+        retain_chunk_context_tokens=max(config.retain_chunk_context_tokens, scan.RELATED_CONTEXT_CHARS)
+        if any(context)
+        else config.retain_chunk_context_tokens,
     )
     result = await extract_facts_from_contents(pieces, llm_config, whole, **extract_kwargs)
     # The orchestrator stored each content item as ONE chunk (it does not chunk a conversation in this mode), so every

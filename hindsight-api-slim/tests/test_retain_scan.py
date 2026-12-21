@@ -167,3 +167,49 @@ async def test_a_session_too_short_to_split_still_keeps_pieces_under_the_cap():
 
     pieces = await scan.split_pieces(scan.parse_turns(scan.turn_lines(content)), ask)
     assert pieces == [[0], [1], [2], [3]]
+
+
+@pytest.mark.asyncio
+async def test_an_append_is_shown_the_earlier_turns_it_goes_back_to_even_when_not_contiguous():
+    """A topic that comes back unnamed after others ("the earlier thing") is never in the neighbouring chunk: the
+    relate call picks its turns from anywhere in the stored conversation, and they come back in order."""
+    earlier = [
+        {"role": "user", "content": "test_login_redirect is flaky in CI."},
+        {"role": "assistant", "content": "Freeze the clock with freezegun."},
+        *({"role": "user", "content": f"migration detail {i}"} for i in range(6)),
+    ]
+    tail = [{"role": "user", "content": "btw the earlier thing still fails with the clock frozen."}]
+    seen: list[str] = []
+
+    async def ask(prompt, model, scope):
+        assert scope == "retain_scan_relate" and model is scan.Related
+        seen.append(prompt)
+        return scan.Related(turns=[1, 0, 1, 99])  # most needed first, a repeat, an id out of range
+
+    context = await scan.related_context(json.dumps(earlier + tail), json.dumps(tail), ask)
+    lines = context.splitlines()
+    assert lines[1:] == [
+        "#0 user: test_login_redirect is flaky in CI.",
+        "#1 assistant: Freeze the clock with freezegun.",
+    ]
+    # The new turn is what the call reads in full, and it is never offered back as an earlier turn.
+    assert "btw the earlier thing" in seen[0].split("NEW TURNS:")[1]
+    assert "btw the earlier thing" not in seen[0].split("NEW TURNS:")[0]
+
+
+@pytest.mark.asyncio
+async def test_related_context_is_capped_and_empty_when_nothing_is_picked(monkeypatch):
+    monkeypatch.setattr(scan, "RELATED_CONTEXT_CHARS", 50)
+    earlier = json.dumps([{"role": "user", "content": "x" * 40}, {"role": "user", "content": "y" * 40}])
+    new = json.dumps([{"role": "user", "content": "and then?"}])
+
+    async def pick_both(prompt, model, scope):
+        return scan.Related(turns=[1, 0])
+
+    async def pick_none(prompt, model, scope):
+        return scan.Related(turns=[])
+
+    assert "y" * 40 in await scan.related_context(earlier, new, pick_both)
+    assert "x" * 40 not in await scan.related_context(earlier, new, pick_both)  # over the cap
+    assert await scan.related_context(earlier, new, pick_none) == ""
+    assert await scan.related_context("plain prose", new, pick_both) == ""

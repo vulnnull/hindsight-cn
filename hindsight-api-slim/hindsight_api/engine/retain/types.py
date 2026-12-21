@@ -202,6 +202,10 @@ class RetainContent:
     #: streaming and delta paths; trimmed to ``retain_chunk_context_tokens`` at prompt time.
     context_before: str = ""
     context_after: str = ""
+    #: The document's text before this append, set by an append on a scan bank. Scan picks from it the earlier turns
+    #: the new ones continue, contiguous or not, and shows them as context: "the earlier thing" four topics back is
+    #: never in the neighbouring chunk.
+    earlier_text: str = ""
     #: Where this item sits in its document when it is one chunk already cut from a longer
     #: one, so extraction labels it "Chunk: 3/5" rather than "1/1" (#7305). None for an item
     #: that is a whole document: extraction then numbers the chunks it cuts itself. The count is

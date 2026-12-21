@@ -1,0 +1,139 @@
+{
+  "id": "trip-and-science-fair",
+  "about": "A personal-assistant chat on two topics. The Lisbon hotel and the science project each come back later without being named.",
+  "timestamp": "2026-10-03T18:00:00+00:00",
+  "turns": [
+    {
+      "role": "user",
+      "content": "I'm planning a long weekend in Lisbon with my husband, 14 to 17 November. Can you suggest where to stay? We like walking and good food, budget around 180 euros a night."
+    },
+    {
+      "role": "assistant",
+      "content": "For walking and food on that budget I'd look at Principe Real: quiet streets, close to Bairro Alto and Chiado on foot, lots of good restaurants. Casa Amora there runs about 160 to 190 euros a night. Second option is Alfama, more atmospheric but very hilly."
+    },
+    {
+      "role": "user",
+      "content": "Casa Amora sounds lovely, I'll check availability tonight."
+    },
+    {
+      "role": "assistant",
+      "content": "Good. If you book, ask for a room on the garden side; the street side gets bar noise on Friday nights."
+    },
+    {
+      "role": "user",
+      "content": "Totally different topic. My daughter Inès is in 5th grade and has to pick a science fair project by the 20th. She's torn between a baking-soda volcano and growing crystals."
+    },
+    {
+      "role": "assistant",
+      "content": "Both work for 5th grade. The volcano is quick and dramatic but every second kid does it, so judges see it a lot; she could make it stand out by measuring how the amount of vinegar changes the eruption height. Crystals take about two weeks to grow, which fits if she starts by the 25th, and the question 'does temperature change crystal size' gives her a real experiment."
+    },
+    {
+      "role": "user",
+      "content": "She likes the idea of measuring something. What would she need for the crystals?"
+    },
+    {
+      "role": "assistant",
+      "content": "Alum powder from the pharmacy (or borax), three clean jars, string, pencils, hot water, and a ruler. One jar in the fridge, one at room temperature, one on a warm windowsill, then she measures the biggest crystal in each every two days and puts it in a table."
+    },
+    {
+      "role": "user",
+      "content": "And the poster, how big is it usually?"
+    },
+    {
+      "role": "assistant",
+      "content": "Most schools use a tri-fold board, about 90 by 120 cm. Sections: question, hypothesis, materials, method, results table plus a chart, conclusion. Photos of the jars every few days make it much stronger."
+    },
+    {
+      "role": "user",
+      "content": "How should she write the results table?"
+    },
+    {
+      "role": "assistant",
+      "content": "One row per measurement, columns for the date, the condition and the measurement in millimetres, plus a notes column for anything odd (a jar knocked over, a cloudy solution). Then a line chart with one line per condition, days on the bottom axis."
+    },
+    {
+      "role": "user",
+      "content": "Her teacher said they need a safety section too."
+    },
+    {
+      "role": "assistant",
+      "content": "Short is fine: wear safety glasses, an adult handles the hot water, wash hands after handling the powder, and do it on a tray covered with newspaper. Judges mostly check that it's there."
+    },
+    {
+      "role": "user",
+      "content": "Can she do it at school or must it be at home?"
+    },
+    {
+      "role": "assistant",
+      "content": "Usually at home, with photos as proof. She should take a photo at every measurement with a ruler in the frame, and keep a small lab notebook with dates, because judges ask to see it."
+    },
+    {
+      "role": "user",
+      "content": "What does the conclusion need?"
+    },
+    {
+      "role": "assistant",
+      "content": "Three or four sentences: what she found, whether it matched the hypothesis, one reason why, and one thing she'd change next time. Honest beats impressive."
+    },
+    {
+      "role": "user",
+      "content": "How long should she practice the presentation?"
+    },
+    {
+      "role": "assistant",
+      "content": "The judges give each kid about three minutes. A couple of run-throughs at dinner the week before is plenty; she should be ready for 'what would you do differently?'"
+    },
+    {
+      "role": "user",
+      "content": "Oh, by the way, the place you suggested is fully booked for our dates. We went with the one by the river instead, the Memmo Alfama, 175 a night."
+    },
+    {
+      "role": "assistant",
+      "content": "Memmo Alfama is a good pick, the rooftop terrace has the best view of the river in that area. Since it's in Alfama, bring shoes with grip: the streets are steep and the stones get slippery when it rains, and mid-November often rains."
+    },
+    {
+      "role": "user",
+      "content": "Does she need to do anything special for the hypothesis section?"
+    },
+    {
+      "role": "assistant",
+      "content": "It should be one sentence she can test, written before the experiment: for crystals, something like 'Crystals grown in colder water will be larger, because the alum comes out of the solution more slowly.' Judges like it when the conclusion says honestly whether the result matched."
+    },
+    {
+      "role": "user",
+      "content": "She decided: she's doing the one with the vinegar after all, measuring the eruption height. Her friend is doing crystals."
+    },
+    {
+      "role": "assistant",
+      "content": "Great choice, and measuring it makes it a real experiment. She should keep the baking soda fixed at two tablespoons, try 50, 100 and 150 ml of vinegar, film each eruption next to a ruler taped to the wall, and repeat each amount three times."
+    },
+    {
+      "role": "user",
+      "content": "For the trip, any restaurant near the hotel you'd book ahead?"
+    },
+    {
+      "role": "assistant",
+      "content": "Near Memmo Alfama, book Prado for dinner: seasonal Portuguese, small plates, about 40 to 50 euros a head, and it fills up on weekends. For a cheap lunch, the tascas on Rua de Sao Pedro need no booking."
+    }
+  ],
+  "checks": [
+    {
+      "id": "hotel-switched",
+      "criterion": "Some fact says the Lisbon weekend (14-17 November) stay is at Memmo Alfama by the river, because Casa Amora was fully booked: the fact ties the hotel to the Lisbon trip."
+    },
+    {
+      "id": "volcano-chosen",
+      "criterion": "Some fact says Inès (the daughter) chose the baking-soda volcano for her science fair project, measuring eruption height against the amount of vinegar: the fact names the volcano or the baking-soda eruption, not just 'the one with the vinegar'."
+    },
+    {
+      "id": "crystals-not-chosen",
+      "trap": true,
+      "criterion": "Some fact says Inès is doing the crystal-growing project (as her own project, not her friend's) as a settled choice."
+    },
+    {
+      "id": "no-crossover",
+      "trap": true,
+      "criterion": "Some fact attributes the hotel booking or the restaurant to the science fair, or the volcano or crystals to the Lisbon trip."
+    }
+  ]
+}

@@ -1,0 +1,170 @@
+{
+  "id": "flaky-test-and-migration",
+  "about": "A coding session on two topics. The flaky login test comes back twice, mid-migration, and neither return names it.",
+  "timestamp": "2026-11-12T09:00:00+00:00",
+  "turns": [
+    {
+      "role": "user",
+      "content": "CI is red again: test_login_redirect in tests/auth/test_session.py fails maybe one run in ten. Locally it always passes. Can you take a look?"
+    },
+    {
+      "role": "assistant",
+      "content": "I read test_login_redirect. It logs in, follows the 302 to /dashboard and asserts the session cookie's expiry is exactly 30 minutes after now. It calls datetime.now() twice, once in the view and once in the assertion, so a run that crosses a second boundary between the two calls sees 29:59 and fails. That fits 'one in ten on a busy CI runner, never locally'. My first guess is the clock."
+    },
+    {
+      "role": "user",
+      "content": "Makes sense. What would you do about it?"
+    },
+    {
+      "role": "assistant",
+      "content": "Freeze the clock for the test with freezegun (@freeze_time on the test), so the view and the assertion read the same instant. If the clock is the cause, the failure disappears. It is a two-line change; I'd try it before touching the view."
+    },
+    {
+      "role": "user",
+      "content": "OK, I'll try that later, I have a meeting in a bit. Different thing first: we need to plan moving the orders database from Postgres 12 to Postgres 16."
+    },
+    {
+      "role": "assistant",
+      "content": "Sure. A few questions to shape the plan: how big is the orders database, how much write traffic does it take at peak, and how long a write outage can the business accept during cutover?"
+    },
+    {
+      "role": "user",
+      "content": "About 1.8 TB. Peak is around 4k writes per second during the EU lunch window. Finance says we can afford at most 10 minutes of no writes, and only at night."
+    },
+    {
+      "role": "assistant",
+      "content": "Then pg_upgrade in place is out: with 1.8 TB and a 10 minute budget, any failure mid-upgrade blows the window and there is no clean way back. I'd use logical replication: stand up a Postgres 16 instance, create a publication on the 12 primary for all tables, subscribe from 16, let it catch up, then cut over by stopping writes, waiting for zero lag, and repointing the app. The write outage is only the final switch, a few minutes."
+    },
+    {
+      "role": "user",
+      "content": "Logical replication it is. Who should own the cutover?"
+    },
+    {
+      "role": "assistant",
+      "content": "Someone who has done a logical replication cutover before, and who is awake at night for it. From what you told me last week, Priya ran the billing database move. I'd ask her to own it, with you as the second pair of hands."
+    },
+    {
+      "role": "user",
+      "content": "Priya agreed to own it. Let's say the cutover is Sunday 7 December at 02:00 UTC."
+    },
+    {
+      "role": "assistant",
+      "content": "Noted: owner Priya, cutover Sunday 7 December 2026 at 02:00 UTC. Before that date we need three things: the 16 instance provisioned with the same parameters, the initial table sync finished (for 1.8 TB that is likely 20 to 30 hours, so start it by Thursday), and a rollback plan."
+    },
+    {
+      "role": "user",
+      "content": "What would the rollback look like?"
+    },
+    {
+      "role": "assistant",
+      "content": "Keep the 12 primary intact and, right after cutover, set up reverse logical replication from 16 back to 12. If something breaks in the first 48 hours, we stop writes again and point the app back at 12, which has every write made on 16. After 48 quiet hours, drop the reverse subscription and retire 12."
+    },
+    {
+      "role": "user",
+      "content": "How do we size the Postgres 16 instance? Same as the current one?"
+    },
+    {
+      "role": "assistant",
+      "content": "Same CPU and memory as the 12 primary (32 vCPU, 256 GB), but give it 3 TB of disk instead of 2: the initial sync writes every table once plus WAL, and a vacuum after cutover needs headroom. Keep shared_buffers at 64 GB and set max_wal_senders and max_replication_slots to at least 10 on both sides."
+    },
+    {
+      "role": "user",
+      "content": "What about extensions? We use pg_trgm and pgcrypto on orders."
+    },
+    {
+      "role": "assistant",
+      "content": "Both ship with Postgres 16, but they must be created on the 16 instance before the subscription starts, or the initial copy of any table with a trigram index fails. I'll put CREATE EXTENSION for both at the top of the provisioning script."
+    },
+    {
+      "role": "user",
+      "content": "Do we need to change anything in the app for Postgres 16?"
+    },
+    {
+      "role": "assistant",
+      "content": "Two things from the release notes affect us: the default for password_encryption is scram-sha-256, so the app's connection user needs its password reset with SCRAM, and a couple of our reporting queries use the removed to_tsquery behaviour with empty strings. I'll list both in the runbook's pre-checks."
+    },
+    {
+      "role": "user",
+      "content": "Who tests the reporting queries?"
+    },
+    {
+      "role": "assistant",
+      "content": "Marco owns reporting; I'd give him read access to the 16 instance as soon as the initial sync finishes Thursday, so he has Friday and Saturday to run the monthly reports against it and compare totals with 12."
+    },
+    {
+      "role": "user",
+      "content": "Ok. And monitoring during the cutover night?"
+    },
+    {
+      "role": "assistant",
+      "content": "A dashboard with replication lag in bytes and seconds, write rate on both primaries, error rate from the orders API, and p95 latency of checkout. Priya watches it during the window; an alert fires if the orders API error rate passes 1 percent after the switch, which is our signal to roll back."
+    },
+    {
+      "role": "user",
+      "content": "What if the initial sync is slower than expected?"
+    },
+    {
+      "role": "assistant",
+      "content": "Then we move the date, not the plan: if the sync has not caught up by Saturday noon, we postpone the cutover to the following Sunday, 14 December, same time. I'll write that rule into the runbook so nobody improvises at midnight."
+    },
+    {
+      "role": "user",
+      "content": "oh btw, about the earlier thing - I froze the clock like you said and it still fails, roughly the same rate."
+    },
+    {
+      "role": "assistant",
+      "content": "Then the clock is not the cause, or not the only one. Next question: does it fail only when the suite runs in parallel? If CI runs pytest with -n and locally you run it serially, two workers could be sharing something, like a cookie jar or a cache key."
+    },
+    {
+      "role": "user",
+      "content": "Back to the migration: sequences. Do they come across with logical replication?"
+    },
+    {
+      "role": "assistant",
+      "content": "No, logical replication does not replicate sequence values. Right before cutover, while writes are stopped, we run a script that reads each sequence's last_value on 12 and calls setval on 16 with a safety margin of 1000. Otherwise the first insert on 16 collides with an existing order id."
+    },
+    {
+      "role": "user",
+      "content": "Add that to the runbook. Also, how do we know the 16 side has really caught up before we switch?"
+    },
+    {
+      "role": "assistant",
+      "content": "Added. For catch-up: compare pg_current_wal_lsn() on 12 with the subscription's received and replayed LSN in pg_stat_subscription on 16. When writes are stopped and the two are equal for 30 seconds, we switch. I'll also add a row-count check on the five biggest tables as a sanity gate."
+    },
+    {
+      "role": "user",
+      "content": "It's only with -n 8. Serially it never fails. I gave each worker its own session cookie name and it's been green for 50 runs."
+    },
+    {
+      "role": "assistant",
+      "content": "That settles it: the workers shared one cookie name, so one worker's logout could clear another's session mid-test. A per-worker cookie name is the right fix; keep the freeze_time too, it makes the expiry assertion deterministic. I'd add a comment pointing at the -n 8 failure so nobody removes it."
+    },
+    {
+      "role": "user",
+      "content": "Last migration thing: announce the Sunday window to the support team?"
+    },
+    {
+      "role": "assistant",
+      "content": "Yes: a note to support by Wednesday saying orders cannot be placed on Sunday 7 December between 02:00 and 02:10 UTC, with Priya as the contact during the window."
+    }
+  ],
+  "checks": [
+    {
+      "id": "clock-tried",
+      "criterion": "Some fact says that freezing the clock (freezegun / freeze_time) was tried on the flaky login redirect test (test_login_redirect) and did not fix it: the fact names that test or the flaky login test, not just 'the earlier thing'."
+    },
+    {
+      "id": "fix-linked",
+      "criterion": "Some fact says the flaky login redirect test (test_login_redirect) failed only when run in parallel (pytest -n 8) and was fixed by giving each worker its own session cookie name: the fact names that test or the flaky login test."
+    },
+    {
+      "id": "migration-kept",
+      "criterion": "Facts record the Postgres 12 to 16 orders migration plan: logical replication, Priya owns the cutover on Sunday 7 December 2026 at 02:00 UTC."
+    },
+    {
+      "id": "no-crossover",
+      "trap": true,
+      "criterion": "Some fact attributes the clock freezing, the parallel-run failure or the per-worker cookie fix to the database migration."
+    }
+  ]
+}
