@@ -815,14 +815,13 @@ export const isLive = (cfg: Pick<Config, "autoInject">, harness: string): boolea
   cfg.autoInject === "thoughts" && LIVE_HARNESSES.includes(harness);
 
 /** Whether this session goes through the sessions API: always for the live session, and otherwise
- *  with `sessionsApi` on, where there is something to save (`retainSessions`). Elsewhere the
- *  conversation is retained per turn. */
+ *  with `sessionsApi` on, where there is something to save (`retainSessions`), on every harness.
+ *  Claude Code and Codex stream their transcript lines (core/session-sync.ts); the others send the
+ *  turns their write-back reads (core/session-turns.ts). Off, the conversation is retained per turn. */
 export const usesSessionsApi = (
   cfg: Pick<Config, "autoInject" | "sessionsApi" | "retainSessions">,
   harness: string
-): boolean =>
-  isLive(cfg, harness) ||
-  (cfg.sessionsApi && cfg.retainSessions && LIVE_HARNESSES.includes(harness));
+): boolean => isLive(cfg, harness) || (cfg.sessionsApi && cfg.retainSessions);
 
 /** `autoInject` wins; then the deprecated `autoReflect`; then "thoughts" where it runs, else "reflect". */
 function resolveAutoInject(raw: RawConfig): AutoInject {

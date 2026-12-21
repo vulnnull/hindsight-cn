@@ -35,7 +35,12 @@ describe.runIf(e2eEnabled)("Docker harness E2E", () => {
         for (const status of injects ? seededDecisionStatuses : []) {
           expect(run.output, context).toContain(status);
         }
-        expect(JSON.stringify(await getRetainedConversation(run))).toContain(e2ePromptMarker);
+        // Through a session, not the per-turn write-back: `sessionsApi` is on by default for every
+        // harness, and a server with sessions (the E2E's) must never see it fall back.
+        expect(
+          JSON.stringify(await getRetainedConversation(run, { sessionOnly: true })),
+          context
+        ).toContain(e2ePromptMarker);
       },
       720_000
     );

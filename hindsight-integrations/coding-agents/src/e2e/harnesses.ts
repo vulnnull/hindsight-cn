@@ -272,7 +272,17 @@ export const clineDockerSetup: HarnessDockerSetup = {
   credentialPath: () => authPath("CLINE_E2E_AUTH_PATH", ".cline"),
   credentialTarget: "/root/.cline",
   installCommand: "hindsight-coding-agents install cline-cli",
-  command: (prompt) => ["cline", "--auto-approve", "true", "--cwd", "/workspace", prompt],
+  // Cline now refuses an untrusted folder in a headless run; the fresh container's /workspace is one.
+  command: (prompt) => [
+    "env",
+    "CLINE_TRUST_WORKSPACE=1",
+    "cline",
+    "--auto-approve",
+    "true",
+    "--cwd",
+    "/workspace",
+    prompt,
+  ],
 };
 
 /**

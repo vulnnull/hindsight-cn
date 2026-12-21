@@ -16,7 +16,7 @@
  *   - flush()                       : host is exiting -> wait (bounded) for in-flight write-backs
  * No opencode/claude specifics live here — only the memory logic.
  */
-import { loadConfig, type Config } from "./config";
+import { loadConfig, usesSessionsApi, type Config } from "./config";
 import { maybeAutoUpdate } from "./auto-update";
 import { DAEMON_WAIT_RETAIN_MS, DAEMON_WAIT_SESSION_START_MS, ensureDaemon } from "./daemon";
 import { diag } from "./diag";
@@ -31,6 +31,7 @@ import { retainLiveSession, type TransportTurn } from "./chat";
 import { fingerprintTurns, type RetainCursorStore } from "./retain-cursor";
 import { memoryUsageCursorStore, recordUsage } from "./usage";
 import { buildRetainStamp } from "./retain-stamp";
+import { turnSessionOptions } from "./session-turns";
 import { buildSessionStartContext } from "./session-start";
 import { syncCompanionSkill } from "./skill-sync";
 import { buildHookOutput } from "./hook";
@@ -317,7 +318,7 @@ export class RuntimeCore {
     this.recordUsage(sessionId, turns, lastTurnComplete);
     if (!this.writeBackEnabled) return;
     const st = this.stateFor(sessionId);
-    this.retain(sessionId, turns, st.startTs);
+    this.retain(sessionId, turns, st.startTs, "turn", lastTurnComplete);
   }
 
   /**
@@ -371,7 +372,7 @@ export class RuntimeCore {
       });
     st.retainedTurns = turns.length;
     st.retainedFingerprint = fingerprint;
-    this.retain(sessionId, turns, st.startTs, "idle");
+    this.retain(sessionId, turns, st.startTs, "idle", true);
   }
 
   private recordUsage(sessionId: string, turns: TransportTurn[], lastTurnComplete: boolean): void {
@@ -431,9 +432,17 @@ export class RuntimeCore {
     sessionId: string,
     turns: TransportTurn[],
     startTs: string,
-    trigger = "turn"
+    trigger: string,
+    /** Whether the agent finished the last turn: a session's turn ends with this write. */
+    turnEnd: boolean
   ): void {
     const t0 = Date.now();
+    const stamp = buildRetainStamp(this.cfg, {
+      directory: this.projectDir,
+      harness: this.harness,
+      bankId: this.bankId,
+      sessionId,
+    });
     // Daemon mode: the write path is the last chance to get a daemon up — the Stop-hook role, for
     // hosts that have no Stop hook. A daemon that died mid-session would otherwise take the whole
     // exchange with it. The wait sits INSIDE the fire-and-forget chain, so
@@ -453,12 +462,13 @@ export class RuntimeCore {
           this.harness,
           {
             cursors: this.cursors,
-            stamp: buildRetainStamp(this.cfg, {
-              directory: this.projectDir,
-              harness: this.harness,
-              bankId: this.bankId,
-              sessionId,
-            }),
+            stamp,
+            ...(usesSessionsApi(this.cfg, this.harness)
+              ? {
+                  session: turnSessionOptions(this.cfg, sessionId, this.harness, stamp),
+                  turnEnd,
+                }
+              : {}),
           }
         )
       )

@@ -808,9 +808,11 @@ describe("sessionsApi", () => {
     expect(usesSessionsApi(resolveConfig({ sessionsApi: false }), "claude-code")).toBe(false);
   });
 
-  it("is not used where nothing streams one, or nothing would be saved", () => {
-    expect(usesSessionsApi(resolveConfig({}), "cursor-cli")).toBe(false);
+  it("is used on every harness, and not where nothing would be saved", () => {
+    expect(usesSessionsApi(resolveConfig({}), "cursor-cli")).toBe(true);
+    expect(usesSessionsApi(resolveConfig({}), "opencode")).toBe(true);
     expect(usesSessionsApi(resolveConfig({ retainSessions: false }), "claude-code")).toBe(false);
+    expect(usesSessionsApi(resolveConfig({ retainSessions: false }), "cursor-cli")).toBe(false);
   });
 
   it("is always used by the live session, whatever sessionsApi says", () => {

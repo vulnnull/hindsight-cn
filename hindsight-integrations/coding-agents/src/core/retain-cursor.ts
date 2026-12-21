@@ -142,6 +142,10 @@ export interface RetainCursor {
   /** The tags, metadata and context this session's write-backs carry, so a replay started by a
    *  later session of the same harness (#6097) writes the same document this session would. */
   stamp?: RetainStamp;
+  /** Set when the session goes through the sessions API (core/session-turns.ts) instead of being
+   *  written back here: how many turns of the transcript went, and the fingerprint of those turns.
+   *  `turns` above stays 0 then; a cursor with turns and no `session` keeps the per-turn path. */
+  session?: { sent: number; fingerprint: string };
 }
 
 export interface CursorSegment {
