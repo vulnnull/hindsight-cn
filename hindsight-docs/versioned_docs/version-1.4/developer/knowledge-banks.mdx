@@ -61,7 +61,7 @@ Each kind of file is split its own way. None of them goes through OCR or an LLM:
 | Text | passages of about 512 tokens that follow the document's structure (see [how text is split](#how-text-is-split)) | `.txt` `.md` `.json` `.jsonl` `.csv` `.yaml` `.xml` `.rst` |
 | Office and web | their text, then split as text | `.docx` `.pptx` `.xlsx` `.xls` `.html` `.epub` |
 
-Audio and video are cut and decoded in-process (PyAV), with nothing to install on the server. Every size above can be changed for the whole server or [for one bank](#per-bank-settings).
+Audio and video are cut and decoded in-process by PyAV, with no `ffmpeg` to install on the server. PyAV comes with the full image and the `local-ml` extra; the **slim** image and a plain `pip install hindsight-api-slim` leave it out, so there audio, video and HEIC uploads fail, whichever embedder the bank uses. To ingest them on slim, add PyAV yourself (`pip install av`). Every size above can be changed for the whole server or [for one bank](#per-bank-settings).
 
 **How an ingest runs:**
 

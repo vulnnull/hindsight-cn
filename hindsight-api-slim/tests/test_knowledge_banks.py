@@ -390,6 +390,25 @@ def test_unreadable_media_is_a_media_error():
         list(media.split_media(b"not a video", "video", window_seconds=30, overlap_seconds=5, max_seconds=60))
 
 
+def test_without_pyav_every_media_step_says_so(monkeypatch):
+    # The slim image has no PyAV. The length check used to import it first and fail with a raw
+    # ModuleNotFoundError, which the worker retried; a MediaError fails the file once, and says why.
+    clip = _tone(1, video=False)
+    monkeypatch.setitem(sys.modules, "av", None)
+    calls = {
+        "probe": lambda: media.probe(clip),
+        "split_media": lambda: list(
+            media.split_media(clip, "audio", window_seconds=30, overlap_seconds=5, max_seconds=60)
+        ),
+        "decode_audio_pcm": lambda: media.decode_audio_pcm(clip),
+        "decode_video_frames": lambda: media.decode_video_frames(clip),
+        "split_image (HEIC fallback)": lambda: media.split_image(b"not an image Pillow reads"),
+    }
+    for call in calls.values():
+        with pytest.raises(media.MediaError, match="need PyAV"):
+            call()
+
+
 # --- HTTP ---------------------------------------------------------------------------------------
 
 
