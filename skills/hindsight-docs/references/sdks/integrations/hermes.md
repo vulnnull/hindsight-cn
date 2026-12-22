@@ -412,7 +412,8 @@ the sessions API, or the checkpoint before Hermes compresses a conversation):
 - the recalled-memory block Hermes adds to a turn is never saved, so a bank's recall does not go back into it, or into another bank;
 - files and pages attached with `@file:`/`@url:` are saved as a one-line note naming them, not their content, so an attached page's first person is not read as the user's;
 - notices Hermes injects itself (a background process or delegation finishing, a runtime notice) are not saved as the user's words; the agent's reply to one is kept, and a notice nobody answered is not saved at all;
-- a tool call keeps only the web addresses among its arguments: paths and commands became facts like "User's scratch directory is ...". Tool output is never saved;
+- a tool call keeps only the web addresses among its arguments: paths and commands became facts like "User's scratch directory is ...";
+- tool output (command output, file contents, fetched pages) is not sent unless you turn on `retain_tool_outputs`. Off, the session and the checkpoint get a short note in its place. On, they get the output whole: the server keeps it with the session's turns, and the document it saves into memory keeps one short line per tool call, not the output. The per-turn retain never sends it;
 - a turn Hermes marks as written by another agent is saved under that agent's name (`Bot` when it has none), not as the user's.
 
 | Key | Default | Description |
@@ -450,8 +451,9 @@ the sessions API, or the checkpoint before Hermes compresses a conversation):
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `sessions_api` | `true` | Send the conversation through Hindsight's sessions API instead of retaining each turn. Hindsight saves the turns into memory itself, several at a time (every 10 messages, or once the conversation goes quiet), so a conversation costs far fewer extraction and consolidation calls than one retain per turn (with `auto_retain: false` nothing is saved). A server with sessions turned off (`HINDSIGHT_API_ENABLE_SESSIONS=false`), or one from before them, answers 404 on the first turn, and from then on every turn is retained per turn. |
-| `thoughts` | `false` | With `sessions_api` on, the session also checks what the agent does against what memory records, and writes a thought when something conflicts. The prompt goes in when a turn starts and each tool call with its result as soon as the tool returns; a thought reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a thought it used to you with a `Thanks to Hindsight thought #N` line. Each check is a model call. |
+| `sessions_api` | `true` | Send the conversation through Hindsight's sessions API instead of retaining each turn. What is sent: each turn's messages and the agent's tool calls (name and the web addresses in the arguments); tool output only with `retain_tool_outputs`. Set `sessions_api: false` to go back to one retain per turn. Hindsight saves the turns into memory itself, several at a time (every 10 messages, or once the conversation goes quiet), so a conversation costs far fewer extraction and consolidation calls than one retain per turn (with `auto_retain: false` nothing is saved). A server with sessions turned off (`HINDSIGHT_API_ENABLE_SESSIONS=false`), or one from before them, answers 404 on the first turn, and from then on every turn is retained per turn. The session saves into the primary bank; banks from `additional_banks` and `mirror_to_own_bank` still get each turn as one retain. |
+| `retain_tool_outputs` | `false` | Send tool output (command output, file contents, fetched pages) to Hindsight with the conversation: the sessions API (each tool's result as part of the turn) and the context-compression checkpoint. Off, a tool call goes with its name and the web addresses in its arguments only, and its result is a note saying the output was not sent. |
+| `thoughts` | `false` | With `sessions_api` on, the session also checks what the agent does against what memory records, and writes a thought when something conflicts. The prompt goes in when a turn starts and each tool call as soon as the tool returns (with its output only under `retain_tool_outputs`); a thought reaches the agent on the next tool result (or before the next turn), never delaying it, and the agent credits a thought it used to you with a `Thanks to Hindsight thought #N` line. Each check is a model call. |
 
 ### Integration
 
@@ -543,6 +545,7 @@ These are used **only when there is no config file at all**. Once `hermes memory
 | `HINDSIGHT_RECALL_SYNC` | `true` recalls against the current message before answering (`recall_sync`) |
 | `HINDSIGHT_SESSIONS_API` | `false` retains each turn instead of using the sessions API (`sessions_api`) |
 | `HINDSIGHT_THOUGHTS` | `true` turns on the live session's checks and thoughts (`thoughts`) |
+| `HINDSIGHT_RETAIN_TOOL_OUTPUTS` | `true` sends tool output to Hindsight with the conversation (`retain_tool_outputs`) |
 
 ## Client Version
 

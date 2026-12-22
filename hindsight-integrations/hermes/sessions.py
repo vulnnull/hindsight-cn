@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
+from hermes_cli.urllib_security import open_credentialed_url
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,8 @@ class SessionLink:
         if self._api_key:
             req.add_header("Authorization", f"Bearer {self._api_key}")
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout if timeout is None else timeout) as resp:
+            # Hermes' opener: a redirect to another host does not get the Authorization header (the API key).
+            with open_credentialed_url(req, timeout=self._timeout if timeout is None else timeout) as resp:
                 reply = _AppendReply.model_validate_json(resp.read() or b"{}")
         except urllib.error.HTTPError as e:
             if e.code in (404, 405):
