@@ -14,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
+import hindsight_hermes as plugin
+
 
 class _Sessions:
     def __init__(self, status: int = 200) -> None:
@@ -248,6 +250,43 @@ def test_tool_calls_stream_mid_turn_and_thoughts_ride_on_the_result_without_wait
     # The calls sent live are not sent again; the text around them is.
     assert _ids(turn["messages"]) == ["t1:0", "t1:1", "t1:5"]
     assert "tool_calls" not in turn["messages"][1] and turn["acked_thought"] == 3
+
+
+def test_local_embedded_sends_the_session_to_the_daemons_own_port(provider, server):
+    """The embedded daemon runs on a port of its own; the session must not go to the default api_url (#7748)."""
+    instance, fake = provider({"sessions_api": True, "bank_id": "team"})
+    instance._mode, instance._embedded_url, instance._api_url = "local_embedded", server.url, "http://127.0.0.1:9"
+    instance.sync_turn("hello", "hi")
+    instance.shutdown()
+    assert len(server.bodies) == 1 and fake.retains == []
+
+
+def test_the_tool_result_hook_reaches_only_the_chat_the_call_came_from(provider, server, monkeypatch):
+    """Two chats in one gateway share Hermes' one hook: a call and its thoughts stay in their own chat (#7790)."""
+    # Only this test's two chats: providers other tests left mid-turn would also claim unnamed calls.
+    monkeypatch.setattr(plugin, "_live_providers", plugin.weakref.WeakSet())
+    config = {"sessions_api": True, "thoughts": True, "api_url": server.url, "bank_id": "team"}
+    a, _ = provider(config, session_id="s-a")
+    b, _ = provider(config, session_id="s-b")
+    a.on_turn_start(1, "A's question")
+    server.thoughts = [{"seq": 1, "text": "For A only.", "source": {}}]
+    # B's call while only A's turn runs: nobody takes it, and A's thought does not land on B's result.
+    assert plugin._on_tool_result("terminal", {}, "b-out", tool_call_id="b1", session_id="s-b") is None
+    assert not any("b1" in m["id"] for body in server.bodies for m in body["messages"])
+
+    b.on_turn_start(1, "B's question")
+    out = plugin._on_tool_result("terminal", {}, "a-out", tool_call_id="a1", session_id="s-a")
+    assert out.startswith("a-out") and "For A only." in out
+    assert server.bodies[-1]["path"].endswith("/sessions/s-a")
+    # An older Hermes names no session: with two turns running, the call goes nowhere.
+    calls = len(server.bodies)
+    assert plugin._on_tool_result("terminal", {}, "x", tool_call_id="x1") is None
+    assert len(server.bodies) == calls
+    # A chat that shut down mid-turn claims nothing more: the next unnamed call is B's alone.
+    a.shutdown()
+    plugin._on_tool_result("terminal", {}, "b-out", tool_call_id="b2")
+    assert server.bodies[-1]["path"].endswith("/sessions/s-b")
+    b.shutdown()
 
 
 def test_with_auto_retain_off_the_session_only_checks(provider, server):

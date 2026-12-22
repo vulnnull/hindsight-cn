@@ -25,6 +25,7 @@ import threading
 import time
 import urllib.error
 import uuid
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -987,6 +988,8 @@ class HindsightMemoryProvider(MemoryProvider):
         return []
 
     def __init__(self):
+        with _live_providers_lock:
+            _live_providers.add(self)
         self._config = self._api_key = self._client = None
         self._embedded_url = None
         self._client_lock = threading.Lock()
@@ -2752,7 +2755,8 @@ class HindsightMemoryProvider(MemoryProvider):
                 observation_scopes=self._observation_scopes or None,
             )
             self._session_link = SessionLink(
-                api_url=self._api_url,
+                # The embedded daemon's own port, not the configured default (#7748).
+                api_url=self._endpoint(),
                 api_key=self._api_key or "",
                 bank_id=self._bank_id,
                 session_id=self._session_id,
@@ -2825,9 +2829,10 @@ class HindsightMemoryProvider(MemoryProvider):
     def on_tool_result(
         self, tool_name: str = "", args: Any = None, result: Any = None, tool_call_id: str = "", **_: Any
     ) -> str | None:
-        """Hermes' ``transform_tool_result`` hook: the call goes into the session as soon as the tool
-        returns, so the live session checks it mid-turn, and any thought already back rides on this result. Never
-        waits for a check: a thought that is not back yet reaches the agent on a later tool result."""
+        """A tool result of this provider's chat, from Hermes' ``transform_tool_result`` hook
+        (``_on_tool_result``): the call goes into the session as soon as the tool returns, so the live
+        session checks it mid-turn, and any thought already back rides on this result. Never waits for a
+        check: a thought that is not back yet reaches the agent on a later tool result."""
         link = self._session() if self._thoughts and self._turn_started else None
         if link is None or not tool_call_id:
             return None
@@ -3600,6 +3605,9 @@ class HindsightMemoryProvider(MemoryProvider):
 
     def shutdown(self) -> None:
         logger.debug("Hindsight shutdown: stopping writer + waiting for background threads")
+        # A chat that ended mid-turn must not keep claiming tool results for its session id.
+        with _live_providers_lock:
+            _live_providers.discard(self)
         # Ship turns still waiting for the retain_every_n_turns cadence. Skipped on a
         # cadence boundary: overwrite mode keeps every turn buffered, all already sent.
         if self._turn_counter % self._retain_every_n_turns:
@@ -3638,10 +3646,30 @@ class HindsightMemoryProvider(MemoryProvider):
 # provider on a dead loop, which surfaces as the "Unclosed client session" / "Unclosed connector" warnings
 # reported in #11923. The loop runs on a daemon thread and is reclaimed on process exit; per-session cleanup
 # happens via self._client.aclose() above.
+
+
+# Every provider in the process. The gateway runs one per chat, but Hermes keeps one
+# transform_tool_result hook per plugin, so the hook picks the provider by session (#7790). Before, the hook
+# was the bound method of the provider loaded last, so one chat's tool calls went into another's session.
+# Weak, so a chat's provider still goes away with its agent; locked, since chats add theirs from their threads.
+_live_providers: "weakref.WeakSet[HindsightMemoryProvider]" = weakref.WeakSet()
+_live_providers_lock = threading.Lock()
+
+
+def _on_tool_result(*args: Any, session_id: str = "", **kwargs: Any) -> str | None:
+    """Hermes' ``transform_tool_result`` hook: hands the call to the provider whose turn it is in. A call
+    no provider claims (two chats share the session, or an older Hermes names none while several turns
+    run) goes nowhere: it still reaches its own session with the turn's end."""
+    sid = str(session_id or "").strip()
+    with _live_providers_lock:
+        live = list(_live_providers)
+    running = [p for p in live if p._turn_started and (not sid or p._session_id == sid)]
+    return running[0].on_tool_result(*args, **kwargs) if len(running) == 1 else None
+
+
 def register(ctx) -> None:
     """Register Hindsight as a memory provider plugin."""
-    provider = HindsightMemoryProvider()
-    ctx.register_memory_provider(provider)
+    ctx.register_memory_provider(HindsightMemoryProvider())
     # Thoughts from the live session reach the agent on tool results, mid-turn. Older Hermes: no hooks.
     if hasattr(ctx, "register_hook"):
-        ctx.register_hook("transform_tool_result", provider.on_tool_result)
+        ctx.register_hook("transform_tool_result", _on_tool_result)
