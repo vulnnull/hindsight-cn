@@ -230,7 +230,7 @@ RERANK_DOCUMENT_WEIGHT = 2.0
 def reranked_order(head: list[int], scores: dict[int, float], documents: list[str]) -> list[int]:
     """``head`` (candidates in search order) reordered by the reranker's ``scores`` fused with the search's
     order of their documents (``documents[n]``: candidate n's document). Only scored candidates move, among
-    their own positions: one the reranker was not shown (a video) stays where it was.
+    their own positions: one the reranker was not shown (a video, a recording) stays where it was.
 
     Search and reranker are right about different things. The search finds which document a question is
     about (it embeds each passage under its document's title); a reranker judges each passage alone and
@@ -2372,9 +2372,9 @@ class KnowledgeService:
         order. With ``kb_reranker_images``, an image or PDF page hit is shown by its picture
         (``media.judge_picture``) and its text, and, with ``kb_reranker_query_images``, a search by an image
         is reranked with that picture as its query, with or without text. A video hit is not shown: it keeps
-        its search place. A search is reranked when it has text or a picture the reranker takes: the reranker
-        scores the hits against it. A search by a video (alone or with text) is reranked by its text, never by
-        the clip."""
+        its search place, and so does a hit with nothing to read (a recording, a picture not sent with no
+        text). A search is reranked when it has text or a picture the reranker takes: the reranker scores the
+        hits against it. A search by a video (alone or with text) is reranked by its text, never by the clip."""
         hits = found.hits
         reranker = self.reranker
         text = (request.query or "").strip()
@@ -2406,9 +2406,7 @@ class KnowledgeService:
                 groups.append([i])
         # Videos are left out: judged by four still frames (rerankers take images, not video), a clip
         # ranked worse than search alone (MSR-VTT nDCG@10 65.85 -> 61.54). Until a reranker reads video.
-        shown = [n for n, group in enumerate(groups) if pool[group[0]].passage.modality != "video"]
-        if len(shown) < 2:
-            return None
+        candidates = [n for n, group in enumerate(groups) if pool[group[0]].passage.modality != "video"]
         encoding = config.kb_reranker_tokenizer
 
         def capped(text: str) -> str:
@@ -2422,13 +2420,21 @@ class KnowledgeService:
         # Alone, a clause every contract of a kind has ("the Recipient shall return or destroy ...") cannot be
         # told from the same clause in another one: on LegalBench-RAG's NDAs the reranker put other NDAs'
         # clauses over the asked one's (recall@5 26.3) while search alone had it first.
-        shown_text = [capped(_titled(pool[groups[n][0]], texts[groups[n][0]])) for n in shown]
-        has_picture = [
+        candidate_text = [capped(_titled(pool[groups[n][0]], texts[groups[n][0]])) for n in candidates]
+        candidate_picture = [
             config.kb_reranker_images
             and pool[groups[n][0]].passage.modality == "image"
             and bool(pool[groups[n][0]].passage.media_key)
-            for n in shown
+            for n in candidates
         ]
+        # A candidate with nothing to read (a recording, a picture without text when pictures are not sent)
+        # is not shown, like a video: scoring "" says nothing about it, and it keeps its search place.
+        keep = [m for m in range(len(candidates)) if candidate_picture[m] or candidate_text[m].strip()]
+        shown = [candidates[m] for m in keep]
+        shown_text = [candidate_text[m] for m in keep]
+        has_picture = [candidate_picture[m] for m in keep]
+        if len(shown) < 2:
+            return None
         costs = [
             count_tokens(text, encoding) + _CANDIDATE_TOKENS + (JUDGE_PICTURE_TOKENS if picture else 0)
             for text, picture in zip(shown_text, has_picture, strict=True)
@@ -2440,11 +2446,16 @@ class KnowledgeService:
         query_cost = count_tokens(text, encoding) + _CANDIDATE_TOKENS + (JUDGE_PICTURE_TOKENS if query_picture else 0)
         seen = list(range(fitting(costs, window - query_cost)))
         pictures = await self._pictures([pool[groups[shown[m]][0]] if has_picture[m] else None for m in seen])
+        # A picture the reranker cannot take leaves the hit its text; with none, it is not shown either.
+        sent = [(m, p) for m, p in zip(seen, pictures, strict=True) if p is not None or shown_text[m].strip()]
+        if len(sent) < 2:
+            return None
+        seen = [m for m, _ in sent]
         documents: list[str | dict[str, str]] = [
             shown_text[m]
             if picture is None
             else {"type": "image", "b64": base64.b64encode(picture).decode(), "text": shown_text[m]}
-            for m, picture in zip(seen, pictures, strict=True)
+            for m, picture in sent
         ]
         policy = reranker_retry_policy()
         try:
@@ -2458,7 +2469,7 @@ class KnowledgeService:
             # Named for what failed: the routes report any other upstream error as the embedder's outage.
             raise KnowledgeBankError(f"knowledge reranker unavailable: {exc}", 503) from exc
         score_of = {shown[m]: score for m, score in zip(seen, scores, strict=True)}
-        # The head is every candidate up to the last one shown, videos among them in their places.
+        # The head is every candidate up to the last one shown, those not shown among them in their places.
         head = list(range(max(score_of) + 1))
         fused_documents = [fusion_document(pool[g[0]]) for g in groups]
         order = reranked_order(head, score_of, fused_documents) + list(range(len(head), len(groups)))
