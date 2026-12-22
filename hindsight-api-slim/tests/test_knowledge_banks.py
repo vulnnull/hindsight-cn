@@ -1569,6 +1569,53 @@ async def test_media_is_embedded_with_its_name_and_tags_in_one_input():
     assert named[1]["type"] == "audio_url" and [p["type"] for p in bare] == ["audio_url"]
 
 
+async def test_tags_the_server_keeps_out_of_embeddings_still_filter(api_client, kb, fake_embedder, monkeypatch):
+    # An integration's own bookkeeping tags (an id, a version) say nothing about the picture: they are
+    # stored and filter like any tag, but the embedder sees only the tags that describe the content.
+    from hindsight_api.config import clear_config_cache
+
+    monkeypatch.setenv("HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS", r"sync:[0-9a-f]+|sync-version:.*")
+    clear_config_cache()
+    try:
+        fake_embedder.calls.clear()
+        tags = ["kit:sports", "sync:9f3a", "sync-version:7", "sync:not-an-id"]
+        r = await _upload(
+            api_client, kb, [("ball.png", _png((200, 90, 20)), "image/png")], [{"document_id": "ball", "tags": tags}]
+        )
+        assert r.is_success, r.text
+        (image,) = [i for call in fake_embedder.calls for i in call if i.modality == "image"]
+        # Matched against the whole tag: "sync:not-an-id" is not an id, so it stays.
+        assert image.tags == ("kit:sports", "sync:not-an-id") and image.title == "ball"
+        detail = (await api_client.get(f"{KB}/{kb}/documents/ball")).json()
+        assert sorted(detail["tags"]) == sorted(tags)
+        hits = await _search(api_client, kb, query="ball", tags=["sync:9f3a"])
+        assert [h["document_id"] for h in hits] == ["ball"]
+    finally:
+        monkeypatch.delenv("HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS")
+        clear_config_cache()
+
+    fake_embedder.calls.clear()
+    r = await _upload(
+        api_client, kb, [("cup.png", _png((20, 90, 200)), "image/png")], [{"document_id": "cup", "tags": ["sync:9f3a"]}]
+    )
+    assert r.is_success, r.text
+    (image,) = [i for call in fake_embedder.calls for i in call if i.modality == "image"]
+    assert image.tags == ("sync:9f3a",)  # unset: every tag, as before
+
+
+def test_an_invalid_embed_exclude_pattern_is_refused_at_startup(monkeypatch):
+    from hindsight_api.config import clear_config_cache, get_config
+
+    monkeypatch.setenv("HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS", "sync:(")
+    clear_config_cache()
+    try:
+        with pytest.raises(ValueError, match="HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS is not a valid regular expression"):
+            get_config()
+    finally:
+        monkeypatch.delenv("HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS")
+        clear_config_cache()
+
+
 async def test_remote_embedder_retries_a_dropped_connection():
     from aiohttp import web
 

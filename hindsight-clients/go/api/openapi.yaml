@@ -12715,6 +12715,7 @@ components:
           passage_url: passage_url
           start_ms: 5
         document_url: document_url
+        has_original: true
         source_document_id: source_document_id
         status: pending
       properties:
@@ -12769,6 +12770,13 @@ components:
           description: API path that streams the original file.
           title: Document Url
           type: string
+        has_original:
+          default: true
+          description: "Whether the original file is stored (``document_url`` serves\
+            \ it). False for a document whose ingest extension kept only its passages,\
+            \ and for one that failed for good."
+          title: Has Original
+          type: boolean
         source_document_id:
           nullable: true
           type: string
@@ -12808,6 +12816,7 @@ components:
           updated_at: 2000-01-23T04:56:07.000+00:00
           media_type: document
           document_url: document_url
+          has_original: true
           source_document_id: source_document_id
           status: pending
         - passage_count: 6
@@ -12823,6 +12832,7 @@ components:
           updated_at: 2000-01-23T04:56:07.000+00:00
           media_type: document
           document_url: document_url
+          has_original: true
           source_document_id: source_document_id
           status: pending
       properties:
@@ -12852,6 +12862,7 @@ components:
         updated_at: 2000-01-23T04:56:07.000+00:00
         media_type: document
         document_url: document_url
+        has_original: true
         source_document_id: source_document_id
         status: pending
       properties:
@@ -12906,6 +12917,13 @@ components:
           description: API path that streams the original file.
           title: Document Url
           type: string
+        has_original:
+          default: true
+          description: "Whether the original file is stored (``document_url`` serves\
+            \ it). False for a document whose ingest extension kept only its passages,\
+            \ and for one that failed for good."
+          title: Has Original
+          type: boolean
         source_document_id:
           nullable: true
           type: string

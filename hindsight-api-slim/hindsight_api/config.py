@@ -1073,6 +1073,10 @@ ENV_KB_STORE_EXTENSION = "HINDSIGHT_API_KB_STORE_EXTENSION"
 # "settings": {...}}}}), and the one an ingest uses unless its item names another. Server-wide only.
 ENV_KB_INGEST_STRATEGIES = "HINDSIGHT_API_KB_INGEST_STRATEGIES"
 ENV_KB_INGEST_DEFAULT_STRATEGY = "HINDSIGHT_API_KB_INGEST_DEFAULT_STRATEGY"
+# Knowledge-bank tags kept out of a passage's embedding input: a regular expression a whole tag must
+# match. Such a tag is stored and filters as any other; only the embedder does not see it. For tags an
+# integration adds for its own bookkeeping (ids, versions), which say nothing about the content.
+ENV_KB_EMBED_EXCLUDE_TAGS = "HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS"
 ENV_ENABLE_FILE_UPLOAD_API = "HINDSIGHT_API_ENABLE_FILE_UPLOAD_API"
 ENV_FILE_DELETE_AFTER_RETAIN = "HINDSIGHT_API_FILE_DELETE_AFTER_RETAIN"
 ENV_STORE_DOCUMENT_TEXT = "HINDSIGHT_API_STORE_DOCUMENT_TEXT"
@@ -1694,6 +1698,17 @@ def _parse_reflect_kb_search_budget(raw: str | None) -> str:
     if budget not in ("low", "mid", "high"):
         raise ValueError(f"{ENV_REFLECT_KB_SEARCH_BUDGET}: expected low, mid or high, got {raw!r}")
     return budget
+
+
+def _parse_embed_exclude_tags(raw: str | None) -> str | None:
+    """HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS: a regular expression; refused at startup if it does not compile."""
+    if not raw:
+        return None
+    try:
+        re.compile(raw)
+    except re.error as exc:
+        raise ValueError(f"{ENV_KB_EMBED_EXCLUDE_TAGS} is not a valid regular expression: {exc}") from exc
+    return raw
 
 
 def _parse_ingest_strategies(raw: str | None) -> dict | None:
@@ -4700,6 +4715,7 @@ class HindsightConfig:
     kb_store_extension: str | None = None
     kb_ingest_strategies: dict | None = None
     kb_ingest_default_strategy: str | None = None
+    kb_embed_exclude_tags: str | None = None
     # Per bank: the knowledge banks a memory bank's reflect reads, as the authority
     knowledge_banks: list[str] | None = None
     # How reflect searches those knowledge banks (see DEFAULT_REFLECT_KB_SEARCH_*). Media types and
@@ -6318,6 +6334,7 @@ class HindsightConfig:
             kb_store_extension=os.getenv(ENV_KB_STORE_EXTENSION) or None,
             kb_ingest_strategies=_parse_ingest_strategies(os.getenv(ENV_KB_INGEST_STRATEGIES)),
             kb_ingest_default_strategy=os.getenv(ENV_KB_INGEST_DEFAULT_STRATEGY) or None,
+            kb_embed_exclude_tags=_parse_embed_exclude_tags(os.getenv(ENV_KB_EMBED_EXCLUDE_TAGS)),
             knowledge_banks=None,  # per bank only (bank config); no server-wide default
             reflect_kb_search_media_types=sorted(
                 _parse_kb_media_types(os.getenv(ENV_REFLECT_KB_SEARCH_MEDIA_TYPES), ENV_REFLECT_KB_SEARCH_MEDIA_TYPES)

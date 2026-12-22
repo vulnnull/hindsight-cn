@@ -2772,6 +2772,7 @@ A file over a limit fails with the limit's name in its error, and its stored cop
 | `HINDSIGHT_API_KB_INGEST_MEMORY_BUDGET_MB` | Memory one ingest batch may hold before it commits what it has. `0` turns it off. | `128` |
 | `HINDSIGHT_API_KB_INGEST_STRATEGIES` | Named ingest strategies, as JSON: `{name: {file_type: {"extension": "module:Class", "settings": {...}}}}`, the extension that pre-processes each file type. | - |
 | `HINDSIGHT_API_KB_INGEST_DEFAULT_STRATEGY` | The strategy an ingest uses unless its item names another. | - |
+| `HINDSIGHT_API_KB_EMBED_EXCLUDE_TAGS` | A regular expression; a tag it matches whole is left out of the embedding input of an image, audio or video passage, which otherwise carries the document's tags next to the media. The tag is still stored and filters as any other. For tags an integration adds for its own bookkeeping, such as ids or versions. | - |
 | `HINDSIGHT_API_KB_STORE_EXTENSION` | Where documents and passages live: `module.path:ClassName` of a `KnowledgeStore`. Unset uses PostgreSQL. | - |
 
 ### MCP Server

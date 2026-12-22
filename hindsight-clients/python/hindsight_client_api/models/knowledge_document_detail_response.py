@@ -18,7 +18,7 @@ import re  # noqa: F401
 import json
 
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from hindsight_client_api.models.knowledge_passage_response import KnowledgePassageResponse
 from typing import Optional, Set
@@ -40,9 +40,10 @@ class KnowledgeDocumentDetailResponse(BaseModel):
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
     document_url: StrictStr = Field(description="API path that streams the original file.")
+    has_original: Optional[StrictBool] = Field(default=True, description="Whether the original file is stored (``document_url`` serves it). False for a document whose ingest extension kept only its passages, and for one that failed for good.")
     source_document_id: Optional[StrictStr] = None
     passages: List[KnowledgePassageResponse]
-    __properties: ClassVar[List[str]] = ["document_id", "filename", "content_type", "media_type", "size_bytes", "status", "error", "passage_count", "tags", "created_at", "updated_at", "document_url", "source_document_id", "passages"]
+    __properties: ClassVar[List[str]] = ["document_id", "filename", "content_type", "media_type", "size_bytes", "status", "error", "passage_count", "tags", "created_at", "updated_at", "document_url", "has_original", "source_document_id", "passages"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -139,6 +140,7 @@ class KnowledgeDocumentDetailResponse(BaseModel):
             "created_at": obj.get("created_at"),
             "updated_at": obj.get("updated_at"),
             "document_url": obj.get("document_url"),
+            "has_original": obj.get("has_original") if obj.get("has_original") is not None else True,
             "source_document_id": obj.get("source_document_id"),
             "passages": [KnowledgePassageResponse.from_dict(_item) for _item in obj["passages"]] if obj.get("passages") is not None else None
         })

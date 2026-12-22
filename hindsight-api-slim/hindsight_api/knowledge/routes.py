@@ -171,6 +171,11 @@ class KnowledgeDocumentResponse(BaseModel):
     created_at: datetime | None
     updated_at: datetime | None
     document_url: str = Field(description="API path that streams the original file.")
+    has_original: bool = Field(
+        default=True,
+        description="Whether the original file is stored (``document_url`` serves it). False for a document "
+        "whose ingest extension kept only its passages, and for one that failed for good.",
+    )
     source_document_id: str | None = Field(
         default=None, description="The document a pre-processing strategy split this one out of."
     )
@@ -401,6 +406,7 @@ def document_response(bank_id: str, d: KnowledgeDocument) -> KnowledgeDocumentRe
         created_at=d.created_at,
         updated_at=d.updated_at,
         document_url=f"{_doc_url(bank_id, d.document_id)}/file",
+        has_original=d.storage_key is not None,
         source_document_id=d.source_document_id,
     )
 

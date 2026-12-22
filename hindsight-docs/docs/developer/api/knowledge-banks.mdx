@@ -299,7 +299,7 @@ Lists the tags on a bank's documents, with how many documents carry each. `q` is
 |---|---|
 | `GET /{bank_id}/documents` | List documents. Filters: `q` (part of the id or filename), `status`, `media_type`, `tags`. Paging: `limit` (default 50, up to 500), `offset`. |
 | `GET /{bank_id}/documents/{document_id}` | A document with all its passages. |
-| `GET /{bank_id}/documents/{document_id}/file` | Download the original file. A document that failed for good no longer has it: `404`. |
+| `GET /{bank_id}/documents/{document_id}/file` | Download the original file. `404` when it isn't stored (`has_original` is false): the document failed for good, or its ingestion strategy keeps only the passages. |
 | `GET /{bank_id}/documents/{document_id}/passages/{index}/media` | Stream a passage's page image, image, or audio or video window. |
 | `DELETE /{bank_id}/documents/{document_id}` | Delete a document, its passages, its file, and the documents split out of it. |
 
@@ -319,6 +319,7 @@ A document looks like this:
   "created_at": "2026-11-16T09:14:20Z",
   "updated_at": "2026-11-16T09:15:02Z",
   "document_url": "/v1/default/knowledge-banks/product-manuals/documents/x200-manual/file",
+  "has_original": true,
   "source_document_id": null
 }
 ```
