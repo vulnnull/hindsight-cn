@@ -9,6 +9,7 @@ at retain time and stored as entities.
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, create_model
+from pydantic.fields import FieldInfo
 
 
 class LabelValue(BaseModel):
@@ -176,7 +177,7 @@ def _build_map_fields_model(fields: dict[str, MapField], model_name: str) -> typ
 
     if not model_fields:
         return None
-    return create_model(model_name, **model_fields)
+    return _create_keyed_model(model_name, model_fields)
 
 
 def _build_map_entity_model(group: LabelGroup) -> type[BaseModel] | None:
@@ -255,7 +256,31 @@ def build_labels_model(labels_cfg: EntityLabelsConfig) -> type[BaseModel] | None
     if not fields:
         return None
 
-    return create_model("Labels", **fields)
+    return _create_keyed_model("Labels", fields)
+
+
+def _create_keyed_model(model_name: str, fields_by_key: dict[str, tuple[Any, FieldInfo]]) -> type[BaseModel]:
+    """Build a model whose JSON keys are the user's label keys, whatever they are.
+
+    Pydantic refuses some attribute names (a leading underscore, ``model_config``,
+    ``model_dump``…), and label keys are user input, so each field gets a neutral
+    Python name and carries the label key as its alias. The JSON schema the LLM sees
+    and the keys it answers with stay the label keys (#7779).
+    """
+    model_fields: dict[str, Any] = {}
+    for index, (key, (annotation, field_info)) in enumerate(fields_by_key.items()):
+        # Rebuilt rather than given the alias in place: setting ``alias`` on an existing
+        # FieldInfo, or through ``FieldInfo.merge_field_infos``, is not picked up by
+        # ``create_model``. Only what the label builders set is carried over; a builder
+        # that starts passing another ``Field`` argument must add it here too.
+        keyed = Field(
+            default=field_info.default,
+            default_factory=field_info.default_factory,
+            description=field_info.description,
+            alias=key,
+        )
+        model_fields[f"field_{index}"] = (annotation, keyed)
+    return create_model(model_name, **model_fields)
 
 
 def _is_map_label_entity(text_lower: str, prefix: str, fields: dict[str, MapField]) -> bool:
