@@ -10,6 +10,14 @@ For the source code, see [`hindsight-integrations/hermes`](https://github.com/ve
 
 ← [Back to main changelog](../index.md)
 
+## [2.1.2](https://github.com/vectorize-io/hindsight/tree/integrations/hermes/v2.1.2)
+
+[Commits in this release →](https://github.com/vectorize-io/hindsight/commits/integrations/hermes/v2.1.2)
+
+**Bug Fixes**
+
+- Fix Hermes sessions connecting to the embedded daemon and keep tool results isolated within their originating chat.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/524565a68" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>524565a68</a>
+
 ## [2.1.1](https://github.com/vectorize-io/hindsight/tree/integrations/hermes/v2.1.1)
 
 [Commits in this release →](https://github.com/vectorize-io/hindsight/commits/integrations/hermes/v2.1.1)
