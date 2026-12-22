@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 450" width="1000" height="450" font-family="Inter, system-ui, -apple-system, Segoe UI, sans-serif">
+<defs>
+ <marker id="g" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M1,1 L8,5 L1,9" fill="none" stroke="#a1a1aa" stroke-width="1.6"/></marker>
+ <marker id="b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M1,1 L8,5 L1,9" fill="none" stroke="#0074d9" stroke-width="1.6"/></marker>
+ <marker id="a" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M1,1 L8,5 L1,9" fill="none" stroke="#ea8a1f" stroke-width="1.6"/></marker>
+</defs>
+<rect width="1000" height="450" fill="#ffffff"/>
+<!-- left lobe: the agent, on the task (counter-clockwise) -->
+<path d="M500,220 C430,120 330,95 250,95 C140,95 75,160 75,220 C75,280 140,345 250,345 C330,345 430,320 500,220" fill="none" stroke="#a1a1aa" stroke-width="2"/>
+<path d="M180,100.5 L172,102" fill="none" stroke="#a1a1aa" stroke-width="2" marker-end="url(#g)"/>
+<path d="M300,342 L310,340" fill="none" stroke="#a1a1aa" stroke-width="2" marker-end="url(#g)"/>
+<!-- right lobe: Hindsight, on the memory (clockwise) -->
+<path d="M500,220 C570,120 670,95 750,95 C860,95 925,160 925,220" fill="none" stroke="#0074d9" stroke-width="2"/>
+<path d="M925,220 C925,280 860,345 750,345 C670,345 570,320 500,220" fill="none" stroke="#ea8a1f" stroke-width="2.6"/>
+<path d="M820,100.5 L828,102" fill="none" stroke="#0074d9" stroke-width="2" marker-end="url(#b)"/>
+<path d="M700,342 L690,340" fill="none" stroke="#ea8a1f" stroke-width="2.6" marker-end="url(#a)"/>
+<!-- crossing -->
+<circle cx="500" cy="220" r="5" fill="#0074d9"/>
+<text x="500" y="56" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, Menlo, monospace" font-size="12" fill="#71717a">every step →</text>
+<text x="500" y="74" text-anchor="middle" font-size="12" fill="#a1a1aa">request, edit, command, result</text>
+<text x="500" y="378" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, Menlo, monospace" font-size="12" fill="#ea8a1f">← a thought, when it matters</text>
+<text x="500" y="396" text-anchor="middle" font-size="12" fill="#a1a1aa">with the sentence it comes from</text>
+<!-- left content -->
+<text x="250" y="196" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, Menlo, monospace" font-weight="600" font-size="11" letter-spacing="1" fill="#71717a">YOUR AGENT</text>
+<text x="250" y="222" text-anchor="middle" font-weight="600" font-size="15" fill="#18181b">Works on the task</text>
+<text x="250" y="244" text-anchor="middle" font-size="12.5" fill="#71717a">read · plan · edit · run · answer</text>
+<text x="250" y="264" text-anchor="middle" font-size="12" fill="#a1a1aa">Claude Code, Codex, any agent</text>
+<!-- right content -->
+<text x="750" y="196" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, Menlo, monospace" font-weight="600" font-size="11" letter-spacing="1" fill="#0074d9">HINDSIGHT</text>
+<text x="750" y="222" text-anchor="middle" font-weight="600" font-size="15" fill="#18181b">Reasons in the background</text>
+<text x="750" y="244" text-anchor="middle" font-size="12.5" fill="#71717a">watch · recall · decide · speak</text>
+<text x="750" y="264" text-anchor="middle" font-size="12" fill="#a1a1aa">quiet unless it matters now</text>
+<!-- footer -->
+<text x="500" y="430" text-anchor="middle" font-size="12" fill="#a1a1aa">Grey: the agent at work. Blue: Hindsight reasoning about it. Orange: a thought delivered. Neither waits for the other.</text>
+</svg>
