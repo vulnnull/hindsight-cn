@@ -1,0 +1,250 @@
+---
+title: "Introducing Thoughts: proactive memory for AI agents"
+description: "Hindsight now follows your agent's work as it happens and brings it what it needs to remember, at the moment it becomes useful. Nobody has to ask. In Claude Code sessions of five tasks, it took first-try solves on later tasks from 15% to 80% and cut Claude's cost per task from $1.40 to $0.60. On Hermes, it solved 49 of 61 tasks on the first try, against 27 for recall on every turn."
+authors: [nicoloboschi]
+date: 2026-12-22T16:00:00Z
+slug: "2026/12/22/thoughts"
+hide_table_of_contents: true
+tags: [agent-memory, hindsight, coding-agents]
+---
+
+import ThemedImage from '@theme/ThemedImage';
+import useBaseUrl from '@docusaurus/useBaseUrl';
+
+For the past year, we've been obsessed with figuring out what agents should remember: what to learn from an experience, how to consolidate knowledge over time, how to retrieve the right memories. We've spent considerably less time thinking about when they should remember it.
+
+I think we've been underestimating how important that second problem is.
+
+Back when I still wrote code by hand (the good old days of 2024), I never stopped every few minutes to search my brain for relevant memories. I'd open a file, see a function, and suddenly remember why we implemented it that way six months earlier. Sometimes I'd remember something halfway through writing a solution, and throw the whole thing away.
+
+**What I'm doing determines what I remember.**
+
+We wanted our agents to work the same way.
+
+[Yesterday we introduced Sessions](/blog/2026/12/21/sessions-api), which lets Hindsight follow everything your agent does. Today we're introducing **Thoughts**, which lets Hindsight act on it.
+
+Hindsight follows your agent's work in the background, reasons about what it might be missing, and brings relevant knowledge into its context exactly when it becomes useful. Your agent doesn't need to know what to search for. It doesn't even need to know there's something to remember.
+
+<ThemedImage
+  alt="Animation of a Claude Code session. The user asks to fix orders that get charged and cancelled on the same day. The agent reads the code and starts replacing the status check with its own guess, on_hold to paid or cancelled. Hindsight, following every step, recalls that the team decided the order lifecycle in an earlier session and sends thought number 1: on_hold goes back to pending or cancelled, never straight to paid. The agent replies that thanks to the thought it replaced its guess with the decided map, and the tests pass."
+  sources={{ light: useBaseUrl("/img/blog/thoughts-hero.svg"), dark: useBaseUrl("/img/blog/thoughts-hero-dark.svg") }}
+/>
+
+When we gave Claude Code five consecutive tasks, its first-try success rate on subsequent tasks jumped from 15% to 80% with Thoughts. Claude's cost per task fell by 57%.
+
+<div
+  style={{
+    position: "relative",
+    paddingBottom: "56.25%",
+    height: 0,
+    margin: "1rem 0 2rem",
+    borderRadius: "8px",
+    overflow: "hidden",
+  }}
+>
+  <iframe
+    style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%" }}
+    src="https://www.youtube.com/embed/vZr5-7_AAGc"
+    title="Introducing Thoughts: proactive memory for AI agents"
+    frameBorder="0"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowFullScreen
+  ></iframe>
+</div>
+
+<!-- truncate -->
+
+## The prompt is the worst description of what the agent needs
+
+Until today, Hindsight reached the agent in one of two ways, and most agent memory works the same.
+
+- **The agent asks.** Give it a memory tool and tell it to check memory before it decides anything. It mostly won't. A decision made two weeks ago in another session is not on its mind, so it never searches for it. It reads the code, makes a reasonable guess and ships it.
+- **Memory is injected up front.** Before the agent starts, recall what memory knows about the user's message and put it in context. Our plugin has always done this.
+
+The second one works surprisingly well for short tasks. In fact, it's what we've been recommending for months. But it has a fundamental limitation: the user's message is often the worst possible description of what the agent will actually need to know.
+
+When I ask Claude Code to investigate a bug, neither of us knows which files it will open, which dependencies it will run into, which architectural decisions will matter or which approach it will take. How could I possibly retrieve all the relevant memories before it starts?
+
+So Thoughts goes beyond the original request. It checks the request too, and then it follows the work: the file the agent just opened, the edit it is about to make, the test that just failed.
+
+<ThemedImage
+  alt="The same session of three tasks, 30 steps, drawn three ways. When the agent asks: nothing reaches the work until a test fails and the agent thinks to search, once in each task. When memory is injected up front: memory arrives with each user request, and the work in between gets none. With Thoughts: Hindsight checks as the work goes; most checks send nothing, and thoughts arrive right after each request and in the middle of each task."
+  sources={{ light: useBaseUrl("/img/blog/thoughts-evolution.svg"), dark: useBaseUrl("/img/blog/thoughts-evolution-dark.svg") }}
+/>
+
+## Things I want my agent to remember
+
+The benchmark below is about bug fixes, but the problem is everywhere an agent works for more than a few steps. Three scenarios, to show the idea (they are illustrations, not traces):
+
+You're migrating a database. Halfway through, your agent starts dropping a column.
+
+> 💭 We decided to keep this column until all enterprise customers have migrated to the new API. Two customers are still running the previous version.
+
+You're investigating a production incident. Your agent starts looking at connection pool exhaustion.
+
+> 💭 We investigated the same symptoms three months ago. The root cause was DNS resolution inside the Kubernetes cluster. Increasing the connection pool made it worse.
+
+Your personal agent is booking a flight. It finds a cheaper option departing at 6 AM.
+
+> 💭 Nicolò previously said he'd rather pay more than take an early morning flight when traveling with his children.
+
+None of these requests mentions the thing that matters. Nobody asks to migrate the schema "and remember the enterprise customers". The memory comes back because of what the agent is about to do.
+
+Here is a real one, from our benchmark runs. The task: orders are being charged and cancelled on the same day, and some are stuck in their status. Claude Code had already written a fix with its own guess of which status can move to which. Then a thought arrived with the rule the team had decided in an earlier session, and the agent answered it:
+
+> **Thanks to Hindsight thought #1**, I replaced my initial guess (`on_hold -> {paid, cancelled}`) with the originally-decided map (`on_hold -> {pending, cancelled}`, requiring the charge to settle via `pending` before re-paying).
+
+### When the agent says no
+
+A memory that speaks up has to be checked, because memories go stale. Every thought carries its source, quoted word for word, and the agent answers every thought it gets: it **used** it, **already had it**, it was **all clear** (right, but nothing to change), or it is **outdated**.
+
+This one is real too. We run a background agent on our own machines that frees disk space every few hours, following a rules file. A thought reminded it of a rule from a few days earlier: delete `node_modules`, `.venv` and Rust `target` folders in projects untouched for 14 days. The agent checked the rules file before acting:
+
+> Hindsight thought — delete `node_modules`, `.venv` and `target` in folders untouched for 14+ days; **outdated**: JOB.md says never delete those, so I did not act on it.
+
+The rule had changed since. The agent didn't trust the memory over the source, and Hindsight stores that verdict on the thought.
+
+This matters even more for a team's memory than for one person's. A decision someone made three months ago might have been perfectly reasonable at the time and completely wrong today. We want agents to benefit from that history and still be able to challenge it. Hindsight already learns from the answer. Within the session, a thought the agent called outdated is never sent again, not even reworded. And the agent's answer, with its reason, is saved with the rest of the session. When Hindsight consolidates the session, the correction is new evidence against the old rule, and the newer one wins: the observation that held the old rule is rewritten. Once the correction is consolidated, other agents sharing that memory can benefit from it too.
+
+## The hardest part was deciding when to shut up
+
+Once you can see everything an agent is doing and everything it has learned, finding something *related* to its work is relatively easy. Finding something that will actually *change what it's about to do* is considerably harder.
+
+Every unnecessary thought takes up context, distracts the agent and costs money. Send too many and you've built one more source of the [context rot](/blog/2026/07/22/context-window-is-not-memory) that memory is supposed to prevent.
+
+So Thoughts is an independent reasoning loop that runs next to your agent. It evaluates the agent's work as it happens, searches everything Hindsight has learned, decides whether anything is worth interrupting for, and collects the agent's answer on every interruption. Your agent's plugin already sends every step to the session: your request, what the agent says, every tool call with its arguments, which files changed. Neither side waits for the other.
+
+<ThemedImage
+  alt="Two loops joined like a figure eight. Grey, on the left: your agent works on the task, reading, planning, editing, running, answering. Blue, on the right: Hindsight reasons in the background, watching, recalling, deciding. Every step of the agent flows to Hindsight; orange, along the bottom, a thought flows back when it matters, with the sentence it comes from. Neither waits for the other."
+  sources={{ light: useBaseUrl("/img/blog/thoughts-loop.svg"), dark: useBaseUrl("/img/blog/thoughts-loop-dark.svg") }}
+/>
+
+1. **Watch.** It picks the moments worth a check: a new request (is there a recorded decision it must respect, that it doesn't say itself?) and each batch of work (the agent said something, ran 5 actions, or a tool failed). It doesn't check every step; it waits for the session to settle, so one check covers a burst of work.
+2. **Recall.** It runs one check in the background: one [reflect](/developer/reflect) call that is allowed to say nothing. It turns the moment into a search, searches memory, and keeps only the memories that bear on it. A check makes at most three LLM calls, and the agent never waits for it.
+3. **Decide.** This is where most of the work went. More than half of all checks send nothing. Even a correct note is held back if it isn't new: the same note twice, a reworded one, one the agent already set aside, or one that only says all is well. The yes-or-no calls run on small, fast models, including [our own decision model](/blog/2026/11/03/hindsight-models), so a check costs little and comes back in seconds.
+4. **Speak.** The note goes out with the agent's next step, with the document it came from and the sentence it quotes, so the agent can check it instead of trusting it.
+5. **Hear back.** The agent's verdict on each thought is stored with it.
+
+Each session stands alone: only memory carries over, not one session's thoughts. The details are in [Thoughts: memory that speaks up](/developer/sessions#thoughts-memory-that-speaks-up).
+
+### How selective it is
+
+We've had Thoughts on in our own coding agents for a week: 824 real sessions, December 16 to 22, with 106,953 messages from the agents. Hindsight checked 11,770 moments and sent 5,150 thoughts, about one every 21 messages. More than half of the checks sent nothing: a quarter found nothing worth saying, and a third wrote a note that was held back as a repeat of something already sent, reworded, or already set aside by the agent.
+
+<ThemedImage
+  alt="Thoughts in our own coding agents, December 16 to 22: 824 sessions and 106,953 messages. One thought every 21 messages, and one check every 9. From the step to the thought: a median of 10 seconds, 22 at the 90th percentile, then the thought rides in with the agent's next step. What 11,770 checks did: 44% sent a thought, 32% were held back as a repeat, 25% had nothing to say. How the agent answered the thoughts: used it 8%, already knew 31%, all clear 54%, outdated 7%."
+  sources={{ light: useBaseUrl("/img/blog/thoughts-week.svg"), dark: useBaseUrl("/img/blog/thoughts-week-dark.svg") }}
+/>
+
+Of the thoughts the agent answered, 8% changed what it did, 31% it already knew, 54% were right but changed nothing, and 7% it rejected as outdated. Honestly, I'd like that 8% to be much higher. We're still sending too many thoughts that are technically correct but don't change anything. The good news is that every thought comes with feedback from the agent itself, giving us a growing dataset to improve those decisions.
+
+Every session's page in the control plane shows this funnel, on its **Thoughts** tab. Here is one of ours, a few days of work on Hindsight itself in Claude Code: 1,150 messages, and 28 thoughts.
+
+<img alt="A Claude Code session open in the Hindsight control plane. At the top, the session over time: its turns from December 18 to 21, with the thoughts it received marked as dots, green for used, blue for already known, orange for outdated, grey for all clear. Below, on the Thoughts tab, how Hindsight followed the session: 201 moments seen, 191 checked against memory, 175 thoughts written, 28 sent to the agent and 147 held back as already said; the agent used 4, already had 7, found 14 all clear and called 3 outdated. Under the cards, the same flow as a chart, from 1,150 messages received down to the agent's answers." src={useBaseUrl("/img/blog/thoughts-flow.png")} />
+
+## See every thought
+
+The control plane's **Sessions** view shows every thought a session received. Open one and you see the whole check: what the agent was doing, what Hindsight remembered, the words the thought quotes and where they come from, every step with its timing, and what the agent did with it. The full trace behind it lists every model call with its tokens, so you can see exactly what a thought cost.
+
+Here is a real one from our own work on Hindsight. The agent was closing an issue in the Hermes plugin; the thought reminded it that a change from the day before had given Hermes a second way to save turns, so its fix had to cover both. The agent used it.
+
+<img alt="A thought opened in the Hindsight control plane, marked used by the agent. What Hindsight told the agent: since live sessions are on by default (#7613), Hermes turns are saved through the session instead of the old per-turn save, so any fix to what gets saved now has to cover both ways. The agent's answer: it made the fix cover the live-session path too. Why it spoke up: what the agent was doing, the three memories Hindsight remembered, and the commit the thought quotes. How it got there: Hindsight saw the moment, waited 1.1 seconds for the session to settle, checked memory in 3.7 seconds (built a search, searched, kept 3 of 8 memories, decided to speak up), and sent the thought 7 seconds after the moment." src={useBaseUrl("/img/blog/thoughts-dialog.png")} />
+
+## The numbers
+
+We measured on [sdebench](https://github.com/hindsightai/agent-memory-benchmark): 61 bug fixes on the boltons repo. Each task hides a rule that was decided in an earlier session or commit, and the code alone doesn't show it. A hidden test checks the fix; when it fails, the agent gets the failure and another try. We count the tasks solved on the first try. Every run, with every task's trajectory, is public on [agentmemorybenchmark.ai](https://agentmemorybenchmark.ai).
+
+### Five tasks per session: 49 against 18
+
+Real sessions rarely hold one task. You fix a bug, then ask for the next thing, and the next. So we chained the 61 tasks five at a time into Claude Code sessions (Claude Sonnet 5). Each task starts from a fresh copy of its repo and is graded on its own hidden test, but the session goes on.
+
+<ThemedImage
+  alt="Claude Code with Sonnet 5, 61 bug fixes chained five per session, 3 runs each. Solved on the first try: on the first task of a session, no memory 8%, classic memory 89% and Thoughts 83%; on every later task, no memory 5%, classic memory 15% and Thoughts 80%. Below, four comparisons of no memory, classic and Thoughts: first-try solves of 61, 3.7, 18 and 49.3; extra tries after a failed test, 76, 55.3 and 11.7; Claude cost per task, $1.71, $1.40 and $0.60; time per task, 149, 89 and 65 seconds."
+  sources={{ light: useBaseUrl("/img/blog/thoughts-five.svg"), dark: useBaseUrl("/img/blog/thoughts-five-dark.svg") }}
+/>
+
+Without memory, Claude Code solves almost nothing on the first try, at any place in the session: these tasks hide rules the code doesn't show. Classic memory runs one reflect on the session's first message. On the first task it does as well as Thoughts. From the second task on it collapses: it ran once, for a request that is no longer the one being worked on. Thoughts follows the work, so it holds at about 80% whatever the task's place.
+
+Take the second task of one session, a feature-flag bug. With classic memory, the agent fixed it from the code, the hidden test failed, and only then did it ask memory, which had held the missing rule all along.
+
+### But why not retrieve memory on every message?
+
+You could argue that we're being unfair to the classic plugin. It recalls once per session; why not retrieve memory every time the user sends a message?
+
+That's exactly how our [Hermes](/sdks/integrations/hermes) integration already works. So we tested that too: the same 61 tasks, one per session, on Hermes with GPT-5.6 Luna, a different agent and a different model. As it ships, the Hermes plugin runs a recall on every turn. (Recall, not reflect: it puts the memories it finds in context, without the reasoning step.)
+
+<ThemedImage
+  alt="Hermes with GPT-5.6 Luna, one task per session, 3 runs each. Solved on the first try, of 61: no memory 6, recall on every message 27.3, Thoughts 49.3. Extra tries after a failed test: 78.7, 38 and 11.7. Time per task: 93, 87 and 73 seconds."
+  sources={{ light: useBaseUrl("/img/blog/thoughts-hermes.svg"), dark: useBaseUrl("/img/blog/thoughts-hermes-dark.svg") }}
+/>
+
+Retrieving on every message helps: 27 first-try solves against 6 without memory. But each recall still searches with the user's message, and within a turn the agent does many things that message never mentions. Thoughts searches with what the agent is doing, and solved 49. It was ahead on 24 tasks by two runs or more, and recall on none.
+
+### One task per session: a tie
+
+With one task per Claude Code session, the easiest case for classic memory, the two come out level: 47.7 first-try solves for Thoughts, 49.7 for classic, within run-to-run spread. Without memory, Claude Code solves 4. When the whole job fits in the first message, recalling once for that message is enough. As soon as it doesn't, it isn't.
+
+## Is it more expensive?
+
+Running a second reasoning loop obviously costs money. What surprised us was how much money it could save on the main agent.
+
+Thoughts runs on Hindsight's own models, not your agent's: small ones, here Gemma 4 26B and our decision model. More than half of the checks send nothing, and a check never makes more than three LLM calls. In the one-task runs, where we recorded both bills, a task cost $0.45 in total with Thoughts against $0.42 with classic memory (Claude plus Hindsight): a few cents more.
+
+In five-task sessions, Claude's cost per task fell from $1.40 to $0.60, 57% less. An agent that knows the rule stops paying the main model to guess, fail and retry. That figure is Claude's alone: these runs didn't record Hindsight's bill per task.
+
+## What happens when your agents share memory?
+
+If Chris spends three hours debugging a production issue today, I want my agent to benefit from that experience tomorrow, even if neither of us ever talks about it. And I want that knowledge to surface while my agent is investigating the same problem, without me having to know that Chris already solved it.
+
+That's what a shared bank gives you. Every agent on the team writes its sessions into the same memory, and consolidation turns them into what the team knows: what was tried, what worked, what was decided and why. [Knowledge banks](/blog/2026/11/24/knowledge-banks) add the documents the team already has. With Thoughts, it reaches the agent while the work is happening. Nobody has to know there is something to look up, or who to ask.
+
+Shared memory also needs rules. A check is a reflect call, so the bank's directives apply to it. It runs through your deployment's validators as an operation of its own, so you can gate or meter thoughts apart from everything else. And every thought, with its source and the agent's verdict, is on the session's page for anyone to review. One limit to know: a check searches the whole bank, so API keys scoped to tags can't use sessions.
+
+[Sessions](/blog/2026/12/21/sessions-api) gave Hindsight the agent's work as it happens. Memory, consolidation and knowledge banks hold what agents and people have learned. [Decision models](/blog/2026/11/03/hindsight-models) make it cheap to judge, as the work goes on, whether any of it matters.
+
+## Where agents are going
+
+We're quickly moving towards a world where I give an agent a goal in the morning and check back on it in the evening.
+
+I have no idea what that agent is going to encounter over the next eight hours. I certainly can't anticipate everything it'll need to remember. And the more autonomy I give it, the less opportunity I have to correct it when it's missing something.
+
+In [the bitter lesson post](/blog/2026/12/07/bitter-lesson-of-the-bitter-lesson) we split agents into interactive, deep work and background agents. An interactive agent states its need: the user asks, the agent searches. Deep work and background agents run for hours on goals that are not about memory, and nobody states the need. The five-task sessions above are a small version of that, and classic memory already falls from 89% to 15% on them.
+
+That's why I think proactive memory will become a fundamental part of every long-running agent.
+
+We've spent the first year of Hindsight teaching agents how to learn from experience. Now we're teaching them when to remember.
+
+## Try it
+
+Thoughts is opt-in. For coding, it runs on Claude Code and Codex with [coding agents 0.10.1](/sdks/integrations/coding-agents) and a Hindsight 1.4 server. Add one line to `~/.hindsight/coding-agent.json`:
+
+```json
+{ "autoInject": "thoughts" }
+```
+
+Then work as usual. Thoughts show up in the agent's context as "Hindsight thought #N", the agent says in its reply what it did with each one, and the control plane's **Sessions** view shows every thought, its source and its verdict.
+
+### In Hermes
+
+Thoughts also works in [Hermes](/sdks/integrations/hermes), from Hindsight's Hermes plugin 2.1.0. It isn't only for coding: Hermes is a general agent, and Thoughts follows whatever it is working on. The plugin already saves Hermes' conversations through sessions, and Hermes gives it the two places a thought needs:
+
+- **When a turn starts**, the plugin sends your message to the session right away, so the first check runs while the agent is still reading it.
+- **When a tool returns**, the plugin sends the call and its result to the session, and any thought that is ready rides back on that tool result. The agent sees it mid-turn, at its next step, and never waits for a check.
+
+Turn it on with `HINDSIGHT_THOUGHTS=true` (or `thoughts: true` in the plugin's config). The Hermes numbers above ran this way.
+
+Any other agent can do the same through the [Sessions API](/developer/api/sessions): send each step as it happens, with `thoughts` on for the session, and pass the thoughts that come back to the agent.
+
+## How we measured
+
+- Agents: Claude Code with Claude Sonnet 5; Hermes with GPT-5.6 Luna (Hindsight's Hermes plugin 2.1.1, with saving turns into memory off, so a trial never adds to the bank it is graded on).
+- Five tasks per session: the 61 tasks in a fixed shuffle, 11 sessions of 5 and one of 6, continued with `claude --continue`. Each task gets a fresh copy of its repo and its own memory bank; from the second task on, the prompt says a new task starts.
+- Hindsight server: main at the 1.4 release candidate, `retain_chunking` set to `scan`. Memory model gemma-4-26b-a4b and decision model hs-decide-1-flash, on our own GPUs.
+- Thoughts: the coding-agents plugin with `autoInject: "thoughts"`. Classic memory: the published coding-agents 0.8.8, the plugin's default, one reflect on the session's first message.
+- Three runs per setup, except no memory on Claude Code with one task per session (one run): its gap to the others is far larger than any run-to-run difference.
+- While preparing these runs we fixed sdebench so its commits are dated before the sessions that discuss them, as in a real repo. Older sdebench results used the old dates and are not comparable with these.
+- Every run, with every task's trajectory, is on [agentmemorybenchmark.ai](https://agentmemorybenchmark.ai) and in [its repository](https://github.com/hindsightai/agent-memory-benchmark).
+
+- [Thoughts: memory that speaks up](/developer/sessions#thoughts-memory-that-speaks-up)
+- [Sessions API reference](/developer/api/sessions)
+- [Coding agents integration](/sdks/integrations/coding-agents)

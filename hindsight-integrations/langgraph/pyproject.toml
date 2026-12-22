@@ -68,3 +68,11 @@ dev = [
     "pytest>=9.0.2",
     "pytest-asyncio>=0.23.0",
 ]
+
+[tool.uv]
+# langsmith and langgraph-sdk releases that no longer depend on orjson require
+# Python >= 3.11, so a lock that also resolves for 3.10 keeps a vulnerable
+# orjson 3.11.x fork. Restrict the development lockfile to 3.11+, which is what
+# CI runs; the published package metadata (requires-python >= 3.10) is
+# unchanged.
+environments = ["python_version >= '3.11'"]

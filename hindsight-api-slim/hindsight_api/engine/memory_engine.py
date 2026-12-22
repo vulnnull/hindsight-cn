@@ -8226,6 +8226,18 @@ class MemoryEngine(MemoryEngineInterface):
                         )
                     )
 
+            # An item cut into several slices is ONE document, so it needs its id before the cut.
+            # Left without one, each slice resolved its own: a new id per slice on the sync path
+            # (one copy of the whole text per slice), or the operation's recorded id with every
+            # slice restarting at chunk 0 and overwriting the one before (#7782). Derived from the
+            # operation when there is one, so a retry writes to the same document.
+            if not document_id:
+                for idx, item in enumerate(contents):
+                    if not item.get("document_id") and count_tokens(item.get("content", "")) > tokens_per_batch:
+                        item["document_id"] = str(
+                            uuid.uuid5(uuid.UUID(operation_id), str(idx)) if operation_id else uuid.uuid4()
+                        )
+
             # Streamed, not collected: the slices are the document cut up, and holding
             # them all costs a second copy of it for the whole retain (#3756). Each is
             # screened, hashed and flagged as it arrives; ``is_last`` comes from a

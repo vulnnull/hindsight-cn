@@ -390,6 +390,25 @@ def test_unreadable_media_is_a_media_error():
         list(media.split_media(b"not a video", "video", window_seconds=30, overlap_seconds=5, max_seconds=60))
 
 
+def test_without_pyav_every_media_step_says_so(monkeypatch):
+    # The slim image has no PyAV. The length check used to import it first and fail with a raw
+    # ModuleNotFoundError, which the worker retried; a MediaError fails the file once, and says why.
+    clip = _tone(1, video=False)
+    monkeypatch.setitem(sys.modules, "av", None)
+    calls = {
+        "probe": lambda: media.probe(clip),
+        "split_media": lambda: list(
+            media.split_media(clip, "audio", window_seconds=30, overlap_seconds=5, max_seconds=60)
+        ),
+        "decode_audio_pcm": lambda: media.decode_audio_pcm(clip),
+        "decode_video_frames": lambda: media.decode_video_frames(clip),
+        "split_image (HEIC fallback)": lambda: media.split_image(b"not an image Pillow reads"),
+    }
+    for call in calls.values():
+        with pytest.raises(media.MediaError, match="need PyAV"):
+            call()
+
+
 # --- HTTP ---------------------------------------------------------------------------------------
 
 
@@ -1044,8 +1063,11 @@ async def test_a_search_by_an_image_sends_the_picture_as_the_query_even_without_
     (query,) = judge.queries
     assert isinstance(query, dict) and query["text"] == "blue" and query["type"] == "image"
 
-    # A reranker that reads no images is sent the text, and an image alone is not reranked.
+    # A reranker that reads no images is sent the text, and an image alone is not reranked. The pages have
+    # no text then, so they are not shown: a second note gives the reranker two candidates to compare.
     judge.settings["kb_reranker_images"] = False
+    r = await api_client.post(f"{KB}/{kb}/ingest", json={"items": [{"document_id": "more", "text": "more notes"}]})
+    assert r.status_code == 200, r.text
     judge.queries.clear()
     await _search(api_client, kb, query="blue", query_image=b64)
     assert judge.queries == ["blue"]
@@ -1154,6 +1176,7 @@ async def test_a_picture_too_small_for_the_reranker_is_judged_by_its_text(api_cl
     hits = await _search(api_client, kb, query="blue icon")
     assert {h["document_id"] for h in hits} == {"icon", "faq"}
     assert judge.pictures == []
+    assert "" not in judge.texts  # the icon has no text either: it is not shown, it keeps its place
 
 
 async def test_a_reranker_without_images_judges_pages_by_their_text(api_client, kb, judge):
@@ -1167,6 +1190,24 @@ async def test_a_reranker_without_images_judges_pages_by_their_text(api_client, 
     assert r.status_code == 200, r.text  # not a 503 for the picture it cannot take
     assert judge.pictures == []
     assert "Emergency exits are on floor nine" in judge.texts
+
+
+async def test_hits_with_nothing_to_read_are_not_sent_to_the_reranker(api_client, kb, judge):
+    # A recording, and a picture with pictures not sent, have no text: scoring "" says nothing about them.
+    judge.settings["kb_reranker_images"] = False
+    await _upload(
+        api_client,
+        kb,
+        [("talk.m4a", _tone(6, video=False), "audio/mp4"), ("a.png", _png((0, 0, 255), size=(300, 300)), "image/png")],
+        [{"document_id": "talk"}, {"document_id": "a"}],
+    )
+    items = [{"document_id": "faq", "text": "ferry times"}, {"document_id": "notes", "text": "ferry tickets"}]
+    r = await api_client.post(f"{KB}/{kb}/ingest", json={"items": items})
+    assert r.status_code == 200, r.text
+
+    hits = await _search(api_client, kb, query="ferry")
+    assert {h["document_id"] for h in hits} == {"talk", "a", "faq", "notes"}
+    assert judge.requests == [2] and "" not in judge.texts
 
 
 async def test_the_rerank_fills_one_request_and_a_low_budget_holds_less(api_client, kb, judge, monkeypatch):

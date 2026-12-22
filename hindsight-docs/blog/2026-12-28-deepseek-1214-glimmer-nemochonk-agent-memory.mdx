@@ -1,0 +1,92 @@
+---
+title: "DeepSeek 1214, Glimmer 1.5 or NemoChonk? We tested all three as your agent’s memory"
+description: "Three open models landed within five days: DeepSeek V4.1 Flash 1214, Muse Glimmer 1.5 and NemoChonk (Mistral 5 Nano). Here is how each one does as the model behind an agent's memory, and which one to pick for your setup."
+authors: [andrewneeser]
+date: 2026-12-28T16:00:00Z
+slug: "2026/12/28/deepseek-1214-glimmer-nemochonk-agent-memory"
+tags: [models, benchmarks, deepseek, mistral, open-source]
+image: /img/blog/december-open-models/quality-light.png
+hide_table_of_contents: true
+---
+
+import useBaseUrl from '@docusaurus/useBaseUrl';
+import ThemedImage from '@theme/ThemedImage';
+import YouTubeVideo from '@site/src/components/YouTubeVideo';
+
+It’s been a busy month for open models. DeepSeek, Meta and Mistral each dropped a new one within five days of each other, and all three are open weights. They’re built for very different setups, though:
+
+- **DeepSeek V4.1 Flash 1214** is a 500 GB checkpoint, so for most of us it’s going to be served through a cloud API. This thing was not designed to run on your 24 GB card.
+- **Muse Glimmer 1.5** is a great new entry for the 24 GB VRAM enjoyers.
+- **NemoChonk (Mistral 5 Nano)** is the interesting one: a 95B mixture-of-experts that lands right as local inference gets good at running models bigger than your GPU. vLLM can keep the experts in system RAM, and as of this month llama.cpp can [stream them straight off your SSD](https://llama.app/docs/moe-cache).
+
+So we put all three through [our public leaderboard](https://benchmarks.hindsight.ai/leaderboards/all-operations) to see how each one holds up as the model behind an agent’s memory.
+
+## TL;DR
+
+- NemoChonk is the best open model we’ve measured on its own. It passes 89.5% of our cases, the highest of any model we’ve run without a decision model, open or closed. It’s also the first open model that scored better without our decision model than with it. The catch is that it thinks a lot, and you’ll spend a lot of time waiting on it.
+- DeepSeek 1214 is our pick if you’re paying for something in the cloud. It’s cheap, and it passes 88.2% on its own and 89.4% with the decision model.
+- Glimmer 1.5 is a good everyday model to try if you have 24 GB of VRAM. It doesn’t overtake our 24 GB champion, Qwen4 35B A3B, though.
+
+<!-- truncate -->
+
+<YouTubeVideo id="EMjUWEnVgZY" title="DeepSeek 1214, Glimmer 1.5 or NemoChonk as your agent’s memory" poster="https://i.ytimg.com/vi/EMjUWEnVgZY/maxresdefault.jpg" duration="1:09" />
+
+## Results
+
+<div className="post-wide">
+
+<a href="https://benchmarks.hindsight.ai/leaderboards/all-operations"><ThemedImage alt={"Quality across Hindsight for six LLMs, each alone and with hs-decide-1-flash. NemoChonk passes 89.5% alone and 88.2% with the decision model; DeepSeek V4.1 Flash 1214 passes 88.2% and 89.4%; Muse Glimmer 1.5 passes 77.8% and 87.7%; Qwen4 35B A3B passes 86.8% and 90.5%."} sources={{light: useBaseUrl("/img/blog/december-open-models/quality-light.png"), dark: useBaseUrl("/img/blog/december-open-models/quality-dark.png")}} /></a>
+
+<a href="https://benchmarks.hindsight.ai/leaderboards/all-operations"><ThemedImage alt={"Cost across Hindsight for the same six LLMs, per 1,000 cases of each operation. NemoChonk costs $27 alone and $17 with hs-decide-1-flash; DeepSeek V4.1 Flash 1214 costs $14 both ways; Muse Glimmer 1.5 costs $50 and $26; Qwen4 35B A3B costs $18 both ways."} sources={{light: useBaseUrl("/img/blog/december-open-models/cost-light.png"), dark: useBaseUrl("/img/blog/december-open-models/cost-dark.png")}} /></a>
+
+</div>
+
+Every model we’ve run, and every case it passed or failed, is on the [leaderboard](https://benchmarks.hindsight.ai/leaderboards/all-operations).
+
+## DeepSeek V4.1 Flash 1214: the one for the cloud
+
+This is a great model if you want something close to frontier performance and still want it to be open. The checkpoint is about 500 GB: 763B weights in total, a 552B backbone plus 196B of Engram memory, with 8B active on input and 16B on output. People do have it running at home, with the Engram table on an SSD and the experts streamed from RAM, but most are using it through an API. It’s been especially popular with Hermes Agent users.
+
+On its own it passes 88.2% of our cases at $14 per 1,000 cases of each operation. Claude Haiku 5.5 passes 87.9% at $35, and GPT-6 Luna passes 84.7% at $18. With [`hs-decide-1-flash`](/blog/2026/11/03/hindsight-models), DeepSeek goes up to 89.4% for the same $14. Dozens of providers host it on OpenRouter and their prices vary a lot, so it’s worth picking a cheap one.
+
+It scores 6.3 points higher than the original V4.1 Flash. About half of that comes from consolidation, where Hindsight checks new facts against what it already believes: 40 of 50 cases, up from 34. That lines up with how much better 1214 got as a coding agent, because consolidation is a bit like a small agentic loop. The model looks at what’s already there, works out what changed, and updates it without breaking the rest.
+
+Where it still slips is repetition. When the same facts arrive again and again across sessions, like a coding agent’s daily runs, it doesn’t always keep them down to one clean copy.
+
+## Muse Glimmer 1.5: the one for your 24 GB card
+
+We haven’t had a good 30B dense model in a while, so I really wanted this one to do well. Glimmer 1.5 is 29.6B, fully dense and Apache 2.0, and at 4-bit it runs on a single 24 GB GPU or a 32 GB Mac.
+
+It behaves like two different models depending on the job. It’s one of the best we’ve measured at writing memories: 97.6% of retain cases, and 84% of consolidation, tied for the best of any model running alone. It’s also the weakest we’ve measured at answering from them: 64.7% of reflect cases, mostly by claiming more than its memories support, or trusting the wrong one when two disagree. Pair it with `hs-decide-1-flash`, which makes those calls for it, and reflect goes to 94.1%.
+
+In Hindsight, and in hindsight, it’s probably not worth switching to from Qwen4 35B A3B. Qwen4 passes 90.5% with the decision model where Glimmer passes 87.7%, and it’s faster too, because only 3B of its weights are active per token. One person with a 7900 XTX gets [46 tokens a second from Glimmer and over 160 from Qwen4](https://www.reddit.com/r/unsloth/comments/1yo8gy3/). Glimmer does write about half as many tokens per case, which closes some of that gap, but not all of it. Glimmer isn’t cheap through an API either, at $26 with the decision model against Qwen4’s $18.
+
+## NemoChonk: the one that surprised us
+
+This one came out of left field. We expected DeepSeek to win this round, and NemoChonk came back with the highest quality of any model we’ve run on its own: 89.5%, just ahead of Gemini 3.8 Flash at 89.0%.
+
+It’s 95.2B weights with only 6.7B active, so a modest GPU can do the fast part while most of the model sits in system RAM or on disk. People are running it on a 12 to 24 GB card with 64 GB of RAM, on Macs with 64 to 128 GB, and on Strix Halo and DGX Spark boxes. One person has it going at [23 tokens a second on a 64 GB Mac](https://www.reddit.com/r/LocalLLaMA/comments/1yny4op/) by streaming the experts off the SSD.
+
+The catch is how much it thinks. NemoChonk always reasons, and you can’t turn that off. It writes about 12,000 tokens per case, where DeepSeek and Glimmer write about 3,500. On your own box, at 50 tokens a second, that’s four minutes for one case.
+
+It’s also our first open model that does better without `hs-decide-1-flash`, 89.5% against 88.2%. That’s close enough to call level, and we’d still run it with the decision model. It makes 3.1 calls per case instead of 5.2, writes 8,500 tokens instead of 12,000, and costs $17 instead of $27.
+
+It has DeepSeek’s weak spot too: when the same facts keep coming back day after day, it struggles to keep one clean copy. And check the license before you build on it. It’s a modified MIT, and you need a separate agreement with Mistral if you host the model for other people or your company makes more than $1 billion a year.
+
+## Use them with Hindsight
+
+Through OpenRouter, with `hs-decide-1-flash` on [Hindsight Inference](https://inference.hindsight.ai):
+
+```bash
+export HINDSIGHT_API_LLM_PROVIDER=openrouter
+export HINDSIGHT_API_LLM_API_KEY=your-openrouter-api-key
+export HINDSIGHT_API_LLM_MODEL=deepseek/deepseek-v4.1-flash-1214
+
+# Sign in to Hindsight Cloud, which saves a key for the decision model
+hindsight-admin cloud login
+export HINDSIGHT_API_DECISION_MODEL_PROVIDER=hindsight
+```
+
+For Glimmer or NemoChonk, set the model to `meta/muse-glimmer-1.5` or `mistralai/mistral-5-nano`. All three are open weights, so you can also serve them yourself. [Decision Models](/developer/decision-models) covers running `hs-decide-1-flash` yourself.
+
+If you run Hermes Agent, Hindsight is already one of its memory providers, so any of these three can sit behind it with the [Hermes setup](/sdks/integrations/hermes).

@@ -115,7 +115,7 @@ def test_build_labels_model_single_value():
 
     # Defaults to None when omitted
     instance = Model()
-    assert instance.engagement is None  # type: ignore[attr-defined]
+    assert instance.model_dump(by_alias=True)["engagement"] is None
 
 
 def test_build_labels_model_multi_value():
@@ -141,7 +141,7 @@ def test_build_labels_model_multi_value():
     assert set(props["pedagogy"]["items"]["enum"]) == {"scaffolding", "active_engagement"}
 
     instance = Model()
-    assert instance.pedagogy == []  # type: ignore[attr-defined]
+    assert instance.model_dump(by_alias=True)["pedagogy"] == []
 
 
 def test_build_labels_model_mixed():
@@ -180,7 +180,7 @@ def test_build_labels_model_free_values_optional():
     topic = schema["properties"]["topic"]
     any_of_types = {branch.get("type") for branch in topic["anyOf"]}
     assert "string" in any_of_types and "null" in any_of_types
-    assert Model().topic is None  # type: ignore[attr-defined]
+    assert Model().model_dump(by_alias=True)["topic"] is None
 
 
 def test_build_labels_model_free_values_always_optional():
@@ -2440,8 +2440,9 @@ def test_build_labels_model_multi_text_is_unconstrained_list():
     assert prop["items"] == {"type": "string"}, f"multi-text items must be unconstrained strings, got: {prop['items']}"
 
     # Any strings are accepted, and the field is optional (defaults to []).
-    assert Model(name=["Kubernetes", "k8s", "kube"]).name == ["Kubernetes", "k8s", "kube"]
-    assert Model().name == []
+    filled = Model.model_validate({"name": ["Kubernetes", "k8s", "kube"]})
+    assert filled.model_dump(by_alias=True)["name"] == ["Kubernetes", "k8s", "kube"]
+    assert Model().model_dump(by_alias=True)["name"] == []
 
 
 def test_build_labels_model_multi_text_ignores_declared_values():
@@ -2623,3 +2624,27 @@ async def test_retain_extracts_multi_text_label(memory_real_llm, request_context
         )
     finally:
         await memory.delete_bank(bank_id, request_context=request_context)
+
+
+@pytest.mark.parametrize("key", ["_mood", "__class__", "model_config", "model_dump", "model_fields", "my key", "a:b"])
+def test_build_labels_model_accepts_any_key(key: str):
+    """A label key Pydantic would refuse as an attribute name still builds, and stays the JSON key (#7779).
+
+    Before, such a key passed the config check and then failed every retain of the bank.
+    """
+    cfg = parse_entity_labels(
+        [
+            {"key": key, "type": "value", "optional": False, "values": [{"value": "good"}]},
+            {"key": "person", "type": "map", "fields": {key: {"type": "text"}}},
+        ]
+    )
+    Model = build_labels_model(cfg)
+    assert Model is not None
+
+    schema = Model.model_json_schema()
+    assert set(schema["properties"]) == {key, "person"}
+    assert schema["required"] == [key]
+    assert set(schema["$defs"]["PersonEntity"]["properties"]) == {key}
+
+    answer = {key: "good", "person": [{key: "Bob"}]}
+    assert Model.model_validate(answer).model_dump(by_alias=True) == answer

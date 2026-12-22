@@ -61,7 +61,7 @@ Each kind of file is split its own way. None of them goes through OCR or an LLM:
 | Text | passages of about 512 tokens that follow the document's structure (see [how text is split](#how-text-is-split)) | `.txt` `.md` `.json` `.jsonl` `.csv` `.yaml` `.xml` `.rst` |
 | Office and web | their text, then split as text | `.docx` `.pptx` `.xlsx` `.xls` `.html` `.epub` |
 
-Audio and video are cut and decoded in-process (PyAV), with nothing to install on the server. Every size above can be changed for the whole server or [for one bank](#per-bank-settings).
+Audio and video are cut and decoded in-process by PyAV, with no `ffmpeg` to install on the server. PyAV comes with the full image and the `local-ml` extra; the **slim** image and a plain `pip install hindsight-api-slim` leave it out, so there audio, video and HEIC uploads fail with an error that says so, whichever embedder the bank uses. To ingest them on slim, add PyAV yourself (`pip install av`). Every size above can be changed for the whole server or [for one bank](#per-bank-settings).
 
 **How an ingest runs:**
 
@@ -69,7 +69,7 @@ Audio and video are cut and decoded in-process (PyAV), with nothing to install o
 - **Text** sent as JSON is ingested before the call returns, unless you ask for `async`.
 - **Same id, new content:** ingesting a document id again replaces that document. Its old passages stay searchable until the new ones are ready, then they swap in all at once.
 - **Same id, same content:** nothing is done, as long as the tags, file name and bank settings are the same too and the old document is `ready`. The id comes back in `unchanged_document_ids`.
-- **The original file is kept** in the server's [file storage](./configuration#file-storage) (PostgreSQL by default, or S3, GCS or Azure), so you can download it and stream the page or clip a result points to. A file that fails for good (it can't be read, or it's over a limit) is deleted.
+- **The original file is kept** in the server's [file storage](./configuration#file-storage) (PostgreSQL by default, or S3, GCS or Azure), so you can download it and stream the page or clip a result points to. A file that fails for good (it can't be read, or it's over a limit) is deleted, and so is one whose [ingestion strategy](#ingestion-strategies) says not to keep it.
 
 Tags on a document let a search look at only part of a bank. See the [API reference](./api/knowledge-banks#ingest-files).
 
@@ -105,7 +105,7 @@ A search takes text, an image, a short video, or any mix of them, embedded toget
 **3. Rerank them (optional).** With a reranker set (`HINDSIGHT_API_KB_RERANKER_URL` and `_MODEL`: any service that speaks Cohere's rerank API), the best candidates go to it in one request, in search order. Its order is then blended with the search's order of documents: the search is better at finding which document a question is about, the reranker at finding the passage inside it. The search's document order counts most when a few long documents hold all the candidates, and hardly at all when each candidate is its own document (a PDF page, an image or a clip counts as its own document here).
 
 - **How deep it goes:** as many candidates as fit in `HINDSIGHT_API_KB_RERANKER_MAX_TOKENS` (120,000 tokens; at most 26,000 on a `low` budget), not a fixed count. The rest keep the search's order, and so do ties.
-- **What the reranker reads:** a text hit as its passage, up to 512 tokens, under its document's title. Hits that would show it the same text (pieces of one short page) go once, as one candidate. An image or PDF page goes as its picture with its text; with `HINDSIGHT_API_KB_RERANKER_IMAGES=false`, or a picture under 280 or over 1568 pixels a side, it goes as its text. A video is not sent and keeps its place.
+- **What the reranker reads:** a text hit as its passage, up to 512 tokens, under its document's title. Hits that would show it the same text (pieces of one short page) go once, as one candidate. An image or PDF page goes as its picture with its text; with `HINDSIGHT_API_KB_RERANKER_IMAGES=false`, or a picture under 280 or over 1568 pixels a side, it goes as its text. A video is not sent and keeps its place, and so does a hit with nothing to read: a recording, or a picture that can't be sent and has no text.
 - **When it runs:** for a query with text, unless the search sets `enable_reranking: false`. A search by an image is reranked with the picture as the query too when `HINDSIGHT_API_KB_RERANKER_QUERY_IMAGES` is on (off by default: turn it on only for a reranker that takes an image query). A search by a video is reranked by its text alone. If the reranker can't be reached, the search fails with `503`.
 
 Reflect's search of [linked knowledge banks](#linking-to-a-memory-bank) is reranked the same way.
@@ -182,4 +182,4 @@ Each knowledge bank can change how its own files are split: the size of a text p
 
 ## Ingestion Strategies
 
-An ingestion strategy runs your own code on some file types before a knowledge bank splits them: unpack an archive, run OCR on scanned PDFs, or read a file format the bank doesn't know. Your code returns either more files, each ingested as its own document, or passages already cut. Passages can mark pictures or clips that show one thing from different sides, such as a 3D model rendered from several angles, with the same `view_of`: search finds the thing by any of its views and returns it once. You set strategies up on the server (see [Configuration](./configuration#knowledge-banks)), and each ingest can pick one by name.
+An ingestion strategy runs your own code on some file types before a knowledge bank splits them: unpack an archive, run OCR on scanned PDFs, or read a file format the bank doesn't know. Your code returns either more files, each ingested as its own document, or passages already cut. Passages can mark pictures or clips that show one thing from different sides, such as a 3D model rendered from several angles, with the same `view_of`: search finds the thing by any of its views and returns it once. Files that need this are often large and already stored somewhere else, and the bank only searches and shows what your code made from them, such as a 3D model's rendered picture. So code that returns passages can say not to keep a second copy of the original (`keep_original=False`): once the passages are in, the uploaded file is deleted and the document shows `has_original: false`. You set strategies up on the server (see [Configuration](./configuration#knowledge-banks)), and each ingest can pick one by name.
