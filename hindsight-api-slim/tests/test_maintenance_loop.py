@@ -77,6 +77,30 @@ async def test_retention_sweep_cadence_is_configurable(monkeypatch):
     loop._run_retention.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_the_session_sweep_runs_on_the_real_guarded_config():
+    """The tick hands _run_retention the guarded global config, which refuses bank-level fields.
+
+    session_retention_days is one, so the sweep must read the server default without it (#7781):
+    on 1.4.0 every tick raised here and skipped every job after retention.
+    """
+    import dataclasses
+    from unittest.mock import AsyncMock
+
+    from hindsight_api.config import StaticConfigProxy, _get_raw_config
+
+    raw = dataclasses.replace(_get_raw_config(), enable_sessions=True)
+    loop = MaintenanceLoop(engine=None)
+    loop._purge_expired = AsyncMock(return_value=0)
+    loop._purge_expired_sessions = AsyncMock(return_value=0)
+    loop._expire_store_turns = AsyncMock()
+
+    await loop._run_retention(StaticConfigProxy(raw))
+
+    assert [c.args[2] for c in loop._purge_expired_sessions.await_args_list] == [raw.session_retention_days] * 2
+    loop._expire_store_turns.assert_awaited_once_with(raw.session_retention_days)
+
+
 class TestStartJitter:
     """The first tick is offset by a random delay per process.
 
