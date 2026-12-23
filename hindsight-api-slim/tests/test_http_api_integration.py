@@ -63,6 +63,7 @@ def _make_operation_validator(
     validator.filter_bank_list = AsyncMock(side_effect=lambda ctx: BankListResult(banks=ctx.banks))
     # No declared scope, so the list reaches the filter above.
     validator.bank_list_scope = AsyncMock(return_value=None)
+    validator.present_bank_list = AsyncMock(side_effect=lambda ctx: ctx.banks)
     return validator
 
 

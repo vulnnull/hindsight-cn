@@ -438,6 +438,91 @@ def test_tags_writable():
     assert tags_writable([], None)
 
 
+def test_tags_writable_exclusions():
+    # An exclusion beats an allowing pattern.
+    assert tags_writable(["project:web"], ["project:*", "!project:legal"])
+    assert not tags_writable(["project:legal"], ["project:*", "!project:legal"])
+    assert not tags_writable(["user:dan", "project:legal"], ["user:dan", "project:*", "!project:legal"])
+    # Exclusions are patterns too.
+    assert not tags_writable(["case:legal-hold"], ["case:*", "!case:legal*"])
+    # A scope of exclusions only restricts nothing else, untagged items included.
+    assert tags_writable([], ["!project:legal"])
+    assert tags_writable(["anything:else"], ["!project:legal"])
+    assert not tags_writable(["anything:else", "project:legal"], ["!project:legal"])
+    # An empty scope still allows nothing.
+    assert not tags_writable(["user:dan"], [])
+    assert not tags_writable([], [])
+
+
+@pytest.mark.asyncio
+async def test_a_write_scope_of_exclusions_refuses_only_those_tags(memory, scoped_bank):
+    """``["!kind:rule"]``: everything but the rule tag stays writable, untagged items included,
+    and a retain strategy whose label could produce the excluded tag is refused up front."""
+    admin = RequestContext()
+    eve = RequestContext(api_key="eve")
+    memory._operation_validator.writes = {"eve": ["!kind:rule"]}
+    await memory.update_bank_config(
+        scoped_bank,
+        {
+            "retain_strategies": {
+                "rules": {
+                    "entity_labels": [{"key": "kind", "type": "value", "tag": True, "values": [{"value": "rule"}]}]
+                }
+            }
+        },
+        request_context=admin,
+    )
+
+    await memory.retain_batch_async(
+        bank_id=scoped_bank, contents=[{"content": "Standup moved to 10am."}], request_context=eve
+    )
+    await memory.retain_batch_async(
+        bank_id=scoped_bank,
+        contents=[{"content": "Eve owns the release checklist.", "tags": ["project:release"]}],
+        request_context=eve,
+    )
+    with pytest.raises(OperationValidationError) as e:
+        await memory.retain_batch_async(
+            bank_id=scoped_bank,
+            contents=[{"content": "No deploys after 4pm.", "tags": ["kind:rule"]}],
+            request_context=eve,
+        )
+    assert e.value.status_code == 403
+    with pytest.raises(OperationValidationError) as e:
+        await memory.retain_batch_async(
+            bank_id=scoped_bank,
+            contents=[{"content": "No deploys after 4pm.", "strategy": "rules"}],
+            request_context=eve,
+        )
+    assert e.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_a_validator_can_answer_reflect_without_mental_models(memory, scoped_bank, monkeypatch):
+    import hindsight_api.engine.memory_engine as engine_module
+
+    admin = RequestContext()
+    await memory.create_mental_model(
+        scoped_bank, "Team rules", "What are the rules?", "No Friday deploys.", request_context=admin
+    )
+    seen: list[bool] = []
+    real_agent = engine_module.run_reflect_agent
+
+    async def spy(*args, **kwargs):
+        seen.append(kwargs["has_mental_models"])
+        return await real_agent(*args, **kwargs)
+
+    monkeypatch.setattr(engine_module, "run_reflect_agent", spy)
+    await memory.reflect_async(bank_id=scoped_bank, query="What are the rules?", request_context=admin)
+
+    async def narrow(ctx):
+        return ValidationResult.accept_with(exclude_mental_models=True)
+
+    monkeypatch.setattr(memory._operation_validator, "validate_reflect", narrow)
+    await memory.reflect_async(bank_id=scoped_bank, query="What are the rules?", request_context=admin)
+    assert seen == [True, False]
+
+
 @pytest.mark.asyncio
 async def test_writes_are_confined_to_the_write_scope(memory, scoped_bank):
     """The video's half: Dan reads the rules but cannot change them; Kate can.
@@ -944,3 +1029,24 @@ def test_every_validated_bank_operation_takes_a_stance_on_scoped_callers():
         if not any(isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == name for fn in engine.body)
     ]
     assert stale == [], f"_UNSCOPED_BY_DESIGN names methods that no longer exist: {stale}"
+
+
+def test_refusing_tags_outside_scope_says_what_to_do():
+    """A refused mental model or page tells its creator how to fix it."""
+    from hindsight_api.engine.memory_engine import _refuse_tags_outside_scope
+    from hindsight_api.extensions import OperationValidationError
+
+    scope = [TagGroupLeaf(tags=["user:dan", "team:a"], match="any_strict")]
+    _refuse_tags_outside_scope(["team:a"], scope)  # a readable tag: accepted
+    _refuse_tags_outside_scope(None, None)  # unscoped caller: anything goes
+
+    with pytest.raises(OperationValidationError) as untagged:
+        _refuse_tags_outside_scope([], scope)
+    assert untagged.value.status_code == 403
+    assert "at least one tag you can read" in untagged.value.reason
+    assert "[]" not in untagged.value.reason
+
+    with pytest.raises(OperationValidationError) as other:
+        _refuse_tags_outside_scope(["user:kate"], scope)
+    assert other.value.status_code == 403
+    assert "['user:kate']" in other.value.reason and "tag you can read" in other.value.reason

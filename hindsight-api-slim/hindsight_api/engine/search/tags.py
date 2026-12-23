@@ -576,12 +576,28 @@ def tags_satisfy_groups(tags: list[str] | None, tag_groups: list[TagGroup] | Non
     return all(_match_group(tags, group) for group in tag_groups or [])
 
 
+#: Prefix of an exclusion in a write scope: ``!case:legal`` means a tag matching
+#: ``case:legal`` is never writable, whatever else the scope allows.
+WRITE_EXCLUSION_PREFIX = "!"
+
+
 def tags_writable(tags: list[str] | None, writable: list[str] | None) -> bool:
     """Whether every one of ``tags`` matches a pattern in ``writable`` (no restriction = True).
 
     ``writable`` holds shell-style patterns (``user:dan``, ``project:*``). An untagged item
     belongs to everyone, so a restricted writer may not produce or change one.
+
+    An entry starting with ``!`` is an exclusion: a tag matching it is not writable even
+    when another entry allows it. A scope made only of exclusions restricts nothing else,
+    so untagged items and every other tag stay writable.
     """
     if writable is None:
         return True
-    return bool(tags) and all(any(fnmatchcase(t, p) for p in writable) for t in tags or [])
+    excluded = [p[len(WRITE_EXCLUSION_PREFIX) :] for p in writable if p.startswith(WRITE_EXCLUSION_PREFIX)]
+    allowed = [p for p in writable if not p.startswith(WRITE_EXCLUSION_PREFIX)]
+    tags = tags or []
+    if any(fnmatchcase(t, p) for t in tags for p in excluded):
+        return False
+    if excluded and not allowed:
+        return True
+    return bool(tags) and all(any(fnmatchcase(t, p) for p in allowed) for t in tags)

@@ -438,6 +438,16 @@ best-effort: if one raises, the error is logged and the operation still succeeds
   over a bank's session turns returns, with `result.result_count`. The read gate
   (`validate_bank_read` with `SEARCH_SESSIONS`) runs before it.
 
+#### Bank deletion hook
+
+`on_bank_delete_complete(result: BankDeleteResult)` runs after a memory or knowledge bank has
+been deleted. Use it to drop anything your extension keeps about the bank outside
+the engine's tables, so a bank created later with the same id starts fresh.
+`validate_bank_write` can't tell you this: it runs before the delete, and it also
+gets `DELETE_BANK` when a bank's memories are only cleared. Clearing keeps the
+bank, so it doesn't call this hook. Deleting a bank that doesn't exist does, so
+repeating a delete retries a cleanup that failed.
+
 #### Knowledge bank metering hooks
 
 Knowledge banks have their own post-operation hooks, so an extension can meter

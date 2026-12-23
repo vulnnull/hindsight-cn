@@ -993,6 +993,14 @@ def _apply_bank_tool_filtering(mcp: FastMCP, memory: MemoryEngine, config: MCPTo
         # Layer 2: operation validator filter
         validator = memory._operation_validator
         if validator is not None:
+            # The validator decides from who is calling, so it gets the context the
+            # tenant extension authenticated, as every memory operation does; the
+            # context built here holds only the credential. If that fails, no tools.
+            try:
+                await memory._authenticate_tenant(request_context)
+            except Exception:
+                logger.warning("Could not authenticate the MCP caller to filter tools", exc_info=True)
+                return lambda name: False
             candidate = frozenset(enabled) if enabled is not None else _ALL_TOOLS
             try:
                 filtered = await validator.filter_mcp_tools(bank_id, request_context, candidate)

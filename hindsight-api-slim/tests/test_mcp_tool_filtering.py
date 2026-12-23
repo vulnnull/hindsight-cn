@@ -124,6 +124,7 @@ async def test_validator_filters_tools_list():
 
     validator = FilteringValidator({})
     mock_memory._operation_validator = validator
+    mock_memory._authenticate_tenant = AsyncMock()
 
     mock_config = {"mcp_enabled_tools": None}
     mock_memory._config_resolver = MagicMock()
@@ -170,6 +171,8 @@ async def test_bank_config_and_validator_compose():
     mock_memory.list_banks = AsyncMock(return_value=[])
 
     mock_memory._operation_validator = FilteringValidator({})
+
+    mock_memory._authenticate_tenant = AsyncMock()
 
     mock_config = {"mcp_enabled_tools": ["recall", "retain", "reflect"]}
     mock_memory._config_resolver = MagicMock()
@@ -228,6 +231,8 @@ async def test_validator_cannot_add_tools_beyond_bank_config():
     mock_memory.list_banks = AsyncMock(return_value=[])
 
     mock_memory._operation_validator = PermissiveValidator({})
+
+    mock_memory._authenticate_tenant = AsyncMock()
 
     mock_config = {"mcp_enabled_tools": ["recall"]}
     mock_memory._config_resolver = MagicMock()
@@ -291,6 +296,8 @@ async def test_validator_exception_fails_open(caplog):
     mock_memory.list_banks = AsyncMock(return_value=[])
 
     mock_memory._operation_validator = BrokenValidator({})
+
+    mock_memory._authenticate_tenant = AsyncMock()
     mock_config = {"mcp_enabled_tools": None}
     mock_memory._config_resolver = MagicMock()
     mock_memory._config_resolver.get_bank_config = AsyncMock(return_value=mock_config)
@@ -366,3 +373,63 @@ async def test_no_validator_returns_unfiltered():
         _current_tenant_id.reset(tenant_token)
         _current_api_key_id.reset(key_id_token)
         _current_mcp_authenticated.reset(mcp_auth_token)
+
+
+def _memory_with(validator, authenticate):
+    mock_memory = MagicMock()
+    mock_memory.resolve_bank_alias = _alias_passthrough()
+    mock_memory.refuse_knowledge_bank = AsyncMock(return_value=None)
+    mock_memory._operation_validator = validator
+    mock_memory._authenticate_tenant = authenticate
+    mock_memory._config_resolver = MagicMock()
+    mock_memory._config_resolver.get_bank_config = AsyncMock(return_value={"mcp_enabled_tools": None})
+    return mock_memory
+
+
+async def _listed(mcp_server) -> set[str]:
+    bank_token = _current_bank_id.set("test-bank")
+    api_key_token = _current_api_key.set("hsk_test_key")
+    tenant_token = _current_tenant_id.set("alice")
+    try:
+        if hasattr(mcp_server, "list_tools"):
+            return {t.name for t in await mcp_server.list_tools()}
+        return set((await mcp_server._tool_manager.get_tools()).keys())
+    finally:
+        _current_bank_id.reset(bank_token)
+        _current_api_key.reset(api_key_token)
+        _current_tenant_id.reset(tenant_token)
+
+
+@pytest.mark.asyncio
+async def test_validator_sees_who_is_calling():
+    """The context handed to filter_mcp_tools has been through tenant
+    authentication, like every memory operation's, so a validator that decides
+    from the caller's identity sees it rather than a bare credential."""
+    seen: list[object] = []
+
+    class IdentityValidator(MinimalValidator):
+        async def filter_mcp_tools(self, bank_id, request_context, tools):
+            seen.append(getattr(request_context, "caller", None))
+            return tools if getattr(request_context, "caller", None) else frozenset()
+
+    async def authenticate(request_context):
+        assert request_context.api_key == "hsk_test_key"
+        request_context.caller = "alice@example"
+
+    mcp_server = create_mcp_server(
+        _memory_with(IdentityValidator({}), AsyncMock(side_effect=authenticate)), multi_bank=False
+    )
+    names = await _listed(mcp_server)
+    assert seen and set(seen) == {"alice@example"}
+    assert {"recall", "retain"} <= names
+
+
+@pytest.mark.asyncio
+async def test_a_caller_who_cant_be_authenticated_gets_no_tools():
+    class AllowAll(MinimalValidator):
+        async def filter_mcp_tools(self, bank_id, request_context, tools):
+            return tools
+
+    authenticate = AsyncMock(side_effect=RuntimeError("token expired"))
+    mcp_server = create_mcp_server(_memory_with(AllowAll({}), authenticate), multi_bank=False)
+    assert await _listed(mcp_server) == set()

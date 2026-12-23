@@ -2354,7 +2354,15 @@ def _refuse_tags_outside_scope(tags: list[str] | None, tag_scope: list[TagGroup]
     refresh queued right after creation, which reads it back as that caller.
     """
     if tag_scope and not tags_satisfy_groups(tags, tag_scope):
-        raise OperationValidationError(f"Tags {sorted(tags or [])} are outside your tag scope", status_code=403)
+        if not tags:
+            raise OperationValidationError(
+                "Give it at least one tag you can read; without one, you couldn't see it yourself",
+                status_code=403,
+            )
+        raise OperationValidationError(
+            f"Tags {sorted(tags)} are outside your tag scope; include at least one tag you can read and none you can't",
+            status_code=403,
+        )
 
 
 def _page_rows_in_tag_scope(rows: list[Any], tag_scope: list[TagGroup]) -> list[Any]:
@@ -3127,6 +3135,14 @@ def _assemble_graph_data(
         )
 
     return {"nodes": nodes, "edges": edges, "table_rows": table_rows, "total_units": total_count, "limit": limit}
+
+
+#: Whole-bank reads the operation validator may let a tag-scoped caller make
+#: (``OperationValidatorExtension.allows_bank_wide_read``): counts, what ran and the
+#: webhook settings. Every other whole-bank operation stays refused to a scoped caller.
+_BANK_WIDE_READS_A_VALIDATOR_MAY_ALLOW = frozenset(
+    {BankReadOperation.GET_BANK_STATS, BankReadOperation.LIST_OPERATIONS, BankReadOperation.LIST_WEBHOOKS}
+)
 
 
 class MemoryEngine(MemoryEngineInterface):
@@ -4225,16 +4241,34 @@ class MemoryEngine(MemoryEngineInterface):
         for page in pages:
             self._refuse_unwritable(page["mm_tags"], write_scope, f"page '{page['name']}'")
 
-    async def _refuse_bank_wide_if_scoped(self, bank_id: str, request_context: "RequestContext", what: str) -> None:
+    async def _refuse_bank_wide_if_scoped(
+        self,
+        bank_id: str,
+        request_context: "RequestContext",
+        what: str,
+        read: "BankReadOperation | None" = None,
+    ) -> None:
         """Refuse (403) a whole-bank operation to a caller confined to a tag scope.
 
         Export, clone, import, bank-wide clears, deleting the bank, changing its config,
         and reads answered for the whole bank (statistics, operations, webhooks, audit and
         LLM request logs) reach every memory or caller regardless of tags, so they cannot
         be narrowed to a scope: a caller confined to some tags may not run them at all.
+
+        ``read`` names a whole-bank read the operation validator may let a scoped caller
+        make anyway (``allows_bank_wide_read``); only statistics, the operation list and
+        the webhook list can be let through.
         """
         if not await self._tag_scope(bank_id, request_context) and (
             await self._write_tag_scope(bank_id, request_context) is None
+        ):
+            return
+        if (
+            read in _BANK_WIDE_READS_A_VALIDATOR_MAY_ALLOW
+            and self._operation_validator is not None
+            and await self._operation_validator.allows_bank_wide_read(
+                BankReadContext(bank_id=bank_id, operation=read, request_context=request_context)
+            )
         ):
             return
 
@@ -13531,6 +13565,17 @@ class MemoryEngine(MemoryEngineInterface):
             for alias in freed_aliases:
                 await bank_aliases.invalidate(alias)
 
+        # Only when the bank itself went: a clear, whole or by fact type, keeps it.
+        if self._operation_validator and result.get("bank_deleted"):
+            from ..extensions.operation_validator import BankDeleteResult
+
+            try:
+                await self._operation_validator.on_bank_delete_complete(
+                    BankDeleteResult(bank_id=bank_id, request_context=request_context)
+                )
+            except Exception as hook_err:
+                logger.warning(f"Post-bank-delete hook error (non-fatal): {hook_err}")
+
         if invalidated_obs > 0:
             config = await self._config_resolver.resolve_full_config(bank_id, request_context)
             if config.enable_auto_consolidation:
@@ -17258,6 +17303,10 @@ class MemoryEngine(MemoryEngineInterface):
                 bank["disposition"], bank["mission"], configs.get(bank["bank_id"], {})
             )
             bank["disposition"], bank["mission"] = resolved.disposition, resolved.mission
+        if self._operation_validator is not None:
+            page = await self._operation_validator.present_bank_list(
+                BankListContext(banks=page, request_context=request_context)
+            )
         return {"banks": page, "total": total, "limit": limit, "offset": offset}
 
     # ==================== Reflect Methods ====================
@@ -17458,7 +17507,11 @@ class MemoryEngine(MemoryEngineInterface):
                 context=context,
                 operation=_validator_operation,
             )
-            await self._validate_operation(self._operation_validator.validate_reflect(ctx))
+            reflect_validation = await self._validate_operation(self._operation_validator.validate_reflect(ctx))
+            if reflect_validation is not None and reflect_validation.exclude_mental_models:
+                # The validator can narrow a reflect to answer without mental models (e.g. for a
+                # caller who mustn't read summaries built from memories outside its scope).
+                exclude_mental_models = True
 
         # The caller's tag scope joins the groups every tool below filters on, so the
         # agentic loop can't reach past it through any of them.
@@ -18503,7 +18556,9 @@ class MemoryEngine(MemoryEngineInterface):
             )
             await self._validate_operation(self._operation_validator.validate_bank_read(ctx))
         # Answered for the whole bank, not narrowed to a tag scope: refuse scoped callers.
-        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "read the bank's statistics")
+        await self._refuse_bank_wide_if_scoped(
+            bank_id, request_context, "read the bank's statistics", BankReadOperation.GET_BANK_STATS
+        )
         await self._require_bank_exists(bank_id)
 
         return await self._cached_bank_stats(bank_id, force_refresh=force_refresh)
@@ -18618,7 +18673,9 @@ class MemoryEngine(MemoryEngineInterface):
             )
             await self._validate_operation(self._operation_validator.validate_bank_read(ctx))
         # Answered for the whole bank, not narrowed to a tag scope: refuse scoped callers.
-        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "read the bank's statistics")
+        await self._refuse_bank_wide_if_scoped(
+            bank_id, request_context, "read the bank's statistics", BankReadOperation.GET_BANK_STATS
+        )
         from .memories import get_memories
 
         async with self._store_read_conn(bank_id) as conn:
@@ -24166,7 +24223,9 @@ class MemoryEngine(MemoryEngineInterface):
             await self._validate_operation(self._operation_validator.validate_bank_read(ctx))
         # Answered for the whole bank, not narrowed to a tag scope: refuse scoped callers.
         if not _knowledge_bank:
-            await self._refuse_bank_wide_if_scoped(bank_id, request_context, "list the bank's operations")
+            await self._refuse_bank_wide_if_scoped(
+                bank_id, request_context, "list the bank's operations", BankReadOperation.LIST_OPERATIONS
+            )
         await self._require_bank_exists(bank_id)
         backend = await self._get_backend()
 
@@ -24295,6 +24354,8 @@ class MemoryEngine(MemoryEngineInterface):
         # payload is the text someone else stored. A scoped caller never gets payloads.
         if tag_scope:
             include_payload = False
+        if include_payload and not _knowledge_bank:
+            await self._authorize_bank_read(bank_id, BankReadOperation.GET_OPERATION_PAYLOAD, request_context)
         backend = await self._get_backend()
 
         op_uuid = uuid.UUID(operation_id)
@@ -24956,7 +25017,9 @@ class MemoryEngine(MemoryEngineInterface):
             )
             await self._validate_operation(self._operation_validator.validate_bank_read(ctx))
         # Answered for the whole bank, not narrowed to a tag scope: refuse scoped callers.
-        await self._refuse_bank_wide_if_scoped(bank_id, request_context, "list the bank's webhooks")
+        await self._refuse_bank_wide_if_scoped(
+            bank_id, request_context, "list the bank's webhooks", BankReadOperation.LIST_WEBHOOKS
+        )
         await self._require_bank_exists(bank_id)
 
         backend = await self._get_backend()
@@ -25988,6 +26051,7 @@ class MemoryEngine(MemoryEngineInterface):
                 bank_id=bank_id,
                 operation=BankWriteOperation.SUBMIT_ASYNC_CONSOLIDATION,
                 request_context=request_context,
+                caller_requested=caller_requested,
             )
             await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
 
@@ -26085,6 +26149,7 @@ class MemoryEngine(MemoryEngineInterface):
                 bank_id=bank_id,
                 operation=BankWriteOperation.SUBMIT_ASYNC_GRAPH_MAINTENANCE,
                 request_context=request_context,
+                caller_requested=False,
             )
             await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
 
@@ -26224,6 +26289,7 @@ class MemoryEngine(MemoryEngineInterface):
                 bank_id=bank_id,
                 operation=BankWriteOperation.SUBMIT_ASYNC_VECTOR_INDEX_MAINTENANCE,
                 request_context=request_context,
+                caller_requested=False,
             )
             await self._validate_operation(self._operation_validator.validate_bank_write(ctx))
 
