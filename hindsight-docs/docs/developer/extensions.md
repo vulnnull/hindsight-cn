@@ -402,6 +402,63 @@ Only a rejection counts that way. If the validator itself raises (for example,
 its quota service is down), the operation fails with a `500` and is counted as
 `success="false"`.
 
+#### Bank access checks
+
+`validate_bank_read(ctx: BankReadContext)` and
+`validate_bank_write(ctx: BankWriteContext)` run before most reads and writes on a
+bank other than retain, recall and reflect. `ctx.operation` says which one it is
+(`BankReadOperation`, `BankWriteOperation`).
+
+**Operation payloads.** Reading a memory bank operation with
+`include_payload=true` is checked twice: as `GET_OPERATION_STATUS`, then as
+`GET_OPERATION_PAYLOAD`. The payload of a retain is the submitted text, so a
+validator can allow an operation's status and refuse its content.
+
+:::warning Behavior change after 1.4.1
+Up to 1.4.1, `GET_OPERATION_STATUS` covered the payload too. If your validator
+allows only the read operations it lists, add `GET_OPERATION_PAYLOAD` for callers
+who should still get payloads. Otherwise their `include_payload=true` requests are
+refused. Requests without a payload are unaffected.
+:::
+
+**Follow-on work.** `BankWriteContext.caller_requested` is `False` when the engine
+queues consolidation, graph maintenance or vector-index maintenance itself, after a
+write the caller was already allowed to make. Check it to refuse a caller's own
+request to consolidate without also stopping the consolidation that follows their
+retains:
+
+```python
+async def validate_bank_write(self, ctx: BankWriteContext) -> ValidationResult:
+    if (
+        ctx.operation == BankWriteOperation.SUBMIT_ASYNC_CONSOLIDATION
+        and ctx.caller_requested
+        and not self.is_admin(ctx.request_context)  # your own check
+    ):
+        return ValidationResult.reject("Only administrators can run consolidation")
+    return ValidationResult.accept()
+```
+
+#### Showing less in the bank list
+
+`present_bank_list(ctx: BankListContext)` gets each page of memory banks just
+before it is returned, and returns the page to show. Use it to clear details, such
+as the mission, of a bank the caller may list but not look into. Don't add or drop
+banks here: `bank_list_scope` decides which banks are listed. It isn't called for
+knowledge banks.
+
+#### Reflecting without mental models
+
+Mental models can be built from memories a caller isn't allowed to read. To answer
+a reflect without them, or the knowledge pages built on them, return this from
+`validate_reflect`:
+
+```python
+return ValidationResult.accept_with(exclude_mental_models=True)
+```
+
+It can only narrow a reflect. Leaving it out doesn't bring mental models back for a
+caller who asked to exclude them.
+
 #### Memory curation hooks
 
 Curating a memory (`PATCH /v1/default/banks/{bank_id}/memories/{memory_id}`:
@@ -618,10 +675,19 @@ class TeamScopes(OperationValidatorExtension):
         return [f"user:{user}", "kind:rule"] if user == "kate" else [f"user:{user}"]
 ```
 
+Start a pattern with `!` to exclude the tags it matches, whatever else the scope
+allows:
+
+- `["project:*", "!project:legal"]` allows every project tag except
+  `project:legal`. An item that already carries `project:legal` can't be changed.
+- `["!project:legal"]`, with exclusions only, allows every other write, including
+  untagged items. It is still a write scope, so the whole-bank operations below are
+  refused.
+
 Every tag on anything the caller writes or changes must match one of the
 patterns, otherwise the write is refused with `403` (an item the caller cannot
 even read still answers `404`). An untagged item belongs to everyone, so a
-restricted writer cannot produce or change one. That covers:
+writer restricted to some tags cannot produce or change one. That covers:
 
 - **retain** (text and files): each item's tags and the batch's `document_tags`,
   plus every tag the retain strategy's [entity labels](./api/memory-banks#entity-labels)
@@ -647,8 +713,21 @@ clearing the bank's memories or observations, deleting the bank, changing or
 resetting its config, mission or disposition, and running (or retrying failed)
 consolidation on request. The consolidation the engine queues after a scoped
 caller's own writes still runs. Operation status never returns the raw task payload to a
-scoped caller. Reads that are not tag-scoped (stats, webhooks) still go through
-`validate_bank_read` / `validate_bank_write`, which can only allow or deny them.
+scoped caller.
+
+Reads answered for the whole bank are refused to a scoped caller too. To let one
+through, for example for an administrator who runs the bank but may not read every
+memory in it, override `allows_bank_wide_read`:
+
+```python
+async def allows_bank_wide_read(self, ctx: BankReadContext) -> bool:
+    return ctx.operation == BankReadOperation.GET_BANK_STATS
+```
+
+It is asked only about `GET_BANK_STATS` (counts), `LIST_OPERATIONS` (what ran, with
+document ids and errors but no payloads) and `LIST_WEBHOOKS` (the webhook
+settings). `validate_bank_read` still runs first and can refuse them. Audit logs,
+LLM request logs and webhook deliveries always stay refused.
 
 #### Deferring an operation
 
