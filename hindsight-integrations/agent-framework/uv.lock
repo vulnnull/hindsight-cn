@@ -430,7 +430,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agent-framework-core", specifier = ">=1.7,<2" },
-    { name = "hindsight-client", specifier = ">=0.4.0" },
+    { name = "hindsight-client", specifier = ">=0.6.0" },
 ]
 
 [package.metadata.requires-dev]

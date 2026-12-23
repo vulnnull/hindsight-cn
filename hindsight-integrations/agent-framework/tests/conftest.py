@@ -23,6 +23,7 @@ def fake_client(*recall_texts: str):
     client.arecall = AsyncMock(return_value=recall_response(*recall_texts))
     client.aretain = AsyncMock(return_value=types.SimpleNamespace(success=True))
     client.acreate_bank = AsyncMock()
+    client.areflect = AsyncMock(return_value=types.SimpleNamespace(text="reflected answer"))
     return client
 
 
