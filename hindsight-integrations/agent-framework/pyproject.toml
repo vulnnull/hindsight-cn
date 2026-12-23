@@ -33,7 +33,7 @@ dependencies = [
     # Pinned to the 1.x line — the context-provider API has churned across
     # minors, so the tests subclass the real base class to catch drift.
     "agent-framework-core>=1.7,<2",
-    "hindsight-client>=0.4.0",
+    "hindsight-client>=0.6.0",
 ]
 
 [project.urls]
