@@ -53,6 +53,9 @@ class ValidationResult:
     tags: list[str] | None = None  # Enriched recall tags
     tags_match: "TagsMatch | None" = None  # Enriched recall tags match mode
     tag_groups: "list[TagGroup] | None" = None  # Enriched recall tag_groups
+    # Only read by validate_reflect: True answers the reflect without mental models
+    # (as if ``exclude_mental_models`` had been requested).
+    exclude_mental_models: bool = False
 
     @classmethod
     def accept(cls) -> "ValidationResult":
@@ -67,11 +70,13 @@ class ValidationResult:
         tags: list[str] | None = None,
         tags_match: "TagsMatch | None" = None,
         tag_groups: "list[TagGroup] | None" = None,
+        exclude_mental_models: bool = False,
     ) -> "ValidationResult":
         """Create an accepted validation result with enriched data.
 
         The engine will use the returned values instead of the original request
         parameters. Only non-None fields are applied; None means "keep original".
+        ``exclude_mental_models`` (reflect only) can only narrow a reflect.
         """
         return cls(
             allowed=True,
@@ -79,6 +84,7 @@ class ValidationResult:
             tags=tags,
             tags_match=tags_match,
             tag_groups=tag_groups,
+            exclude_mental_models=exclude_mental_models,
         )
 
     @classmethod
@@ -511,6 +517,10 @@ class BankReadOperation(StrEnum):
     GET_MENTAL_MODEL_HISTORY = "get_mental_model_history"
     GET_OBSERVATION_HISTORY = "get_observation_history"
     GET_OPERATION_STATUS = "get_operation_status"
+    # Asked in addition to GET_OPERATION_STATUS when the caller wants the operation's
+    # submitted payload: for a retain that is the text itself, so a validator may
+    # allow an operation's status while refusing what it was given.
+    GET_OPERATION_PAYLOAD = "get_operation_payload"
     GET_SESSION = "get_session"
     LIST_BANK_ALIASES = "list_bank_aliases"
     LIST_DIRECTIVES = "list_directives"
@@ -608,6 +618,11 @@ class BankWriteContext:
     bank_id: str
     operation: BankWriteOperation
     request_context: "RequestContext"
+    #: False when the engine queues this itself as the follow-on of a write the
+    #: caller was already allowed to make (consolidation, graph maintenance or
+    #: vector-index maintenance after a retain, import or delete), so a validator
+    #: can tell it apart from the caller asking for the same operation.
+    caller_requested: bool = True
 
 
 @dataclass
@@ -773,6 +788,19 @@ class MemoryUpdateContext:
     #: True when the request edits any field (text, context, dates, fact type,
     #: entities). An edit re-embeds the memory and re-consolidates.
     edits_fields: bool = False
+
+
+@dataclass
+class BankDeleteResult:
+    """Result context for the post-delete hook of a bank, memory or knowledge.
+
+    Fired once the bank itself is gone. Clearing a bank's memories, all of them
+    or one type, keeps the bank and doesn't fire it, although both are validated
+    as ``BankWriteOperation.DELETE_BANK``.
+    """
+
+    bank_id: str
+    request_context: "RequestContext"
 
 
 @dataclass
@@ -1134,6 +1162,8 @@ class OperationValidatorExtension(Extension, ABC):
 
         Returns:
             ValidationResult indicating whether the operation is allowed.
+            ``ValidationResult.accept_with(exclude_mental_models=True)`` answers it
+            without mental models (or the knowledge pages built on them).
         """
         ...
 
@@ -1361,9 +1391,46 @@ class OperationValidatorExtension(Extension, ABC):
         An untagged item counts as outside any scope: it belongs to everyone. As with
         the read scope, whole-bank operations are refused to a write-scoped caller.
 
+        An entry starting with ``!`` excludes the tags it matches: ``["project:*",
+        "!project:legal"]`` allows every project tag but ``project:legal``, and an item
+        already carrying an excluded tag can't be changed. A scope of exclusions only
+        (``["!project:legal"]``) leaves every other write allowed, untagged ones included.
+
         Return None (the default) to leave writes unrestricted.
         """
         return None
+
+    async def present_bank_list(self, ctx: BankListContext) -> list[dict]:
+        """
+        The page of banks about to be returned by the bank list, for this caller.
+
+        Called on every page, after the banks the caller may list have been chosen.
+        Return the page as it should be shown: a validator can clear the details of
+        a bank the caller may list but may not read the settings of (its mission,
+        disposition, fact count and last-activity times), leaving its id and name.
+        Don't add or drop banks here; ``bank_list_scope`` decides which are listed.
+
+        Return ``ctx.banks`` unchanged (the default) to show every detail.
+        """
+        return ctx.banks
+
+    async def allows_bank_wide_read(self, ctx: BankReadContext) -> bool:
+        """
+        Whether a tag-scoped caller may still make this whole-bank read.
+
+        A caller confined to a tag scope is refused reads answered for the whole bank,
+        because they can't be narrowed to the scope. Only these three operations can be
+        let through: ``GET_BANK_STATS`` (counts), ``LIST_OPERATIONS`` (what ran: type,
+        status, document ids and errors, never an operation's payload) and
+        ``LIST_WEBHOOKS`` (the bank's webhook settings). Return True for one of them to
+        let this caller make it anyway, e.g. an administrator who may run the bank but
+        not read every memory in it. Exports, clones, imports, clears, config changes,
+        audit logs, LLM request logs and webhook deliveries stay refused whatever this
+        returns.
+
+        Return False (the default) to keep refusing.
+        """
+        return False
 
     # =========================================================================
     # Mental Model - Pre-operation validation hook (optional - override to implement)
@@ -1555,6 +1622,24 @@ class OperationValidatorExtension(Extension, ABC):
             ValidationResult indicating whether the operation is allowed.
         """
         return ValidationResult.accept()
+
+    async def on_bank_delete_complete(self, result: BankDeleteResult) -> None:
+        """
+        Called after a memory bank or a knowledge bank has been deleted.
+
+        Override to drop state an extension keeps about the bank outside the
+        engine's tables, so a bank created later with the same id starts fresh.
+        Not called when a bank's memories are cleared, since the bank remains.
+        Deleting a bank that doesn't exist calls it too, so repeating a delete
+        retries a cleanup that failed. Errors raised here are logged and do not
+        fail the delete.
+
+        Args:
+            result: Result context containing:
+                - bank_id: Bank identifier
+                - request_context: Request context with auth info
+        """
+        pass
 
     async def validate_create_bank(self, ctx: CreateBankContext) -> ValidationResult:
         """

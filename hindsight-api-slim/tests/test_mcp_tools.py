@@ -2668,6 +2668,7 @@ def mock_memory_with_resolver():
     )
     memory._config_resolver = MagicMock()
     memory._config_resolver.get_bank_config = AsyncMock(return_value={})
+    memory._authenticate_tenant = AsyncMock()
     return memory
 
 

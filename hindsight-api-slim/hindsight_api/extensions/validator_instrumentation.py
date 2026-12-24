@@ -40,8 +40,9 @@ _INSTRUMENTED: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
 #: Hooks are recognised by shape, not by a list: an async method whose name says it validates or
 #: reports completion. A list would be one more thing to update, which is the failure this module
-#: exists to prevent. `bank_list_scope`, `knowledge_bank_list_scope` and the two `resolve_*tag_scope` hooks fit
-#: no verb prefix, so they are named whole, like `precheck`.
+#: exists to prevent. `bank_list_scope`, `knowledge_bank_list_scope`, the two `resolve_*tag_scope` hooks,
+#: `allows_bank_wide_read` and `present_bank_list` fit no verb prefix, so they are named whole, like
+#: `precheck`.
 _HOOK_PREFIXES = (
     "validate_",
     "on_",
@@ -51,6 +52,8 @@ _HOOK_PREFIXES = (
     "knowledge_bank_list_scope",
     "resolve_tag_scope",
     "resolve_write_tag_scope",
+    "allows_bank_wide_read",
+    "present_bank_list",
 )
 
 

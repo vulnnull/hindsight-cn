@@ -8,6 +8,18 @@ import PageHero from '@site/src/components/PageHero';
 
 [← Microsoft Agent Framework integration](https://github.com/vectorize-io/hindsight/tree/main/hindsight-integrations/agent-framework)
 
+## [0.2.0](https://github.com/vectorize-io/hindsight/tree/integrations/agent-framework/v0.2.0)
+
+[Commits in this release →](https://github.com/vectorize-io/hindsight/commits/integrations/agent-framework/v0.2.0)
+
+**Features**
+
+- Agent Framework integration now supports isolated memory banks per run, stable turn memory IDs, asynchronous retention, and memory tools.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/benfrank241" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@benfrank241</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/78034bcae" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>78034bcae</a>
+
+**Bug Fixes**
+
+- Control plane timelines now use mentioned dates correctly, with improved page movement, live operation dialogs, and CJK bold text rendering.<span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/nicoloboschi" target="_blank" rel="noopener noreferrer" style={{color: "var(--ifm-color-primary)", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "4px", verticalAlign: "middle"}}>@nicoloboschi</a><span style={{color: "var(--ifm-color-emphasis-500)", margin: "0 0.3em"}}>·</span><a href="https://github.com/vectorize-io/hindsight/commit/9f06aa502" target="_blank" rel="noopener noreferrer" style={{fontFamily: "var(--ifm-font-family-monospace, monospace)", fontSize: "0.85em", color: "var(--ifm-color-emphasis-600)"}}>9f06aa502</a>
+
 ## [0.1.0](https://github.com/vectorize-io/hindsight/tree/integrations/agent-framework/v0.1.0)
 
 **Features**

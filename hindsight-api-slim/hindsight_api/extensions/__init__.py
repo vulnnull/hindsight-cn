@@ -44,6 +44,7 @@ from hindsight_api.extensions.memory_defense import (
 )
 from hindsight_api.extensions.model_call import ModelCall, ModelCallExtension, OperationRun
 from hindsight_api.extensions.operation_validator import (
+    BankDeleteResult,
     # Bank Management operations
     BankListContext,
     BankListResult,
@@ -114,6 +115,7 @@ from hindsight_api.models import RequestContext
 from hindsight_api.worker.exceptions import DeferOperation
 
 __all__ = [
+    "BankDeleteResult",
     # Base
     "Extension",
     "BankScopedTable",
