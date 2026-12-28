@@ -50,7 +50,7 @@ from typing import Any, Literal, TypeVar
 
 import aiohttp
 import filelock
-import orjson
+import pydantic_core
 from aiohttp import web
 from pydantic import BaseModel, ValidationError
 
@@ -183,17 +183,19 @@ class _ServerConnection:
     async def info(self) -> _InfoResponse:
         async with self._session.get().get(f"{self.base_url}/info") as response:
             await raise_for_status(response)
-            return _InfoResponse.model_validate(orjson.loads(await response.read()))
+            return _InfoResponse.model_validate(pydantic_core.from_json(await response.read()))
 
     async def register(self) -> None:
         await self._post("/register", _RegisterRequest(pid=os.getpid()))
 
     async def embed(self, texts: list[str], input_type: Literal["query", "document"] | None) -> list[list[float]]:
         raw = await self._post("/embed", _EmbedRequest(texts=texts, input_type=input_type))
-        return _EmbedResponse.model_validate(orjson.loads(raw)).vectors
+        return _EmbedResponse.model_validate(pydantic_core.from_json(raw)).vectors
 
     async def rerank(self, pairs: list[tuple[str, str]]) -> _RerankResponse:
-        return _RerankResponse.model_validate(orjson.loads(await self._post("/rerank", _RerankRequest(pairs=pairs))))
+        return _RerankResponse.model_validate(
+            pydantic_core.from_json(await self._post("/rerank", _RerankRequest(pairs=pairs)))
+        )
 
 
 # Errors that mean "no usable server here", as opposed to the model itself failing.
@@ -454,7 +456,9 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _json(model: BaseModel) -> web.Response:
-    return web.Response(body=orjson.dumps(model.model_dump()), content_type="application/json")
+    return web.Response(
+        body=pydantic_core.to_json(model.model_dump(), inf_nan_mode="null"), content_type="application/json"
+    )
 
 
 async def _serve(spec: SharedModelSpec) -> None:
@@ -488,12 +492,12 @@ async def _serve(spec: SharedModelSpec) -> None:
         return _json(_InfoResponse(key=key, pid=os.getpid(), dimension=dimension))
 
     async def register(request: web.Request) -> web.Response:
-        clients.add(_RegisterRequest.model_validate(orjson.loads(await request.read())).pid)
+        clients.add(_RegisterRequest.model_validate(pydantic_core.from_json(await request.read())).pid)
         return web.Response(status=204)
 
     async def embed(request: web.Request) -> web.Response:
         assert isinstance(model, LocalSTEmbeddings)
-        body = _EmbedRequest.model_validate(orjson.loads(await request.read()))
+        body = _EmbedRequest.model_validate(pydantic_core.from_json(await request.read()))
         if body.input_type == "query":
             vectors = await model.encode_query(body.texts)
         elif body.input_type == "document":
@@ -504,7 +508,7 @@ async def _serve(spec: SharedModelSpec) -> None:
 
     async def rerank(request: web.Request) -> web.Response:
         assert isinstance(model, LocalSTCrossEncoder)
-        body = _RerankRequest.model_validate(orjson.loads(await request.read()))
+        body = _RerankRequest.model_validate(pydantic_core.from_json(await request.read()))
         try:
             scores: list[float | None] = list(await model._predict(body.pairs))
         except RerankTimeoutError as e:

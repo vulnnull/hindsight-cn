@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-import orjson
+import pydantic_core
 from pydantic import BaseModel, Field
 
 from ..engine.db_utils import acquire_with_retry
@@ -141,13 +141,14 @@ def _safe_json(data: Any) -> str | None:
         return None
     try:
         # A recall's audit row carries its whole response; stdlib json.dumps of it was ~3.5%
-        # of the API's busy CPU in a profile at 450 recalls/s. orjson emits the same JSON
-        # document (the column is JSON, so key order and escaping are not observable). It
-        # raises TypeError on what it cannot encode (e.g. ints wider than 64 bits), which the
-        # stdlib still handles, so that stays the fallback.
+        # of the API's busy CPU in a profile at 450 recalls/s. pydantic_core's encoder is
+        # several times faster and emits the same JSON document (the column is JSON, so key
+        # order and escaping are not observable). It raises on what it cannot encode (e.g.
+        # nesting past its depth limit), which the stdlib may still handle, so that stays the
+        # fallback. This was orjson until CVE-2026-120506, which has no fixed release.
         try:
-            return orjson.dumps(data, default=_json_default, option=orjson.OPT_NON_STR_KEYS).decode()
-        except TypeError:
+            return pydantic_core.to_json(data, fallback=_json_default, inf_nan_mode="null").decode()
+        except pydantic_core.PydanticSerializationError:
             return json.dumps(data, default=_json_default)
     except Exception:
         logger.debug("Failed to serialize audit data", exc_info=True)

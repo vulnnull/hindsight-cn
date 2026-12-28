@@ -24,7 +24,7 @@ from types import FrameType
 from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 from urllib.parse import quote, unquote
 
-import orjson
+import pydantic_core
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi import Path as FastAPIPath
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -5520,8 +5520,10 @@ def _register_routes(app: FastAPI):
                 raise HTTPException(status_code=_CLIENT_CLOSED_REQUEST_STATUS_CODE, detail=token.reason)
             # The engine builds this dict to GraphDataResponse's shape (tests/test_graph_assembly.py
             # holds it to that). Validating thousands of nodes against the model holds the event loop
-            # for a second or more (#5703); orjson encodes the same JSON in milliseconds.
-            return Response(content=orjson.dumps(data), media_type="application/json")
+            # for a second or more (#5703); pydantic_core encodes the same JSON in milliseconds.
+            # This was orjson until CVE-2026-120506 (no fixed release).
+            # inf_nan_mode="null" keeps what orjson wrote for NaN, which JSON cannot carry.
+            return Response(content=pydantic_core.to_json(data, inf_nan_mode="null"), media_type="application/json")
         except OperationValidationError as e:
             raise HTTPException(status_code=e.status_code, detail=e.reason)
         except (AuthenticationError, HTTPException):
