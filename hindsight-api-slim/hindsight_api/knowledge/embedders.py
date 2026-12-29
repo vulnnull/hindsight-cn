@@ -30,7 +30,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-import orjson
+import pydantic_core
 
 from ..engine.retain import timing as _timing
 from . import media
@@ -423,8 +423,8 @@ class _RemoteEmbedder(KnowledgeEmbedder):
             # before its next attempt must not hold a slot another could use.
             async with _in_flight(), self._session.get().post(self._url, json=body) as response:
                 await raise_for_status(response)
-                # orjson: 768 floats per vector parse 4x faster than with json (0.03 ms against 0.12).
-                return await response.json(loads=orjson.loads)
+                # pydantic_core: 768 floats per vector parse several times faster than with json.
+                return await response.json(loads=pydantic_core.from_json)
 
         # A dropped connection or a 5xx must not fail a whole document's ingest: retry transient errors
         # with the memory banks' embedding policy, with more budget since ingest is not latency-bound.

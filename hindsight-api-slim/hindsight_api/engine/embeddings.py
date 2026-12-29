@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast
 from urllib.parse import parse_qs, urlparse, urlunparse
 
 import aiohttp
-import orjson
+import pydantic_core
 from pydantic import BaseModel
 
 from .._thread_limits import bound_onnx_session
@@ -878,10 +878,10 @@ class RemoteTEIEmbeddings(Embeddings):
             try:
                 async with self._session.get().request(method, url, json=json) as response:
                     await raise_for_status(response)
-                    # A batch of embeddings is a large JSON array of floats; orjson parses it
+                    # A batch of embeddings is a large JSON array of floats; pydantic_core parses it
                     # several times faster than the stdlib decoder (1.4% of busy CPU at 450
                     # recalls/s, #4314).
-                    return orjson.loads(await response.read())
+                    return pydantic_core.from_json(await response.read())
             except (aiohttp.ClientConnectionError, TimeoutError) as e:
                 # Connect failures, dropped connections and per-phase timeouts.
                 last_error = e
