@@ -239,7 +239,7 @@ _REDACTION_PATTERNS: list[tuple[str, str]] = [
     # --- PII (US-centric defaults; can be tuned per deployment) ---
     # Keep the existing 13-16 Unicode decimal-digit formats, but exclude parts
     # of decimals and longer digit runs with the same Unicode digit semantics.
-    # Candidates also need a Luhn check below: digit count alone redacted
+    # Candidates also need the card check below: digit count alone redacted
     # timestamps and port lists as if they were cards.
     (
         "credit_card",
@@ -257,10 +257,25 @@ _COMPILED_REDACTIONS: list[tuple[str, re.Pattern]] = [
 _UUID_PATTERN = re.compile(_ascii_token_pattern(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}"))
 
 
-def _is_luhn_card(value: str) -> bool:
+# First digits and lengths that card networks issue. One in ten numbers passes the Luhn
+# checksum, so without this a tenth of all millisecond timestamps (1...) read as cards.
+_CARD_NUMBER = re.compile(
+    r"4\d{12}(?:\d{3})?"  # Visa
+    r"|[56]\d{15}"  # Mastercard, Maestro, Discover, UnionPay, RuPay
+    r"|2[2-7]\d{14}"  # Mastercard 2-series, Mir
+    r"|3[47]\d{13}"  # American Express
+    r"|3[0689]\d{12}(?:\d{2})?"  # Diners Club
+    r"|35\d{14}"  # JCB
+    r"|8[12]\d{14}"  # UnionPay, RuPay
+)
+
+
+def _is_card_number(value: str) -> bool:
     """Validate a decimal-digit candidate already bounded by the card regex."""
     # int() normalizes Unicode decimal digits, including mixed-script placeholders.
     digits = [int(char) for char in value if char not in " -"]
+    if not _CARD_NUMBER.fullmatch("".join(map(str, digits))):
+        return False
     # Repeated-digit placeholders (including all zeroes) can pass Luhn.
     if len(set(digits)) == 1:
         return False
@@ -308,7 +323,7 @@ def apply_redaction(content: str, exclude: frozenset[str] = frozenset()) -> Reda
             while match := pattern.search(content, search_start):
                 search_start = match.start() + 1
                 value = match.group()
-                if not _is_luhn_card(value):
+                if not _is_card_number(value):
                     continue
                 # A UUID's numeric segments may pass Luhn. Inspect only the
                 # bounded neighborhood of this candidate (UUIDs are 36 chars),
