@@ -40,7 +40,7 @@ Once that policy is on a bank, every retain to that bank is screened with the 45
 
 ### Skipping individual patterns
 
-Some patterns can catch data you want to keep. For example, `credit_card` also matches long numeric IDs that happen to pass the card checksum. Add an `exclude` list of [pattern labels](#patterns-covered) to the rule, and those patterns are skipped while all the others still run:
+Some patterns can catch data you want to keep. For example, `credit_card` also matches long numeric IDs that start like a card number and happen to pass the card checksum. Add an `exclude` list of [pattern labels](#patterns-covered) to the rule, and those patterns are skipped while all the others still run:
 
 ```json
 { "on": "sensitive_data", "action": "redact", "exclude": ["credit_card", "ssn_us"] }
@@ -151,5 +151,5 @@ The 45 bundled patterns cover the categories below.
 
 | Label | Catches |
 |---|---|
-| `credit_card` | 13 to 19 digits with regular separators |
+| `credit_card` | 13 to 16 digits with regular separators that start like a card number and pass the card checksum |
 | `ssn_us` | `123-45-6789` shape |

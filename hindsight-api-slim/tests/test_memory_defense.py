@@ -280,6 +280,11 @@ def regex_defense() -> MemoryDefenseRegexExtension:
         "value: 4111111111111111.25",
         "card typo: 4111 1111 1111 1112",
         "placeholder: 0000 0000 0000 0000",
+        # These pass the checksum, but no card network issues such numbers.
+        "timestamp_ms: 1798594725598",
+        "timestamp_us: 1798594725598128",
+        "created: 20261229143056",
+        "ad_account_id=1202123456789019",
     ],
 )
 def test_credit_card_rejects_technical_values(content: str) -> None:
@@ -298,6 +303,13 @@ def test_credit_card_rejects_technical_values(content: str) -> None:
         "4222222222222",
         "378282246310005",
         "5555555555554444",
+        "2223003122003222",  # Mastercard 2-series
+        "6011111111111117",  # Discover
+        "3530111333300000",  # JCB
+        "30569309025904",  # Diners Club
+        "6200000000000005",  # UnionPay
+        "2200000000000004",  # Mir
+        "8171999927660000",  # UnionPay / RuPay 81
     ],
 )
 @pytest.mark.parametrize("template", ["{}", "卡号{}请删除", "Card: {}.", "card-{}", "-{}", "{}.Next", "{}-expires"])
@@ -353,7 +365,7 @@ async def test_credit_card_policy_rejects_unicode_non_cards(
 
 
 def test_credit_card_overlapping_search_preserves_multiple_hits() -> None:
-    # Both year-prefixed candidates fail Luhn, unlike "2026 5555 5555 5555".
+    # Neither year-prefixed candidate is a card.
     content = "2026 4111 1111 1111 1111; 2025 5555 5555 5555 4444; 2026"
     result = apply_redaction(content)
     assert result.content == "2026 [REDACTED:credit_card]; 2025 [REDACTED:credit_card]; 2026"
@@ -1225,7 +1237,8 @@ def test_redact_document_body_rejects_global_config():
 
 # --- Per-rule exclude (issue #6455) ------------------------------------------
 
-_LUHN_ID = "ad_account_id=1202123456789019"
+# Passes the checksum and starts like a Visa number, so only `exclude` keeps it.
+_LUHN_ID = "ad_account_id=4202123456789013"
 
 
 def test_parse_policy_reads_exclude() -> None:
