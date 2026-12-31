@@ -2,6 +2,9 @@
 members = ["hindsight-all", "hindsight-api", "hindsight-api-slim", "hindsight-all-slim", "hindsight-dev", "hindsight-mcp-server", "hindsight-clients/python", "hindsight-embed"]
 
 [tool.uv]
+# Lock only for Python 3.11.5+. soupsieve 3.x and later require it, so locking for 3.11.0-3.11.4
+# also pinned soupsieve 2.10, which has unpatched advisories. Published packages still support 3.11.
+environments = ["python_full_version >= '3.11.5'"]
 # Allow uv to search all configured indexes for packages, not just the first one
 # This prevents dependency resolution failures when using pytorch index + PyPI
 index-strategy = "unsafe-best-match"
