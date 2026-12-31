@@ -1657,6 +1657,29 @@ class WorkerPoller:
             )
         return _updated_row_count(result)
 
+    async def _schemas_to_recover(self) -> list[str | None]:
+        """The tenant schemas startup recovery has to visit.
+
+        Asks ``public.schemas_with_unfinished_operations()`` when the deployment
+        installed it, so a start costs one query plus the few schemas with
+        something to recover. Otherwise, or if that call fails, every schema:
+        a slow recovery is better than a skipped one.
+        """
+        schemas = await self._get_schemas()
+        try:
+            async with self._backend.acquire() as conn:
+                if not await self._optional_routines.is_installed(conn, "schemas_with_unfinished_operations"):
+                    return schemas
+                rows = await conn.fetch("SELECT * FROM public.schemas_with_unfinished_operations()")
+        except Exception as e:
+            logger.warning(
+                f"Worker {self._worker_id} could not look up schemas with unfinished operations, "
+                f"recovering across all {len(schemas)}: {e}"
+            )
+            return schemas
+        unfinished = {self._normalize_poll_schema(r[0]) for r in rows}
+        return [s for s in schemas if s in unfinished]
+
     async def recover_own_tasks(self, claimed_before: datetime | None = None) -> int:
         """
         Recover tasks that were assigned to this worker but not completed.
@@ -1671,7 +1694,8 @@ class WorkerPoller:
 
         Also recovers batch API operations that were in-flight.
 
-        If tenant_extension is configured, recovers across all tenant schemas.
+        If tenant_extension is configured, recovers across every tenant schema
+        that may hold unfinished work (see `_schemas_to_recover`).
 
         Args:
             claimed_before: Only touch rows claimed before this DB time, so it is
@@ -1680,9 +1704,9 @@ class WorkerPoller:
         Returns:
             Number of tasks recovered (reset to pending, not including failed)
         """
-        schemas = await self._get_schemas()
-        total_count = 0
         started = time.monotonic()
+        schemas = await self._schemas_to_recover()
+        total_count = 0
         logger.info(f"Worker {self._worker_id} recovering stale tasks across {len(schemas)} schemas")
 
         for i, schema in enumerate(schemas, 1):

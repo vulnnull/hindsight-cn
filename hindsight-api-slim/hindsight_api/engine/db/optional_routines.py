@@ -1,6 +1,6 @@
 """Registry of optional PostgreSQL server-side routines.
 
-Some hot paths (currently only the worker poller's per-cycle scan) can be
+Some hot paths (the worker poller's per-cycle scan and its startup recovery) can be
 sped up by a server-side PL/pgSQL routine that the API never installs
 itself — operators install it out-of-band (e.g. a Helm hook in
 hindsight-cloud) when they want the optimisation. When the routine is not
@@ -122,8 +122,44 @@ SCHEMAS_WITH_PENDING_WORK = OptionalRoutine(
     """,
 )
 
+SCHEMAS_WITH_UNFINISHED_OPERATIONS = OptionalRoutine(
+    name="schemas_with_unfinished_operations",
+    schema="public",
+    contract="""
+    Signature:  public.schemas_with_unfinished_operations() RETURNS SETOF text
+
+    Called once per worker start to find the schemas startup recovery has to
+    visit. Without it every starting worker runs several queries in every
+    tenant schema, almost all of which have nothing to recover.
+
+    A schema must be returned if its ``async_operations`` table holds a row
+    with status = 'processing': a task or batch API operation a previous run
+    may have been working on.
+
+    It should also be returned if it holds a batch_retain parent (status =
+    'pending' AND task_payload IS NULL), which a crash can leave stranded.
+    An implementation that can't see those cheaply may leave them out; such a
+    parent is then repaired only by a start that visits its schema for some
+    other reason.
+
+    Required semantics:
+      * No arguments.
+      * Returns a set of schema names (``text``); the default schema may be
+        returned by name or as NULL.
+      * Must cover every schema that holds an ``async_operations`` table.
+        Recovery trusts the result: a schema left out is not recovered by
+        this start. Returning extra schemas only costs a few queries each.
+      * Must not leave out schemas for scheduling reasons (paused tenants,
+        retry backoff): interrupted work there still has to be handed back.
+
+    Fallback when the routine is absent, or fails: every tenant schema is
+    visited.
+    """,
+)
+
 _REGISTRY: dict[str, OptionalRoutine] = {
     SCHEMAS_WITH_PENDING_WORK.name: SCHEMAS_WITH_PENDING_WORK,
+    SCHEMAS_WITH_UNFINISHED_OPERATIONS.name: SCHEMAS_WITH_UNFINISHED_OPERATIONS,
 }
 
 
