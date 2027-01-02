@@ -842,6 +842,7 @@ from .retain.embedding_processing import format_readable_date
 from .retain.embedding_utils import EmbeddingsUnavailableError
 from .retain.fact_storage import _normalize_scopes
 from .retain.fold import FoldMemberRef
+from .retain.payload_screening import ScreenedText, record_screening, scrub_contents
 from .retain.scan import reads_whole_document
 from .retain.types import RetainBatchResult, RetainContentDict, merge_processed_content_tokens
 from .search.reranking import CrossEncoderReranker, apply_combined_scoring
@@ -4865,22 +4866,31 @@ class MemoryEngine(MemoryEngineInterface):
         # The caller of an async retain was given its parent operation's id, not the id of the child
         # that runs here, so retain.completed must carry the parent's (#7447).
         submitted_ids = await self._submitted_operation_ids(item_operation_ids)
-        await self.retain_batch_async(
-            bank_id=bank_id,
-            contents=contents,
-            document_tags=document_tags,
-            request_context=context,
-            operation_id=operation_id,
-            strategy=strategy,
-            fold_members=fold_members,
-            outbox_callback_factory=self._build_retain_outbox_callback_factory(
-                bank_id=bank_id,
-                operation_id=submitted_ids[0] if submitted_ids else operation_id,
-                schema=_current_schema.get(),
-                # A fold holds a single document, so its factory call gets every item, in this order.
-                item_operation_ids=submitted_ids if fold_members else None,
-            ),
-        )
+        with record_screening() as screened:
+            try:
+                await self.retain_batch_async(
+                    bank_id=bank_id,
+                    contents=contents,
+                    document_tags=document_tags,
+                    request_context=context,
+                    operation_id=operation_id,
+                    strategy=strategy,
+                    fold_members=fold_members,
+                    outbox_callback_factory=self._build_retain_outbox_callback_factory(
+                        bank_id=bank_id,
+                        operation_id=submitted_ids[0] if submitted_ids else operation_id,
+                        schema=_current_schema.get(),
+                        # A fold holds a single document, so its factory call gets every item, in this order.
+                        item_operation_ids=submitted_ids if fold_members else None,
+                    ),
+                )
+            finally:
+                # Whatever the outcome: a failed or cancelled operation keeps its payload for a
+                # retry, and that copy must not hold what Memory Defense removed either.
+                if screened and operation_id:
+                    await self._scrub_retain_payloads(
+                        task_dict, [m.operation_id for m in fold_members or []] or [operation_id], screened
+                    )
 
         # If this retain was triggered by file conversion, update document with file metadata
         file_metadata = task_dict.get("_file_metadata")
@@ -4898,6 +4908,52 @@ class MemoryEngine(MemoryEngineInterface):
                 )
 
         logger.info(f"[BATCH_RETAIN_TASK] Completed background batch retain for bank_id={bank_id}")
+
+    async def _scrub_retain_payloads(
+        self, task_dict: dict[str, Any], operation_ids: list[str], screened: list[ScreenedText]
+    ) -> None:
+        """Remove what Memory Defense redacted or blocked from the operations' stored payloads.
+
+        Also from ``task_dict``, which the audit log records as the job's request.
+
+        Fails open, on purpose: if the rows cannot be rewritten, the payload keeps the text as
+        submitted and the error is logged. By then the retain has its outcome, and failing one
+        that succeeded would run it, and bill it, again.
+        """
+        table = fq_table("async_operations")
+        try:
+            async with acquire_with_retry(await self._get_backend()) as conn:
+                async with conn.transaction():
+                    payloads: dict[str, dict[str, Any]] = {}
+                    for operation_id in operation_ids:
+                        row = await conn.fetchrow(
+                            f"SELECT task_payload FROM {table} WHERE operation_id = $1 FOR UPDATE",
+                            uuid.UUID(operation_id),
+                        )
+                        payload = conn.parse_json(row["task_payload"]) if row else None
+                        if payload:
+                            payloads[operation_id] = payload
+                    # Together, not one by one: a fold screens every member's items in one run.
+                    items = [item for payload in payloads.values() for item in payload.get("contents") or []]
+                    submitted = {operation_id: json.dumps(payload) for operation_id, payload in payloads.items()}
+                    scrub_contents(items, screened)
+                    for operation_id, payload in payloads.items():
+                        scrubbed = json.dumps(payload)
+                        # Writing the row restarts its retention: leave an unchanged one alone.
+                        if scrubbed == submitted[operation_id]:
+                            continue
+                        await conn.execute(
+                            f"UPDATE {table} SET task_payload = $1::jsonb, updated_at = now() WHERE operation_id = $2",
+                            scrubbed,
+                            uuid.UUID(operation_id),
+                        )
+            task_dict["contents"] = items
+        except Exception:
+            logger.error(
+                f"Could not remove screened content from the stored payload of operation(s) {operation_ids}",
+                exc_info=True,
+            )
+            task_dict["contents"] = []
 
     async def record_document_file(
         self,

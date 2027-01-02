@@ -626,6 +626,7 @@ from . import timing as _timing
 from .embedding_coalescer import CoalescingEmbedder
 from .entity_labels import label_tag_keys
 from .memory_budget import PRODUCER_WAITING, RetainMemoryBudget, estimate_chunk_bytes
+from .payload_screening import BLOCKED_ITEM_KEY, note_screened
 from .scan import APPEND_CHUNK_CHARS, reads_whole_document
 from .types import (
     CausalRelation,
@@ -1949,9 +1950,19 @@ async def retain_batch(
     original_count = len(contents)
     surviving_indices: list[int] | None = None
 
+    # Blocked on an earlier attempt, which removed the text from the stored payload. Checked
+    # whatever the policy says now: what is left is a placeholder, not something to remember.
+    _already_blocked = {i for i, item in enumerate(contents_dicts) if item.get(BLOCKED_ITEM_KEY)}
+    for _idx in sorted(_already_blocked):
+        _blocked_violations.append(
+            BlockedViolation(index=_idx, detector=None, message="Blocked by Memory Defense on an earlier attempt")
+        )
+
     if memory_defense_extension is not None and _policy.enabled:
         async with acquire_with_retry(pool) as _defense_conn:
             for _idx, _content in enumerate(contents):
+                if _idx in _already_blocked:
+                    continue
                 # Prefer the per-item document_id over the batch-level value so
                 # the decision and webhook carry the document the caller
                 # submitted, not whichever doc_id the batch happens to share.
@@ -1970,12 +1981,14 @@ async def retain_batch(
 
                 if _decision.action is DefenseAction.REDACT:
                     _redacted = _decision.redacted_content or _content.content
+                    note_screened(_content.content, _redacted)
                     _content.content = _redacted
                     # Mirror the redaction into the raw dict so the document
                     # body persisted further down the pipeline also stores the
                     # redacted text, not the verbatim secret.
                     contents_dicts[_idx]["content"] = _redacted
                 elif _decision.action is DefenseAction.BLOCK:
+                    note_screened(_content.content, None)
                     _blocked_violations.append(
                         BlockedViolation(
                             index=_idx,
