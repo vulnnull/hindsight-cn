@@ -1100,6 +1100,21 @@ _UNAUDITED_MCP_TOOLS: frozenset[str] = frozenset(
 )
 
 
+def _audited_result(result: Any) -> dict[str, Any]:
+    """A tool's result as the audit log takes it: fields it can tell apart, or else plain text."""
+    blocks = getattr(result, "content", result)
+    texts = [getattr(block, "text", None) for block in blocks] if isinstance(blocks, (list, tuple)) else []
+    text = "".join(t for t in texts if isinstance(t, str))
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        return parsed
+    # Under ``text``, which is never logged: nothing here says which part was recalled.
+    return {"text": text}
+
+
 def _apply_audit_logging(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsConfig) -> None:
     """Log every MCP tool call, and write an audit row for the auditable ones."""
     audit_logger: AuditLogger = memory.audit_logger
@@ -1150,7 +1165,7 @@ def _apply_audit_logging(mcp: FastMCP, memory: MemoryEngine, config: MCPToolsCon
         )
         try:
             result = await original_call_tool(name, arguments, **kwargs)
-            entry.response = {"result": str(result)[:4096]}
+            entry.response = _audited_result(result)
             return result
         finally:
             entry.ended_at = datetime.now(timezone.utc)

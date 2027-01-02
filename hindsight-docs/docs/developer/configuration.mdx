@@ -2983,6 +2983,8 @@ Because webhook URLs are caller-supplied, the delivery worker refuses to send to
 
 Audit logging captures mutating operations (retain, recall, reflect, bank config updates, [Memory Defense](memory-defense/index.md) redact/block actions, etc.) into an `audit_log` table, queryable via the `/audit-logs` endpoint. The list returns entries without their request and response bodies; `GET /audit-logs/{log_id}` returns one entry with both.
 
+**Entries never contain the text that was saved or recalled.** An entry says who did what and when: the action, the document and memory ids, tags, settings, and the question a recall or reflect asked. Saved content, its context and metadata, recalled memories, generated answers, and a webhook's secret and headers are replaced by their length, e.g. `[not logged: 212 characters]`. The text itself stays in the bank. Entries written by earlier versions keep what they stored; set `HINDSIGHT_API_AUDIT_LOG_RETENTION_DAYS` to expire them.
+
 **Audit logging is disabled by default.** With `HINDSIGHT_API_AUDIT_LOG_ENABLED=false`, the `audit_log` table stays empty and `/audit-logs` returns `{"total": 0, "items": []}` regardless of activity. Set the flag to `true` and restart the API to start capturing events.
 
 **Auditing can be turned on or off for individual banks.** `audit_log_enabled` is hierarchical — overridable per bank via the [config API](#hierarchical-configuration) or the bank's **Configuration → Audit Logging** toggle in the control plane. The override works in both directions: a bank can opt *in* while the server default is `false`, or opt *out* while the default is `true`. Banks with no override follow the server default. Unlike the env var, a per-bank change takes effect immediately — no restart.
