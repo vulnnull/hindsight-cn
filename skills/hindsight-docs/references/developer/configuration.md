@@ -2899,7 +2899,7 @@ Configuration for background task processing. By default, the API processes task
 | `HINDSIGHT_API_WORKER_KNOWLEDGE_INGEST_RESERVED_SLOTS` | Reserved (minimum) slots for knowledge bank ingests (knowledge_ingest) within `WORKER_MAX_SLOTS`. | `0` |
 | `HINDSIGHT_API_WORKER_<TYPE>_MAX_SLOTS` | **Deprecated** alias for `..._RESERVED_SLOTS`, where `<TYPE>` is one of `CONSOLIDATION`, `RETAIN`, `FILE_CONVERT_RETAIN`, `REFRESH_MENTAL_MODEL`, `GRAPH_MAINTENANCE`, `IMPORT_DOCUMENTS`. The name is misleading — it always set the reservation floor, never a ceiling. Still honored but logs a warning; will be removed in a future release. Setting both it and `..._RESERVED_SLOTS` is an error. | _(unset)_ |
 
-Terminal operations use one coherent retention window for the entire row. Hindsight does not scrub the task payload when an operation finishes: failed and cancelled operations need it for retry, while `include_payload=true` on completed operations is an explicit debugging surface. Keeping payload, result metadata, progress, and status together also avoids partial operation histories. Once a terminal row's `updated_at` is older than the configured window, the background maintenance loop prunes it in bounded per-schema batches, alongside the other scheduled sweeps. PostgreSQL only — the maintenance loop does not run on Oracle. Pending and processing rows are never pruned by this cleanup.
+Terminal operations use one coherent retention window for the entire row. Hindsight keeps the task payload when an operation finishes: failed and cancelled operations need it for retry, while `include_payload=true` on completed operations is an explicit debugging surface. The exception is what [Memory Defense](memory-defense/index.md) removes from a retain, which is removed from its payload too. Keeping payload, result metadata, progress, and status together also avoids partial operation histories. Once a terminal row's `updated_at` is older than the configured window, the background maintenance loop prunes it in bounded per-schema batches, alongside the other scheduled sweeps. PostgreSQL only — the maintenance loop does not run on Oracle. Pending and processing rows are never pruned by this cleanup.
 
 > **📝 Worker slot reservations are a floor, not a cap**
 >
@@ -2979,6 +2979,8 @@ Because webhook URLs are caller-supplied, the delivery worker refuses to send to
 ### Audit Logging
 
 Audit logging captures mutating operations (retain, recall, reflect, bank config updates, [Memory Defense](memory-defense/index.md) redact/block actions, etc.) into an `audit_log` table, queryable via the `/audit-logs` endpoint. The list returns entries without their request and response bodies; `GET /audit-logs/{log_id}` returns one entry with both.
+
+**Entries never contain the text that was saved or recalled.** An entry says who did what and when: the action, the document and memory ids, tags, settings, and the question a recall or reflect asked. Saved content, its context and metadata, recalled memories, generated answers, and a webhook's secret and headers are replaced by their length, e.g. `[not logged: 212 characters]`. The text itself stays in the bank. Entries written by earlier versions keep what they stored; set `HINDSIGHT_API_AUDIT_LOG_RETENTION_DAYS` to expire them.
 
 **Audit logging is disabled by default.** With `HINDSIGHT_API_AUDIT_LOG_ENABLED=false`, the `audit_log` table stays empty and `/audit-logs` returns `{"total": 0, "items": []}` regardless of activity. Set the flag to `true` and restart the API to start capturing events.
 

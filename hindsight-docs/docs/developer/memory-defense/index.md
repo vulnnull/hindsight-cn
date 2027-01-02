@@ -12,6 +12,8 @@ Memory Defense is opt-in per bank. The extension is always present, but it sits 
 
 The scrubbed version is what actually gets stored. Memory units and document bodies persist the redacted text, so future recall responses, exports, and reflect operations never see the original secret.
 
+An async retain is queued with the text as you sent it, and screened when a worker runs it. Once it has run, the same matches are removed from the operation's stored payload, so `include_payload=true` returns the redacted text too. A blocked item's text is replaced with a placeholder, and the item stays blocked if the operation is retried. Until then, and for an operation that never got as far as screening, the queued payload holds the original text. Submit with `async=false` to keep it from being queued at all.
+
 A policy only affects future retain calls on the bank where it is set. Existing memories are not retroactively scanned when you add or change a policy.
 
 ## Configuring Memory Defense

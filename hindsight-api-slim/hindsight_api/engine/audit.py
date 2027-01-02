@@ -19,6 +19,7 @@ from typing import Any
 import pydantic_core
 from pydantic import BaseModel, Field
 
+from ..config import HindsightConfig
 from ..engine.db_utils import acquire_with_retry
 from ..models import RequestContext
 from .background_writes import PendingWrites
@@ -50,6 +51,41 @@ DESTRUCTIVE_ACTIONS: frozenset[str] = frozenset(
         "import_bank_transfer",
     }
 )
+
+
+# Fields that hold what was saved or recalled, or a credential. The audit log says who did
+# what, when, to which document or memory; the text itself stays in the bank, where Memory
+# Defense screens it and deleting it removes it.
+_UNLOGGED_FIELDS: frozenset[str] = HindsightConfig.get_credential_fields() | {
+    # Saved and recalled text
+    "content",
+    "text",
+    "context",
+    "metadata",
+    "entities",
+    "canonical_name",
+    "description",
+    "history",
+    # Written by a model from a bank's memories
+    "structured_output",
+    "structured_output_error",
+    "current_content",
+    "candidate_content",
+    "preview_content",
+    "diff",
+    "applied",
+    "skipped",
+    "fact_texts",
+    # What a recall or reflect read on the way to its answer
+    "trace",
+    "input",
+    "output",
+    # A webhook's event, and what authenticates it
+    "payload",
+    "secret",
+    "headers",
+    "params",
+}
 
 
 class AuditLogSummary(BaseModel):
@@ -114,11 +150,9 @@ class AuditEntry:
     bank_id: str | None = None
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     ended_at: datetime | None = None
+    # Saved and recalled text is left out of both when the row is written.
     request: dict[str, Any] | None = None
-    response: dict[str, Any] | None = None
-    # The response already serialized, when the caller could do it in one step (a pydantic
-    # model's Rust ``model_dump_json``). Preferred over ``response`` by the writer.
-    response_json: str | None = None
+    response: dict[str, Any] | BaseModel | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -152,6 +186,48 @@ def _safe_json(data: Any) -> str | None:
             return json.dumps(data, default=_json_default)
     except Exception:
         logger.debug("Failed to serialize audit data", exc_info=True)
+        return None
+
+
+def _text_length(value: Any) -> int:
+    """Characters of text anywhere in ``value``; 0 for a number, a flag or nothing."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, BaseModel):
+        value = value.__dict__
+    if isinstance(value, dict):
+        return sum(map(_text_length, value.values()))
+    if isinstance(value, (list, tuple, set)):
+        return sum(map(_text_length, value))
+    return 0
+
+
+def without_text(data: Any) -> Any:
+    """``data`` with each of ``_UNLOGGED_FIELDS`` replaced by its length.
+
+    Walks pydantic models as they are, so a large response is never dumped just to have its
+    text thrown away. A field holding no text keeps its value: ``entities`` is also a
+    recall option, and ``trace`` a flag.
+    """
+    if isinstance(data, BaseModel):
+        data = data.__dict__
+    if isinstance(data, dict):
+        kept = {}
+        for key, value in data.items():
+            length = _text_length(value) if key in _UNLOGGED_FIELDS else 0
+            kept[key] = f"[not logged: {length} characters]" if length else without_text(value)
+        return kept
+    if isinstance(data, (list, tuple, set)):
+        return [without_text(item) for item in data]
+    return data
+
+
+def _body_json(body: Any) -> str | None:
+    """A request or response as the row stores it. None if it cannot be read, never the raw body."""
+    try:
+        return _safe_json(without_text(body))
+    except Exception:
+        logger.debug("Failed to read audit data", exc_info=True)
         return None
 
 
@@ -297,8 +373,8 @@ class AuditLogger:
                     entry.bank_id,
                     entry.started_at,
                     entry.ended_at,
-                    _safe_json(entry.request),
-                    entry.response_json if entry.response_json is not None else _safe_json(entry.response),
+                    _body_json(entry.request),
+                    _body_json(entry.response),
                     _safe_json(entry.metadata) or "{}",
                 )
         except Exception as e:
